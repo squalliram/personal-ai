@@ -206,6 +206,48 @@ class CommandTests(unittest.TestCase):
 
 @unittest.skipUnless(has_ffmpeg(), "needs ffmpeg with libx264, aac, zoompan and a text renderer")
 class RealRenderTests(Case):
+    def test_hard_cuts_keep_the_photo_visible_at_the_rendered_midpoint(self):
+        folder = self.media / "d1"
+        folder.mkdir(parents=True)
+        source = photo((600, 800))
+        for number in range(1, 7):
+            (folder / f"slide-{number}.jpg").write_bytes(source)
+        caps = {**PROBE(), "xfade": False}
+        for hard_cuts in (False, True):
+            reel = photo_reel(
+                photos=6,
+                hard_cuts=hard_cuts,
+                on_screen=[{"start": 9, "end": 12, "text": "Caption over photo"}],
+            )
+            result = render.render(self.conn, self.media, "d1", reel, caps)
+            rgb = subprocess.check_output(
+                [
+                    caps["ffmpeg"],
+                    "-v",
+                    "error",
+                    "-ss",
+                    "9",
+                    "-i",
+                    str(folder / result["file"]),
+                    "-vf",
+                    "scale=1:1",
+                    "-frames:v",
+                    "1",
+                    "-pix_fmt",
+                    "rgb24",
+                    "-threads",
+                    "1",
+                    "-f",
+                    "rawvideo",
+                    "-",
+                ]
+            )
+            self.assertEqual(len(rgb), 3)
+            if hard_cuts:
+                self.assertGreater(max(rgb), 150)
+            else:
+                self.assertLess(max(rgb), 30)
+
     def test_default_photo_music_is_baked_into_the_reusable_reel_file(self):
         audio = io.BytesIO()
         with wave.open(audio, "wb") as track:

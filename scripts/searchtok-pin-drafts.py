@@ -1,5 +1,6 @@
 """Prepare the three owner-requested pins without a posting slot or Instagram calls."""
 
+import argparse
 import hashlib
 import io
 import json
@@ -174,7 +175,7 @@ def rerender_shots(visual, count, each):
     return sorted(selected)
 
 
-def prepare(conn, media, scratch, slug, ai, reviewer, track, caps, now):
+def prepare(conn, media, scratch, slug, ai, reviewer, track, caps, now, *, retry_render=True):
     draft_id = candidate_id(slug)
     existing = conn.execute(
         "SELECT topic,kind,status,scheduled_for,review_score,reel FROM drafts WHERE draft_id=?", (draft_id,)
@@ -230,9 +231,11 @@ def prepare(conn, media, scratch, slug, ai, reviewer, track, caps, now):
         "hold": True,
         "music": {k: track[k] for k in ("track_id", "title", "licence")} | {"mix": "replace"},
     }
+    if slug == "start-here":
+        reel["hard_cuts"] = True
     reel = render.render(conn, scratch, draft_id, reel, caps)
     visual = image_review.frames(folder / reel["file"], reel["seconds"], reviewer, caps["ffmpeg"], render._run)
-    if visual["status"] == "failed" and (retry := rerender_shots(visual, count, each)):
+    if retry_render and visual["status"] == "failed" and (retry := rerender_shots(visual, count, each)):
         for idx in retry:
             slide = draft["slides"][idx]
             (folder / slide["file"]).unlink()
@@ -251,7 +254,12 @@ def prepare(conn, media, scratch, slug, ai, reviewer, track, caps, now):
         reel = render.render(conn, scratch, draft_id, reel, caps)
         visual = image_review.frames(folder / reel["file"], reel["seconds"], reviewer, caps["ffmpeg"], render._run)
     if visual["status"] != "passed":
-        reasons = "; ".join(visual.get("reasons", []))[:750]
+        details = [
+            f"{frame['second']:g}s: {', '.join(frame['reasons'])}"
+            for frame in visual.get("frames", [])
+            if frame["status"] != "passed" and frame["reasons"]
+        ]
+        reasons = "; ".join(details or visual.get("reasons", []))[:750]
         raise DraftBlocked(f"rendered frame review: {visual['status']}" + (f" — {reasons}" if reasons else ""))
     reel["image_review"] = {"slides": checks, **visual}
     draft.update(draft_id=draft_id, reel=reel, scheduled_for=None)
@@ -265,11 +273,13 @@ def prepare(conn, media, scratch, slug, ai, reviewer, track, caps, now):
     return draft_id, draft["review_score"], reel
 
 
-def outputs(conn, media, scratch, ai, reviewer, track, caps, now):
+def outputs(conn, media, scratch, ai, reviewer, track, caps, now, *, only=None):
     results, preview = [], []
-    for slug in SHOTS:
+    for slug in (only,) if only else SHOTS:
         try:
-            draft_id, score, reel = prepare(conn, media, scratch, slug, ai, reviewer, track, caps, now)
+            draft_id, score, reel = prepare(
+                conn, media, scratch, slug, ai, reviewer, track, caps, now, retry_render=only is None
+            )
         except DraftBlocked as exc:
             results.append({"slug": slug, "blocked": str(exc)})
             continue
@@ -300,6 +310,9 @@ def outputs(conn, media, scratch, ai, reviewer, track, caps, now):
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--only", choices=SHOTS)
+    args = parser.parse_args()
     os.umask(0o077)
     db, media = Path("data/instagram.sqlite3"), Path("data/instagram/drafts")
     if not db.is_file() or db.is_symlink() or not media.is_dir() or media.is_symlink():
@@ -326,7 +339,9 @@ def main():
         copy = scratch / original.relative_to(media)
         copy.parent.mkdir(mode=0o700, parents=True)
         shutil.copyfile(original, copy)
-        results, items = outputs(conn, media, scratch, ai, reviewer, track, caps, datetime.now(timezone.utc))
+        results, items = outputs(
+            conn, media, scratch, ai, reviewer, track, caps, datetime.now(timezone.utc), only=args.only
+        )
         with tarfile.open(fileobj=sys.stdout.buffer, mode="w|gz") as archive:
             data = json.dumps(results, indent=2).encode()
             info = tarfile.TarInfo("results.json")

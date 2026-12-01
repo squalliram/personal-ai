@@ -95,6 +95,30 @@ class SearchTokPinDraftsTests(unittest.TestCase):
         self.assertEqual(self.encoder.call_count, 2)
         self.assertEqual(reel["image_review"]["status"], "passed")
 
+    def test_single_start_here_run_does_not_touch_other_drafts_or_retry_a_failed_render(self):
+        existing = [self.prepare(slug)[0] for slug in ("budget-bowl", "pick-a-swirl")]
+        before = [dict(row) for row in self.conn.execute("SELECT * FROM drafts ORDER BY draft_id")]
+        files = [(self.media / draft_id / "reel.mp4").stat() for draft_id in existing]
+        self.encoder.reset_mock()
+        self.vision.reset_mock()
+        self.vision.return_value = {
+            "status": "failed",
+            "frames": [{"status": "failed", "second": 9.0, "reasons": ["black background"]}],
+        }
+        results, previews = pin.outputs(
+            self.conn, self.media, self.scratch, None, None, TRACK, {"ffmpeg": "ffmpeg"}, NOW, only="start-here"
+        )
+        self.assertEqual(
+            results, [{"slug": "start-here", "blocked": "rendered frame review: failed — 9s: black background"}]
+        )
+        self.assertEqual(previews, [])
+        self.encoder.assert_called_once()
+        self.assertTrue(self.encoder.call_args.args[3]["hard_cuts"])
+        self.vision.assert_called_once()
+        self.assertEqual(before, [dict(row) for row in self.conn.execute("SELECT * FROM drafts ORDER BY draft_id")])
+        self.assertEqual(files, [(self.media / draft_id / "reel.mp4").stat() for draft_id in existing])
+        self.assertFalse((self.media / pin.candidate_id("start-here")).exists())
+
     def test_preexisting_decision_is_untouched(self):
         draft_id, _, _ = self.prepare("start-here")
         with self.conn:

@@ -215,7 +215,8 @@ def command(draft_dir: Path, reel: dict, work: Path, caps: dict, track: Path | N
         photos = int(reel["photos"])
         count = photo_segments(photos)
         each = photo_seconds(photos)
-        transitions = bool(caps.get("xfade"))
+        hard_cuts = reel.get("hard_cuts") is True
+        transitions = not hard_cuts and bool(caps.get("xfade"))
         for n in range(count):
             number = n % photos + 1
             image = draft_dir / f"slide-{number}.jpg"
@@ -225,7 +226,7 @@ def command(draft_dir: Path, reel: dict, work: Path, caps: dict, track: Path | N
             inputs += ["-i", str(image)]
             length = each + (TRANSITION if transitions and n < count - 1 else 0)
             fade = ""
-            if not transitions:
+            if not transitions and not hard_cuts:
                 if n > 0:
                     fade += f",fade=t=in:st=0:d={FADE}"
                 if n < count - 1:

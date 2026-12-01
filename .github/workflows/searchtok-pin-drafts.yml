@@ -42,11 +42,18 @@ jobs:
           trap 'rm -r "$ssh_dir"' EXIT
           printf '%s\n' "$CPANEL_SSH_PRIVATE_KEY" > "$ssh_dir/id_ed25519"
           printf '%s\n' "$CPANEL_SSH_KNOWN_HOSTS" > "$ssh_dir/known_hosts"
+          git archive HEAD instagram_agent scripts/searchtok-pin-drafts.py |
           ssh -i "$ssh_dir/id_ed25519" -o UserKnownHostsFile="$ssh_dir/known_hosts" \
             -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=20 \
             -p "${CPANEL_SSH_PORT:-22}" "$CPANEL_SSH_USERNAME@$CPANEL_SSH_HOST" \
-            "cd '$CPANEL_APP_PATH' && . ./scripts/find-python.sh && \"\$PYTHON\" -" \
-            < scripts/searchtok-pin-drafts.py |
+            "set -eu
+            umask 077
+            stage=\$(mktemp -d)
+            trap 'rm -r \"\$stage\"' EXIT
+            tar -xf - -C \"\$stage\"
+            cd '$CPANEL_APP_PATH'
+            . ./scripts/find-python.sh
+            PYTHONPATH=\"\$stage:\$PWD\${PYTHONPATH:+:\$PYTHONPATH}\" \"\$PYTHON\" \"\$stage/scripts/searchtok-pin-drafts.py\" --only start-here" |
             age -r "$PREVIEW_AGE_RECIPIENT" -o "$RUNNER_TEMP/searchtok-previews.tar.gz.age"
       - uses: actions/upload-artifact@v4
         with:
