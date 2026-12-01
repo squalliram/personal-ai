@@ -546,8 +546,9 @@ def main(argv: list[str] | None = None) -> int:
 
     env_file = Path(args.env_file)
     if args.command == "daily":
-        env = {**load_env(env_file), **os.environ}
+        env = dict(os.environ)
         try:
+            env = {**load_env(env_file), **os.environ}
             with closing(storage.connect(args.database)) as conn:
                 args.media.mkdir(mode=0o700, parents=True, exist_ok=True)
                 with open(args.media / ".daily.lock", "w") as lock:

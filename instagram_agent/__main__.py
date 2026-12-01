@@ -4,6 +4,16 @@ from datetime import datetime, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+
+def _selected_env_file(argv: list[str]) -> Path:
+    for idx, arg in enumerate(argv):
+        if arg == "--env-file" and idx + 1 < len(argv):
+            return Path(argv[idx + 1])
+        if arg.startswith("--env-file="):
+            return Path(arg.split("=", 1)[1])
+    return Path(".env")
+
+
 try:
     from .cli import main
 except Exception as exc:  # noqa: BLE001
@@ -14,7 +24,8 @@ except Exception as exc:  # noqa: BLE001
 
             now = datetime.now(timezone.utc)
             today = now.astimezone(ZoneInfo("Europe/London")).date().isoformat()
-            env = {**load_env(Path(".env")), **os.environ}
+            env_file = _selected_env_file(sys.argv[1:])
+            env = {**load_env(env_file), **os.environ}
             notify(
                 "instagram",
                 "failed",

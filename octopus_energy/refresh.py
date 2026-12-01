@@ -425,13 +425,6 @@ def _notify_failure(app: Path, env: dict[str, str], category: str) -> None:
 
         merged = {**load_env(app / ".env"), **env}
         db_path = app / "data/notifications.sqlite3"
-        if not (
-            merged.get("TELEGRAM_BOT_TOKEN")
-            or merged.get("JARVIS_ALERT_WEBHOOK_URL")
-            or merged.get("COMMAND_CENTRE_NOTIFICATIONS_DB")
-            or db_path.exists()
-        ):
-            return
         now = _now()
         today = now.astimezone(ZoneInfo("Europe/London")).date().isoformat()
         notify_env = {"COMMAND_CENTRE_NOTIFICATIONS_DB": str(db_path), **merged}
@@ -600,6 +593,7 @@ def main() -> int:
             else "sync_failed"
         )
         print(f"Energy refresh failed safely: {category}", file=sys.stderr)
+        _notify_failure(Path.cwd().resolve(), dict(os.environ), category)
         return 1
 
 

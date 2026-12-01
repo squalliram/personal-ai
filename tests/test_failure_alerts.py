@@ -1,13 +1,16 @@
 import io
 import json
+import os
 import runpy
 import sqlite3
 import unittest
 import urllib.error
+from contextlib import redirect_stderr
 from datetime import datetime, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import mock
+from unittest.mock import patch
 
 import notifications
 from instagram_agent import cli as ig_cli
@@ -333,19 +336,59 @@ class HostCronFailureAlertTests(unittest.TestCase):
     def test_energy_refresh_failure_notifies_when_configured(self):
         with TemporaryDirectory() as directory:
             root = Path(directory)
-            notify_db = root / "notifications.sqlite3"
-            (root / ".env").write_text(f"COMMAND_CENTRE_NOTIFICATIONS_DB={notify_db}\n", encoding="utf-8")
+            default_db = root / "data/notifications.sqlite3"
             energy_refresh._notify_failure(root, {}, "superseded_release")
-            self.assertFalse(notify_db.exists())
+            self.assertFalse(default_db.exists())
             energy_refresh._notify_failure(root, {}, "sync_failed")
             energy_refresh._notify_failure(root, {}, "partial")
-            rows = self._rows(notify_db)
+            rows = self._rows(default_db)
             self.assertEqual(len(rows), 2)
             self.assertEqual(
                 {row["title"] for row in rows},
                 {"Energy refresh failed (sync_failed)", "Energy refresh failed (partial)"},
             )
             self.assertTrue(all(row["source"] == "energy" and row["outcome"] == "failed" for row in rows))
+
+    def test_energy_refresh_main_notifies_pre_lock_configuration_failure(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            with (
+                patch("octopus_energy.refresh.Path.cwd", return_value=root),
+                patch.dict(os.environ, {"ENERGY_REFRESH_EXPECTED_SHA": "not-a-sha"}, clear=False),
+                patch("sys.argv", ["refresh-energy"]),
+                redirect_stderr(io.StringIO()),
+            ):
+                code = energy_refresh.main()
+            self.assertEqual(code, 1)
+            rows = self._rows(root / "data/notifications.sqlite3")
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(rows[0]["title"], "Energy refresh failed (invalid_configuration)")
+
+    def test_daily_cron_env_file_read_error_still_notifies(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            notify_db = root / "notifications.sqlite3"
+            bad_env = root / "bad.env"
+            bad_env.write_bytes(b"\xff\xfeinvalid")
+            with (
+                patch.dict(os.environ, {"COMMAND_CENTRE_NOTIFICATIONS_DB": str(notify_db)}, clear=False),
+                redirect_stderr(io.StringIO()),
+            ):
+                code = ig_cli.main(
+                    [
+                        "--database",
+                        str(root / "ig.sqlite3"),
+                        "--env-file",
+                        str(bad_env),
+                        "daily",
+                        "--media",
+                        str(root / "media"),
+                    ]
+                )
+            self.assertEqual(code, 1)
+            rows = self._rows(notify_db)
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(rows[0]["title"], "Instagram cron crashed (UnicodeDecodeError)")
 
 
 if __name__ == "__main__":
