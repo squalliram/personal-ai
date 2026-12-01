@@ -301,7 +301,7 @@ def repeated_topic(topic: str, recent: list[str]) -> str | None:
             return earlier
         if min(len(core), len(rest_core)) and (core <= rest_core or rest_core <= core):
             return earlier
-        if dish and rest and len(dish & rest) * 5 >= len(dish | rest) * 3:
+        if any(a and b and len(a & b) * 5 >= len(a | b) * 3 for a, b in ((dish, rest), (core, rest_core))):
             return earlier
     return None
 
