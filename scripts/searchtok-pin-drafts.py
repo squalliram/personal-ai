@@ -45,7 +45,7 @@ SHOTS = {
             ),
             (
                 "A proper cosy bowl",
-                "Close overhead crop of naturally bubbling pale leek and potato soup in a stationary matte enamel stockpot on a dark hob.",
+                "Close overhead view of pale leek and potato soup resting in a simple matte enamel pot. Clean rim, flat soup surface, oak tabletop.",
             ),
             (
                 "Easy weeknight dinners",
@@ -161,6 +161,19 @@ def generate_slide(ai, reviewer, slide, folder, number):
     raise DraftBlocked(f"shot {number}: vision review did not pass")
 
 
+def rerender_shots(visual, count, each):
+    selected = set()
+    for frame in visual["frames"]:
+        if frame["status"] != "failed":
+            continue
+        seconds = frame["second"]
+        shot = min(int(seconds / each), count - 1)
+        selected.add(shot)
+        if shot and seconds - shot * each <= render.TRANSITION:
+            selected.add(shot - 1)
+    return sorted(selected)
+
+
 def prepare(conn, media, scratch, slug, ai, reviewer, track, caps, now):
     draft_id = candidate_id(slug)
     existing = conn.execute(
@@ -219,8 +232,27 @@ def prepare(conn, media, scratch, slug, ai, reviewer, track, caps, now):
     }
     reel = render.render(conn, scratch, draft_id, reel, caps)
     visual = image_review.frames(folder / reel["file"], reel["seconds"], reviewer, caps["ffmpeg"], render._run)
+    if visual["status"] == "failed" and (retry := rerender_shots(visual, count, each)):
+        for idx in retry:
+            slide = draft["slides"][idx]
+            (folder / slide["file"]).unlink()
+            slide["file"], result = generate_slide(
+                ai,
+                reviewer,
+                {
+                    **slide,
+                    "image_prompt": slide["image_prompt"]
+                    + " Simplify the scene; use natural food texture, whole ceramic edges and a matte tabletop.",
+                },
+                folder,
+                idx + 1,
+            )
+            checks[idx]["attempts"].append(result)
+        reel = render.render(conn, scratch, draft_id, reel, caps)
+        visual = image_review.frames(folder / reel["file"], reel["seconds"], reviewer, caps["ffmpeg"], render._run)
     if visual["status"] != "passed":
-        raise DraftBlocked(f"rendered frame review: {visual['status']}")
+        reasons = "; ".join(visual.get("reasons", []))[:750]
+        raise DraftBlocked(f"rendered frame review: {visual['status']}" + (f" — {reasons}" if reasons else ""))
     reel["image_review"] = {"slides": checks, **visual}
     draft.update(draft_id=draft_id, reel=reel, scheduled_for=None)
     folder.rename(final)

@@ -28,7 +28,7 @@ class SearchTokPinDraftsTests(unittest.TestCase):
         self.scratch.mkdir()
         self.conn = self.start(closing(storage.connect(self.root / "test.sqlite3")))
         self.review = self.start(patch.object(pin.drafts, "review", side_effect=self.score))
-        self.start(patch.object(pin, "generate_slide", return_value=("slide.jpg", {"status": "passed"})))
+        self.slides = self.start(patch.object(pin, "generate_slide", side_effect=self.slide))
         self.encoder = self.start(patch.object(pin.render, "render", side_effect=self.encode))
         self.vision = self.start(
             patch.object(pin.image_review, "frames", return_value={"status": "passed", "reasons": [], "frames": []})
@@ -42,6 +42,12 @@ class SearchTokPinDraftsTests(unittest.TestCase):
     @staticmethod
     def score(ai, context, drafts, *, rules):
         drafts[0].update(review_score=86, review_notes="Clear recipe and cover.")
+
+    @staticmethod
+    def slide(ai, reviewer, spec, folder, number):
+        name = f"slide-{number}.jpg"
+        (folder / name).write_bytes(b"photo")
+        return name, {"status": "passed"}
 
     @staticmethod
     def encode(conn, scratch, draft_id, reel, caps):
@@ -78,6 +84,16 @@ class SearchTokPinDraftsTests(unittest.TestCase):
             self.prepare("start-here")
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM drafts").fetchone()[0], 0)
         self.assertFalse((self.media / pin.candidate_id("start-here")).exists())
+
+    def test_replaces_both_shots_around_a_failed_transition_and_reviews_again(self):
+        self.vision.side_effect = [
+            {"status": "failed", "frames": [{"status": "failed", "second": 9.0}]},
+            {"status": "passed", "frames": [], "reasons": []},
+        ]
+        _, _, reel = self.prepare("pick-a-swirl")
+        self.assertEqual([c.args[-1] for c in self.slides.call_args_list], [1, 2, 3, 4, 5, 6, 3, 4])
+        self.assertEqual(self.encoder.call_count, 2)
+        self.assertEqual(reel["image_review"]["status"], "passed")
 
     def test_preexisting_decision_is_untouched(self):
         draft_id, _, _ = self.prepare("start-here")
