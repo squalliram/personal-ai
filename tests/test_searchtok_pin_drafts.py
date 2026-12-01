@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
 
-from instagram_agent import publish, storage
+from instagram_agent import analysis, publish, storage
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "searchtok-pin-drafts.py"
 SPEC = importlib.util.spec_from_file_location("searchtok_pin_drafts", SCRIPT)
@@ -193,9 +193,10 @@ class SearchTokPinDraftsTests(unittest.TestCase):
         self.assertEqual(
             self.conn.execute("SELECT scheduled_for FROM drafts WHERE draft_id=?", (new,)).fetchone()[0], None
         )
-        self.assertEqual(
-            self.conn.execute("SELECT decision FROM examples WHERE draft_id=?", (old,)).fetchone()[0], "rejected"
-        )
+        self.assertIsNone(self.conn.execute("SELECT decision FROM examples WHERE draft_id=?", (old,)).fetchone())
+        self.assertEqual(analysis.learned_examples(self.conn)["rejected"], [])
+        self.assertTrue(storage.decide_draft(self.conn, new, "rejected", NOW.isoformat()))
+        self.assertEqual([example["draft_id"] for example in analysis.learned_examples(self.conn)["rejected"]], [new])
 
     def test_weak_text_review_never_renders_or_queues(self):
         self.review.side_effect = lambda ai, ctx, drafts, **kwargs: drafts[0].update(review_score=69)

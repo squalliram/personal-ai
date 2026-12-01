@@ -312,7 +312,13 @@ def hold_reel(conn: sqlite3.Connection, draft_id: str, hold: bool, version: int 
 def decide_draft(conn: sqlite3.Connection, draft_id: str, decision: str, decided_at: str) -> bool:
     """Approve a pending draft or reject a pending/approved draft before publishing starts."""
     with conn:
-        return _decide_draft(conn, draft_id, decision, decided_at)
+        if not _set_draft_decision(conn, draft_id, decision, decided_at):
+            return False
+        row = conn.execute("SELECT topic, caption, hashtags FROM drafts WHERE draft_id=?", (draft_id,)).fetchone()
+        record_decision(
+            conn, draft_id, decision, decided_at, topic=row[0], caption=row[1], hashtags=(row[2] or "").split()
+        )
+    return True
 
 
 def replace_unscheduled_draft(conn, previous, draft, created_on: str, created_at: str) -> bool:
@@ -321,13 +327,13 @@ def replace_unscheduled_draft(conn, previous, draft, created_on: str, created_at
         current = conn.execute("SELECT * FROM drafts WHERE draft_id=?", (previous["draft_id"],)).fetchone()
         if current != previous or current["status"] != "pending" or current["scheduled_for"] is not None:
             return False
-        if not _decide_draft(conn, current["draft_id"], "rejected", created_at):
+        if not _set_draft_decision(conn, current["draft_id"], "rejected", created_at):
             return False
         insert_draft(conn, draft, created_on, created_at)
     return True
 
 
-def _decide_draft(conn: sqlite3.Connection, draft_id: str, decision: str, decided_at: str) -> bool:
+def _set_draft_decision(conn: sqlite3.Connection, draft_id: str, decision: str, decided_at: str) -> bool:
     if decision not in ("approved", "rejected"):
         raise ValueError("decision must be approved or rejected")
     row = conn.execute("SELECT reel, kind FROM drafts WHERE draft_id=?", (draft_id,)).fetchone()
@@ -352,11 +358,7 @@ def _decide_draft(conn: sqlite3.Connection, draft_id: str, decision: str, decide
         "(SELECT MAX(id) FROM publish_runs s WHERE s.draft_id=r.draft_id))",
         (decision, decided_at, decision, decided_at, decided_at, draft_id, decision),
     ).rowcount
-    if not changed:
-        return False
-    row = conn.execute("SELECT topic, caption, hashtags FROM drafts WHERE draft_id=?", (draft_id,)).fetchone()
-    record_decision(conn, draft_id, decision, decided_at, topic=row[0], caption=row[1], hashtags=(row[2] or "").split())
-    return True
+    return bool(changed)
 
 
 def token_state(conn) -> dict:
