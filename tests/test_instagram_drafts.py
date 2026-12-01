@@ -141,6 +141,8 @@ class DraftTests(unittest.TestCase):
             ("Mixed berries crumble", "Mixed berry crumble", True),
             ("Carrot cake", "Fridge raid soup with carrots", False),
             ("Carrot soup", "Fridge raid soup with carrots", True),
+            ("Lobster bisque", "Fridge raid soup with lobster", True),
+            ("Fridge raid soup: roasted leek, parsley", "Fridge raid soup: roasted carrot, parsley", False),
         ]
         for topic, earlier, repeats in cases:
             with self.subTest(topic=topic, earlier=earlier):

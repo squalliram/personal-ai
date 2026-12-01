@@ -273,10 +273,10 @@ PILLAR_PHRASES = tuple(_topic_words(name) for name in PILLARS.values())
 
 
 def _dish_words(words: frozenset[str]) -> frozenset[str]:
-    """The words naming the dish: without a whole pillar name it contains (bar its dish type), or descriptors."""
+    """The words naming the dish: without a whole pillar name it contains, or descriptors like "cosy"."""
     for phrase in PILLAR_PHRASES:
         if phrase <= words:
-            words -= phrase - DISH_TYPES
+            words -= phrase
     return words - TOPIC_DESCRIPTORS
 
 
@@ -290,7 +290,12 @@ def repeated_topic(topic: str, recent: list[str]) -> str | None:
     for earlier in recent:
         other = _topic_words(earlier)
         rest = _dish_words(other)
-        if words == other or (dish and dish == rest):
+        if words == other:
+            return earlier
+        types, earlier_types = words & DISH_TYPES, other & DISH_TYPES
+        if types and earlier_types and not types & earlier_types:
+            continue
+        if dish and dish == rest:
             return earlier
         smaller = min(len(dish), len(rest))
         named = smaller >= 2 or (smaller == 1 and not (dish if len(dish) == 1 else rest) <= DISH_TYPES)
