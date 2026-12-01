@@ -41,7 +41,8 @@ TOPIC_SPELLINGS = {
     "cilantro": "coriander",
 }
 TOPIC_DESCRIPTORS = frozenset(
-    "autumn autumnal best blended bowl budget cheap chilly classic cold comforting cosy creamy easy frosty hearty "
+    "autumn autumnal best blended bowl budget cheap chewy chilly classic cold comforting cosy creamy crispy crunchy "
+    "easy fluffy frosty fudgy gooey hearty "
     "homemade midweek night perfect pureed quick rainy seasonal silky simple smooth snowy stormy ultimate velvety "
     "warming weeknight wet".split()
 )
