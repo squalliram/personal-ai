@@ -39,6 +39,10 @@ TOPIC_SPELLINGS = {
     "zucchini": "courgette",
     "zucchinis": "courgettes",
     "cilantro": "coriander",
+    "bun": "roll",
+    "buns": "rolls",
+    "biscuit": "cookie",
+    "biscuits": "cookies",
 }
 TOPIC_DESCRIPTORS = frozenset(
     "autumn autumnal best blended bowl budget cheap chewy chilly classic cold comforting cosy creamy crispy crunchy "
