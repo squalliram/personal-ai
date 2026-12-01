@@ -5,17 +5,20 @@ import hashlib
 import io
 import json
 import os
+import re
 import shutil
 import sqlite3
 import subprocess
 import sys
 import tarfile
+import time
 from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from instagram_agent import cli, drafts, image_review, music, render, storage
+from instagram_agent.cloudflare_client import CloudflareError
 from instagram_agent.openai_client import AIError, image_extension
 from octopus_energy.cli import load_env
 
@@ -246,6 +249,26 @@ def rerender_shots(visual, count, each):
     return sorted(selected)
 
 
+def review_text(ai, context, draft):
+    for attempt in range(1, 4):
+        try:
+            drafts.review(ai, context, [draft], rules=RULES)
+            return
+        except CloudflareError as exc:
+            error = str(exc)
+            http = re.search(r"\(HTTP (\d{3})\)$", error)
+            status = int(http[1]) if http else None
+            transient = status in (408, 425, 429) or (status is not None and 500 <= status < 600)
+            transient |= error in (
+                "Workers AI returned no result",
+                "Workers AI returned no JSON reply",
+                "Workers AI request failed (TimeoutError)",
+            )
+            if not transient or attempt == 3:
+                raise DraftBlocked(f"text review: {error} (attempts: {attempt})") from None
+            time.sleep(2**attempt)
+
+
 def prepare(conn, media, scratch, slug, ai, reviewer, track, caps, now, *, retry_render=True, replace_pending=False):
     previous_id = candidate_id(slug) if replace_pending else None
     draft_id = candidate_id(f"{slug}:full-bleed") if replace_pending else candidate_id(slug)
@@ -296,7 +319,7 @@ def prepare(conn, media, scratch, slug, ai, reviewer, track, caps, now, *, retry
         if old_reel.get("pin_proposal") != CAMPAIGN or old_reel.get("hold") is not True:
             raise DraftBlocked("old draft is not a held campaign pin; left untouched")
     draft = spec(slug)
-    drafts.review(ai, drafts.context(conn, now), [draft], rules=RULES)
+    review_text(ai, drafts.context(conn, now), draft)
     if draft["review_score"] < drafts.PASS_SCORE:
         raise DraftBlocked(f"text review did not pass ({draft['review_score']})")
     folder = scratch / draft_id
@@ -325,7 +348,7 @@ def prepare(conn, media, scratch, slug, ai, reviewer, track, caps, now, *, retry
         "hold": True,
         "music": {k: track[k] for k in ("track_id", "title", "licence")} | {"mix": "replace"},
     }
-    if slug == "start-here":
+    if replace_pending or slug == "start-here":
         reel["hard_cuts"] = True
     if previous_id:
         reel.update(replaces=previous_id, trimmed_shots=trimmed_shots)
@@ -388,7 +411,7 @@ def outputs(conn, media, scratch, ai, reviewer, track, caps, now, *, only=None, 
                 track,
                 caps,
                 now,
-                retry_render=only is None,
+                retry_render=only is None and not replace_pending,
                 replace_pending=replace_pending,
             )
         except DraftBlocked as exc:
@@ -445,13 +468,27 @@ def daily_snapshot(db, now):
         }
 
 
+def campaign_snapshot(conn):
+    pins = []
+    for row in conn.execute("SELECT draft_id,status,scheduled_for,media_id,reel FROM drafts WHERE kind='reel'"):
+        try:
+            if json.loads(row["reel"] or "{}").get("pin_proposal") == CAMPAIGN:
+                pins.append(row)
+        except (ValueError, AttributeError):
+            continue
+    return {
+        "pending_ids": sorted(row["draft_id"] for row in pins if row["status"] == "pending"),
+        "rejected_ids": sorted(row["draft_id"] for row in pins if row["status"] == "rejected"),
+        "scheduled_count": sum(row["scheduled_for"] is not None for row in pins),
+        "published_count": sum(row["status"] == "published" or row["media_id"] is not None for row in pins),
+    }
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--only", choices=SHOTS)
     parser.add_argument("--replace-pending", action="store_true")
     args = parser.parse_args()
-    if args.replace_pending and args.only != "start-here":
-        parser.error("--replace-pending requires --only start-here")
     os.umask(0o077)
     db, media = Path("data/instagram.sqlite3"), Path("data/instagram/drafts")
     if not db.is_file() or db.is_symlink() or not media.is_dir() or media.is_symlink():
@@ -483,10 +520,11 @@ def main():
         results, items = outputs(
             conn, media, scratch, ai, reviewer, track, caps, now, only=args.only, replace_pending=args.replace_pending
         )
+        receipt = results
+        if args.replace_pending:
+            receipt = {"daily_before_replacement": before, "drafts": results, "campaign_after": campaign_snapshot(conn)}
         with tarfile.open(fileobj=sys.stdout.buffer, mode="w|gz") as archive:
-            data = json.dumps(
-                {"daily_before_replacement": before, "drafts": results} if before else results, indent=2
-            ).encode()
+            data = json.dumps(receipt, indent=2).encode()
             info = tarfile.TarInfo("results.json")
             info.size = len(data)
             archive.addfile(info, io.BytesIO(data))

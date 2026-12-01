@@ -53,7 +53,7 @@ jobs:
             tar -xf - -C \"\$stage\"
             cd '$CPANEL_APP_PATH'
             . ./scripts/find-python.sh
-            PYTHONPATH=\"\$stage:\$PWD\${PYTHONPATH:+:\$PYTHONPATH}\" \"\$PYTHON\" \"\$stage/scripts/searchtok-pin-drafts.py\" --only start-here --replace-pending" |
+            PYTHONPATH=\"\$stage:\$PWD\${PYTHONPATH:+:\$PYTHONPATH}\" \"\$PYTHON\" \"\$stage/scripts/searchtok-pin-drafts.py\" --replace-pending" |
             age -r "$PREVIEW_AGE_RECIPIENT" -o "$RUNNER_TEMP/searchtok-previews.tar.gz.age"
       - uses: actions/upload-artifact@v4
         with:

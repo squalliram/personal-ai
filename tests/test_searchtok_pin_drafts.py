@@ -203,3 +203,74 @@ class SearchTokPinDraftsTests(unittest.TestCase):
             self.prepare("start-here")
         self.encoder.assert_not_called()
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM drafts").fetchone()[0], 0)
+
+    def test_all_replacements_reuse_slides_and_leave_only_three_pending_pins(self):
+        originals = {slug: self.prepare(slug)[0] for slug in pin.SHOTS}
+        self.encoder.reset_mock()
+        self.vision.reset_mock()
+        self.slides.reset_mock()
+
+        def reuse(previous, folder, number, reviewer, ffmpeg):
+            self.assertIn(previous.name, originals.values())
+            name, result = self.slide(None, None, None, folder, number)
+            return name, result, False
+
+        def extract(argv):
+            Path(argv[-1]).write_bytes(b"frame")
+
+        with (
+            patch.object(pin, "copy_reviewed_slide", side_effect=reuse) as copy,
+            patch.object(pin.render, "_run", side_effect=extract),
+        ):
+            results, previews = pin.outputs(
+                self.conn,
+                self.media,
+                self.scratch,
+                None,
+                None,
+                TRACK,
+                {"ffmpeg": "ffmpeg"},
+                NOW,
+                replace_pending=True,
+            )
+
+        replacement_ids = [result["draft_id"] for result in results]
+        self.assertEqual([result["replaced_draft_id"] for result in results], list(originals.values()))
+        self.assertEqual(len(previews), 3 * 8)
+        self.assertEqual(copy.call_count, 18)
+        self.slides.assert_not_called()
+        self.assertEqual(self.encoder.call_count, 3)
+        self.assertTrue(all(call.args[3]["hard_cuts"] for call in self.encoder.call_args_list))
+        self.assertEqual(self.vision.call_count, 3)
+        self.assertEqual(
+            pin.campaign_snapshot(self.conn),
+            {
+                "pending_ids": sorted(replacement_ids),
+                "rejected_ids": sorted(originals.values()),
+                "scheduled_count": 0,
+                "published_count": 0,
+            },
+        )
+
+    def test_transient_text_review_retries_then_accepts_a_pass(self):
+        error = pin.CloudflareError("Workers AI request failed (HTTP 503)")
+        self.review.side_effect = [error, error, None]
+        with patch.object(pin.time, "sleep") as backoff:
+            pin.review_text(None, {}, {})
+        self.assertEqual(self.review.call_count, 3)
+        self.assertEqual([call.args[0] for call in backoff.call_args_list], [2, 4])
+
+    def test_text_review_stops_after_three_transient_attempts_or_one_permanent_failure(self):
+        for message, attempts in (
+            ("Workers AI returned no JSON reply", 3),
+            ("Workers AI request failed (HTTP 403)", 1),
+        ):
+            with self.subTest(message=message), patch.object(pin.time, "sleep") as backoff:
+                self.review.reset_mock()
+                self.review.side_effect = pin.CloudflareError(message)
+                with self.assertRaisesRegex(pin.DraftBlocked, f"attempts: {attempts}"):
+                    self.prepare("start-here")
+                self.assertEqual(self.review.call_count, attempts)
+                self.assertEqual(backoff.call_count, attempts - 1)
+                self.encoder.assert_not_called()
+                self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM drafts").fetchone()[0], 0)
