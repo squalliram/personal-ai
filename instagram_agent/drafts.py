@@ -31,11 +31,11 @@ RECENT_DAYS = 14
 TOPIC_STOPWORDS = frozenset("a an and at by for from how in is it its my of on or the this to vs with your".split())
 TOPIC_SPELLINGS = {"cozy": "cosy", "flavor": "flavour", "flavors": "flavours", "colorful": "colourful"}
 TOPIC_DESCRIPTORS = frozenset(
-    "autumn autumnal best budget cheap chilly classic cold comforting cosy creamy easy frosty hearty homemade "
+    "autumn autumnal best bowl budget cheap chilly classic cold comforting cosy creamy easy frosty hearty homemade "
     "midweek night perfect quick rainy seasonal simple snowy stormy ultimate warming weeknight wet".split()
 )
 DISH_TYPES = frozenset(
-    "bake bowl bread cake coffee curry dessert drink latte pasta pie risotto salad sandwich soup stew tart".split()
+    "bake bread cake coffee curry dessert drink latte pasta pie risotto salad sandwich soup stew tart".split()
 )
 IE_WORDS = frozenset("brownie cookie pie smoothie veggie".split())
 FALLBACK_HOURS = (18, 12, 20)
@@ -286,10 +286,10 @@ def repeated_topic(topic: str, recent: list[str]) -> str | None:
     Pillar names (e.g. "Fridge raid soup") recur by design, so only the words beyond them must differ.
     """
     words = _topic_words(topic)
-    dish = _dish_words(words)
+    dish = _dish_words(words) - DISH_TYPES
     for earlier in recent:
         other = _topic_words(earlier)
-        rest = _dish_words(other)
+        rest = _dish_words(other) - DISH_TYPES
         if words == other:
             return earlier
         types, earlier_types = words & DISH_TYPES, other & DISH_TYPES
@@ -298,8 +298,7 @@ def repeated_topic(topic: str, recent: list[str]) -> str | None:
         if dish and dish == rest:
             return earlier
         smaller = min(len(dish), len(rest))
-        named = smaller >= 2 or (smaller == 1 and not (dish if len(dish) == 1 else rest) <= DISH_TYPES)
-        if named and (dish <= rest or rest <= dish):
+        if smaller and (dish <= rest or rest <= dish):
             return earlier
         if smaller and len(dish & rest) * 5 >= len(dish | rest) * 3:
             return earlier
