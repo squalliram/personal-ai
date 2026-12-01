@@ -54,8 +54,10 @@ class SearchTokPinDraftsTests(unittest.TestCase):
         (scratch / draft_id / "reel.mp4").write_bytes(b"preview")
         return {**reel, "file": "reel.mp4", "render": "done"}
 
-    def prepare(self, slug):
-        return pin.prepare(self.conn, self.media, self.scratch, slug, None, None, TRACK, {"ffmpeg": "ffmpeg"}, NOW)
+    def prepare(self, slug, *, xfade=True):
+        return pin.prepare(
+            self.conn, self.media, self.scratch, slug, None, None, TRACK, {"ffmpeg": "ffmpeg", "xfade": xfade}, NOW
+        )
 
     def test_creates_three_reviewed_unscheduled_reels_and_reuses_them(self):
         for slug in pin.SHOTS:
@@ -94,6 +96,22 @@ class SearchTokPinDraftsTests(unittest.TestCase):
         self.assertEqual([c.args[-1] for c in self.slides.call_args_list], [1, 2, 3, 4, 5, 6, 3, 4])
         self.assertEqual(self.encoder.call_count, 2)
         self.assertEqual(reel["image_review"]["status"], "passed")
+
+    def test_replaces_only_the_current_shot_when_the_render_does_not_crossfade(self):
+        self.vision.side_effect = [
+            {"status": "failed", "frames": [{"status": "failed", "second": 9.0}]},
+            {"status": "passed", "frames": [], "reasons": []},
+        ] * 2
+        for slug, xfade in (("start-here", True), ("pick-a-swirl", False)):
+            with self.subTest(slug=slug):
+                self.slides.reset_mock()
+                self.encoder.reset_mock()
+                self.vision.reset_mock()
+                _, _, reel = self.prepare(slug, xfade=xfade)
+                self.assertEqual([c.args[-1] for c in self.slides.call_args_list], [1, 2, 3, 4, 5, 6, 4])
+                self.assertEqual(self.encoder.call_count, 2)
+                self.assertEqual(self.vision.call_count, 2)
+                self.assertEqual(reel["image_review"]["status"], "passed")
 
     def test_single_start_here_run_does_not_touch_other_drafts_or_retry_a_failed_render(self):
         existing = [self.prepare(slug)[0] for slug in ("budget-bowl", "pick-a-swirl")]

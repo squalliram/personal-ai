@@ -237,7 +237,7 @@ def copy_reviewed_slide(previous, folder, number, reviewer, ffmpeg):
     return target.name, result, trimmed
 
 
-def rerender_shots(visual, count, each):
+def rerender_shots(visual, count, each, *, crossfade):
     selected = set()
     for frame in visual["frames"]:
         if frame["status"] != "failed":
@@ -245,7 +245,7 @@ def rerender_shots(visual, count, each):
         seconds = frame["second"]
         shot = min(int(seconds / each), count - 1)
         selected.add(shot)
-        if shot and seconds - shot * each <= render.TRANSITION:
+        if crossfade and shot and seconds - shot * each <= render.TRANSITION:
             selected.add(shot - 1)
     return sorted(selected)
 
@@ -375,11 +375,12 @@ def prepare(
         reel.update(preview_source=previous_id, trimmed_shots=trimmed_shots)
     reel = render.render(conn, scratch, draft_id, reel, caps)
     visual = image_review.frames(folder / reel["file"], reel["seconds"], reviewer, caps["ffmpeg"], render._run)
+    crossfade = reel.get("hard_cuts") is not True and bool(caps.get("xfade"))
     if (
         retry_render
         and not preview_only
         and visual["status"] == "failed"
-        and (retry := rerender_shots(visual, count, each))
+        and (retry := rerender_shots(visual, count, each, crossfade=crossfade))
     ):
         for idx in retry:
             slide = draft["slides"][idx]
