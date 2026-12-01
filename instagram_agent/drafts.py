@@ -37,6 +37,7 @@ TOPIC_DESCRIPTORS = frozenset(
 DISH_TYPES = frozenset(
     "bake bowl bread cake coffee curry dessert drink latte pasta pie risotto salad sandwich soup stew tart".split()
 )
+IE_WORDS = frozenset("brownie cookie pie smoothie veggie".split())
 FALLBACK_HOURS = (18, 12, 20)
 DRAFT_ID_RE = re.compile(r"[0-9a-f]{16}")
 AI = typing.Any  # OpenAIClient or CloudflareAI: chat_json(system, user, images=...) -> dict, image(prompt) -> bytes
@@ -258,7 +259,7 @@ def _singular(word: str) -> str:
     if len(word) <= 3 or not word.endswith("s") or word.endswith("ss"):
         return word
     if word.endswith("ies"):
-        return word[:-3] + "y"
+        return word[:-1] if word[:-1] in IE_WORDS else word[:-3] + "y"
     return word[:-2] if word.endswith("oes") else word[:-1]
 
 
@@ -272,10 +273,10 @@ PILLAR_PHRASES = tuple(_topic_words(name) for name in PILLARS.values())
 
 
 def _dish_words(words: frozenset[str]) -> frozenset[str]:
-    """The words naming the dish: without a whole pillar name it contains, or descriptors like "cosy"."""
+    """The words naming the dish: without a whole pillar name it contains (bar its dish type), or descriptors."""
     for phrase in PILLAR_PHRASES:
         if phrase <= words:
-            words -= phrase
+            words -= phrase - DISH_TYPES
     return words - TOPIC_DESCRIPTORS
 
 
