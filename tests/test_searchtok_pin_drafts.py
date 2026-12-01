@@ -1,0 +1,95 @@
+import importlib.util
+import json
+import tempfile
+import unittest
+from contextlib import closing
+from datetime import datetime, timezone
+from pathlib import Path
+from unittest.mock import patch
+
+from instagram_agent import publish, storage
+
+SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "searchtok-pin-drafts.py"
+SPEC = importlib.util.spec_from_file_location("searchtok_pin_drafts", SCRIPT)
+pin = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(pin)
+NOW = datetime(2026, 12, 1, tzinfo=timezone.utc)
+TRACK = {"track_id": "1e2c3695319c705c", "title": "Morning Lap", "licence": "CC0 1.0 Universal"}
+
+
+class SearchTokPinDraftsTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.media = self.root / "media"
+        self.media.mkdir()
+        self.scratch = self.media / ".staging"
+        self.scratch.mkdir()
+        self.conn = self.start(closing(storage.connect(self.root / "test.sqlite3")))
+        self.review = self.start(patch.object(pin.drafts, "review", side_effect=self.score))
+        self.start(patch.object(pin, "generate_slide", return_value=("slide.jpg", {"status": "passed"})))
+        self.encoder = self.start(patch.object(pin.render, "render", side_effect=self.encode))
+        self.vision = self.start(
+            patch.object(pin.image_review, "frames", return_value={"status": "passed", "reasons": [], "frames": []})
+        )
+
+    def start(self, manager):
+        entered = manager.__enter__()
+        self.addCleanup(manager.__exit__, None, None, None)
+        return entered
+
+    @staticmethod
+    def score(ai, context, drafts, *, rules):
+        drafts[0].update(review_score=86, review_notes="Clear recipe and cover.")
+
+    @staticmethod
+    def encode(conn, scratch, draft_id, reel, caps):
+        (scratch / draft_id / "reel.mp4").write_bytes(b"preview")
+        return {**reel, "file": "reel.mp4", "render": "done"}
+
+    def prepare(self, slug):
+        return pin.prepare(self.conn, self.media, self.scratch, slug, None, None, TRACK, {"ffmpeg": "ffmpeg"}, NOW)
+
+    def test_creates_three_reviewed_unscheduled_reels_and_reuses_them(self):
+        for slug in pin.SHOTS:
+            draft_id, score, reel = self.prepare(slug)
+            self.assertEqual((draft_id, score, reel), self.prepare(slug))
+            self.assertTrue((self.media / draft_id / "reel.mp4").is_file())
+        self.assertEqual(self.review.call_count, 3)
+        self.assertEqual(self.encoder.call_count, 3)
+        rows = self.conn.execute("SELECT * FROM drafts").fetchall()
+        self.assertEqual(len(rows), 3)
+        for row in rows:
+            reel = json.loads(row["reel"])
+            self.assertEqual((row["kind"], row["status"], row["scheduled_for"]), ("reel", "pending", None))
+            self.assertTrue(publish.held(row))
+            self.assertFalse(publish.will_post(row["status"], row["review_score"], publish.held(row)))
+            self.assertTrue(publish.rendered(row))
+            self.assertEqual(reel["music"]["track_id"], TRACK["track_id"])
+            self.assertEqual(reel["music"]["licence"], TRACK["licence"])
+            self.assertEqual([b["start"] for b in reel["on_screen"]], [0, 3, 6, 9, 12, 15])
+            self.assertEqual(reel["seconds"], 18)
+        self.assertEqual(pin.spec("budget-bowl")["slides"][0]["text"], "Can this feed four on a budget?")
+
+    def test_failed_frame_review_creates_no_reviewable_row_or_live_media(self):
+        self.vision.return_value = {"status": "unavailable"}
+        with self.assertRaisesRegex(pin.DraftBlocked, "rendered frame review"):
+            self.prepare("start-here")
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM drafts").fetchone()[0], 0)
+        self.assertFalse((self.media / pin.candidate_id("start-here")).exists())
+
+    def test_preexisting_decision_is_untouched(self):
+        draft_id, _, _ = self.prepare("start-here")
+        with self.conn:
+            self.conn.execute("UPDATE drafts SET status='rejected' WHERE draft_id=?", (draft_id,))
+        with self.assertRaisesRegex(pin.DraftBlocked, "existing draft changed"):
+            self.prepare("start-here")
+        self.assertEqual(self.conn.execute("SELECT status FROM drafts").fetchone()[0], "rejected")
+
+    def test_weak_text_review_never_renders_or_queues(self):
+        self.review.side_effect = lambda ai, ctx, drafts, **kwargs: drafts[0].update(review_score=69)
+        with self.assertRaisesRegex(pin.DraftBlocked, "text review did not pass"):
+            self.prepare("start-here")
+        self.encoder.assert_not_called()
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM drafts").fetchone()[0], 0)

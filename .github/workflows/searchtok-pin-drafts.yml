@@ -1,0 +1,56 @@
+name: Prepare owner-requested SearchTok pin drafts
+
+on:
+  push:
+    branches: [devin/1796084387-searchtok-pin-drafts]
+    paths:
+      - .github/workflows/searchtok-pin-drafts.yml
+      - scripts/searchtok-pin-drafts.py
+
+permissions:
+  contents: read
+
+concurrency:
+  group: searchtok-pin-drafts-20261201
+  cancel-in-progress: false
+
+jobs:
+  draft:
+    if: github.repository == 'squalliram/personal-ai'
+    runs-on: ubuntu-latest
+    timeout-minutes: 27
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: sudo apt-get install -y age
+      - name: Generate, review and queue unscheduled drafts; encrypt previews in transit
+        env:
+          CPANEL_SSH_HOST: ${{ secrets.CPANEL_SSH_HOST }}
+          CPANEL_SSH_USERNAME: ${{ secrets.CPANEL_SSH_USERNAME }}
+          CPANEL_SSH_PORT: ${{ secrets.CPANEL_SSH_PORT }}
+          CPANEL_SSH_PRIVATE_KEY: ${{ secrets.CPANEL_SSH_PRIVATE_KEY }}
+          CPANEL_SSH_KNOWN_HOSTS: ${{ secrets.CPANEL_SSH_KNOWN_HOSTS }}
+          CPANEL_APP_PATH: ${{ secrets.CPANEL_APP_PATH }}
+          PREVIEW_AGE_RECIPIENT: age1ry79v2lep9e8me0ppdmuhueaevehhrl3vaqfc0fqltrah44evawq6mzwrs
+        run: |
+          set -euo pipefail
+          [[ "$CPANEL_APP_PATH" =~ ^/[a-zA-Z0-9_./-]+$ ]]
+          [[ "${CPANEL_SSH_PORT:-22}" =~ ^[0-9]+$ ]]
+          umask 077
+          ssh_dir=$(mktemp -d)
+          trap 'rm -r "$ssh_dir"' EXIT
+          printf '%s\n' "$CPANEL_SSH_PRIVATE_KEY" > "$ssh_dir/id_ed25519"
+          printf '%s\n' "$CPANEL_SSH_KNOWN_HOSTS" > "$ssh_dir/known_hosts"
+          ssh -i "$ssh_dir/id_ed25519" -o UserKnownHostsFile="$ssh_dir/known_hosts" \
+            -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=20 \
+            -p "${CPANEL_SSH_PORT:-22}" "$CPANEL_SSH_USERNAME@$CPANEL_SSH_HOST" \
+            "cd '$CPANEL_APP_PATH' && . ./scripts/find-python.sh && \"\$PYTHON\" -" \
+            < scripts/searchtok-pin-drafts.py |
+            age -r "$PREVIEW_AGE_RECIPIENT" -o "$RUNNER_TEMP/searchtok-previews.tar.gz.age"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: searchtok-pin-previews-encrypted
+          path: ${{ runner.temp }}/searchtok-previews.tar.gz.age
+          if-no-files-found: error
+          retention-days: 3
