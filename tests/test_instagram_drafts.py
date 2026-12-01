@@ -151,6 +151,7 @@ class DraftTests(unittest.TestCase):
             ("Chocolate mousse", "Chocolate cake", False),
             ("Dark chocolate mousse", "Chocolate mousse", True),
             ("Fluffy pancakes", "Pancakes", True),
+            ("Chocolate crumble", "Chocolate cake", False),
             ("Spinach and artichoke dip in a bread bowl", "Spinach and artichoke pasta", False),
             ("Eggplant stew in sourdough bread bowls", "Aubergine stew", True),
             ("Sourdough bread bowls", "Sourdough grilled cheese sandwich", False),

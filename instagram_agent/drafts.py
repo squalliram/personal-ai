@@ -42,12 +42,12 @@ TOPIC_SPELLINGS = {
 }
 TOPIC_DESCRIPTORS = frozenset(
     "autumn autumnal best blended bowl budget cheap chewy chilly classic cold comforting cosy creamy crispy crunchy "
-    "easy fluffy frosty fudgy gooey hearty "
+    "dessert easy fluffy frosty fudgy gooey hearty "
     "homemade midweek night perfect pureed quick rainy seasonal silky simple smooth snowy stormy ultimate velvety "
     "warming weeknight wet".split()
 )
 DISH_TYPES = frozenset(
-    "bake bread brownie cake cheesecake coffee cookie curry dessert dip drink latte mousse muffin pancake "
+    "bake bread brownie cake cheesecake coffee cookie crumble curry dip drink latte mousse muffin pancake "
     "pasta pie pudding risotto salad sandwich soup stew tart".split()
 )
 E_WORDS = frozenset("brioche brownie cookie ganache pie quiche smoothie veggie".split())
