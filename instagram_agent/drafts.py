@@ -273,10 +273,10 @@ PILLAR_PHRASES = tuple(_topic_words(name) for name in PILLARS.values())
 
 
 def _dish_words(words: frozenset[str]) -> frozenset[str]:
-    """The words naming the dish: without a whole pillar name it contains, or descriptors like "cosy"."""
+    """The words naming the dish: without the pillar name it contains (bar its dish type), or descriptors."""
     for phrase in PILLAR_PHRASES:
         if phrase <= words:
-            words -= phrase
+            words -= phrase - DISH_TYPES
     return words - TOPIC_DESCRIPTORS
 
 
@@ -286,10 +286,12 @@ def repeated_topic(topic: str, recent: list[str]) -> str | None:
     Pillar names (e.g. "Fridge raid soup") recur by design, so only the words beyond them must differ.
     """
     words = _topic_words(topic)
-    dish = _dish_words(words) - DISH_TYPES
+    dish = _dish_words(words)
+    core = dish - DISH_TYPES
     for earlier in recent:
         other = _topic_words(earlier)
-        rest = _dish_words(other) - DISH_TYPES
+        rest = _dish_words(other)
+        rest_core = rest - DISH_TYPES
         if words == other:
             return earlier
         types, earlier_types = words & DISH_TYPES, other & DISH_TYPES
@@ -297,10 +299,9 @@ def repeated_topic(topic: str, recent: list[str]) -> str | None:
             continue
         if dish and dish == rest:
             return earlier
-        smaller = min(len(dish), len(rest))
-        if smaller and (dish <= rest or rest <= dish):
+        if min(len(core), len(rest_core)) and (core <= rest_core or rest_core <= core):
             return earlier
-        if smaller and len(dish & rest) * 5 >= len(dish | rest) * 3:
+        if dish and rest and len(dish & rest) * 5 >= len(dish | rest) * 3:
             return earlier
     return None
 

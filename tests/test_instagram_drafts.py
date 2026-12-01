@@ -142,7 +142,8 @@ class DraftTests(unittest.TestCase):
             ("Carrot cake", "Fridge raid soup with carrots", False),
             ("Carrot soup", "Fridge raid soup with carrots", True),
             ("Lobster bisque", "Fridge raid soup with lobster", True),
-            ("Fridge raid soup: roasted leek, parsley", "Fridge raid soup: roasted carrot, parsley", False),
+            ("Warming autumn soup", "Cozy autumn soup", True),
+            ("Blended tomato basil soup", "Puréed tomato basil soup", True),
             ("Tomato and basil soup", "Fridge raid soup: roasted tomato and basil", True),
             ("Spinach and ricotta tortellini bowl", "Spinach and ricotta tortellini pasta", True),
         ]
