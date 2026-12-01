@@ -7,6 +7,7 @@ import json
 import os
 import shutil
 import sqlite3
+import subprocess
 import sys
 import tarfile
 from contextlib import closing
@@ -162,6 +163,76 @@ def generate_slide(ai, reviewer, slide, folder, number):
     raise DraftBlocked(f"shot {number}: vision review did not pass")
 
 
+MATTE_SAMPLE_WIDTH, MATTE_SAMPLE_HEIGHT = 96, 192
+
+
+def bottom_matte_content_height(rgb):
+    stride = MATTE_SAMPLE_WIDTH * 3
+    if len(rgb) != stride * MATTE_SAMPLE_HEIGHT:
+        raise DraftBlocked("could not inspect source framing")
+    height = MATTE_SAMPLE_HEIGHT
+    while height:
+        row = rgb[(height - 1) * stride : height * stride]
+        if max(row) > 40 or max(row) - min(row) > 10:
+            break
+        height -= 1
+    if height < MATTE_SAMPLE_HEIGHT * 0.6:
+        raise DraftBlocked("too much of the source image is flat dark matte")
+    return height if MATTE_SAMPLE_HEIGHT - height >= 10 else MATTE_SAMPLE_HEIGHT
+
+
+def copy_reviewed_slide(previous, folder, number, reviewer, ffmpeg):
+    for extension in ("jpg", "png"):
+        source = previous / f"slide-{number}.{extension}"
+        if not source.is_symlink() and source.is_file():
+            break
+    else:
+        raise DraftBlocked(f"old shot {number} not found")
+    target = folder / source.name
+    command = [ffmpeg, "-v", "error", "-i", str(source)]
+    try:
+        rgb = subprocess.check_output(
+            [
+                *command,
+                "-vf",
+                f"scale={MATTE_SAMPLE_WIDTH}:{MATTE_SAMPLE_HEIGHT}",
+                "-frames:v",
+                "1",
+                "-pix_fmt",
+                "rgb24",
+                "-threads",
+                "1",
+                "-f",
+                "rawvideo",
+                "-",
+            ],
+            timeout=20,
+        )
+    except (OSError, subprocess.SubprocessError):
+        raise DraftBlocked(f"could not inspect old shot {number}") from None
+    height = bottom_matte_content_height(rgb)
+    trimmed = height != MATTE_SAMPLE_HEIGHT
+    if trimmed:
+        render._run(
+            [
+                *command,
+                "-vf",
+                f"crop=iw:trunc(ih*{height}/{MATTE_SAMPLE_HEIGHT * 2})*2:0:0",
+                "-frames:v",
+                "1",
+                "-update",
+                "1",
+                str(target),
+            ]
+        )
+    else:
+        shutil.copyfile(source, target)
+    result = image_review.check(reviewer, target.read_bytes())
+    if result["status"] != "passed":
+        raise DraftBlocked(f"old shot {number} visual review: {result['status']}")
+    return target.name, result, trimmed
+
+
 def rerender_shots(visual, count, each):
     selected = set()
     for frame in visual["frames"]:
@@ -175,8 +246,9 @@ def rerender_shots(visual, count, each):
     return sorted(selected)
 
 
-def prepare(conn, media, scratch, slug, ai, reviewer, track, caps, now, *, retry_render=True):
-    draft_id = candidate_id(slug)
+def prepare(conn, media, scratch, slug, ai, reviewer, track, caps, now, *, retry_render=True, replace_pending=False):
+    previous_id = candidate_id(slug) if replace_pending else None
+    draft_id = candidate_id(f"{slug}:full-bleed") if replace_pending else candidate_id(slug)
     existing = conn.execute(
         "SELECT topic,kind,status,scheduled_for,review_score,reel FROM drafts WHERE draft_id=?", (draft_id,)
     ).fetchone()
@@ -206,15 +278,37 @@ def prepare(conn, media, scratch, slug, ai, reviewer, track, caps, now, *, retry
         return draft_id, existing["review_score"], reel
     if final.exists() or final.is_symlink():
         raise DraftBlocked("draft directory already exists; left untouched")
+    previous = None
+    if previous_id:
+        previous = conn.execute("SELECT * FROM drafts WHERE draft_id=?", (previous_id,)).fetchone()
+        old_media = media / previous_id
+        if (
+            previous is None
+            or previous["status"] != "pending"
+            or previous["scheduled_for"] is not None
+            or previous["kind"] != "reel"
+            or previous["topic"] != SHOTS[slug][0]
+            or old_media.is_symlink()
+            or not old_media.is_dir()
+        ):
+            raise DraftBlocked("old draft is no longer pending and unscheduled; left untouched")
+        old_reel = json.loads(previous["reel"] or "{}")
+        if old_reel.get("pin_proposal") != CAMPAIGN or old_reel.get("hold") is not True:
+            raise DraftBlocked("old draft is not a held campaign pin; left untouched")
     draft = spec(slug)
     drafts.review(ai, drafts.context(conn, now), [draft], rules=RULES)
     if draft["review_score"] < drafts.PASS_SCORE:
         raise DraftBlocked(f"text review did not pass ({draft['review_score']})")
     folder = scratch / draft_id
     folder.mkdir(mode=0o700)
-    checks = []
+    checks, trimmed_shots = [], []
     for number, slide in enumerate(draft["slides"], 1):
-        slide["file"], result = generate_slide(ai, reviewer, slide, folder, number)
+        if previous is not None:
+            slide["file"], result, trimmed = copy_reviewed_slide(old_media, folder, number, reviewer, caps["ffmpeg"])
+            if trimmed:
+                trimmed_shots.append(number)
+        else:
+            slide["file"], result = generate_slide(ai, reviewer, slide, folder, number)
         checks.append({"slide": number, "attempts": [result]})
     count = len(draft["slides"])
     each = render.photo_seconds(count)
@@ -233,6 +327,8 @@ def prepare(conn, media, scratch, slug, ai, reviewer, track, caps, now, *, retry
     }
     if slug == "start-here":
         reel["hard_cuts"] = True
+    if previous_id:
+        reel.update(replaces=previous_id, trimmed_shots=trimmed_shots)
     reel = render.render(conn, scratch, draft_id, reel, caps)
     visual = image_review.frames(folder / reel["file"], reel["seconds"], reviewer, caps["ffmpeg"], render._run)
     if retry_render and visual["status"] == "failed" and (retry := rerender_shots(visual, count, each)):
@@ -265,20 +361,35 @@ def prepare(conn, media, scratch, slug, ai, reviewer, track, caps, now, *, retry
     draft.update(draft_id=draft_id, reel=reel, scheduled_for=None)
     folder.rename(final)
     try:
-        with conn:
-            storage.insert_draft(conn, draft, now.astimezone(drafts.LONDON).date().isoformat(), now.isoformat())
+        day, stamp = now.astimezone(drafts.LONDON).date().isoformat(), now.isoformat()
+        if previous is not None:
+            if not storage.replace_unscheduled_draft(conn, previous, draft, day, stamp):
+                raise DraftBlocked("old draft changed during review; left untouched")
+        else:
+            with conn:
+                storage.insert_draft(conn, draft, day, stamp)
     except Exception:
         final.rename(folder)
         raise
     return draft_id, draft["review_score"], reel
 
 
-def outputs(conn, media, scratch, ai, reviewer, track, caps, now, *, only=None):
+def outputs(conn, media, scratch, ai, reviewer, track, caps, now, *, only=None, replace_pending=False):
     results, preview = [], []
     for slug in (only,) if only else SHOTS:
         try:
             draft_id, score, reel = prepare(
-                conn, media, scratch, slug, ai, reviewer, track, caps, now, retry_render=only is None
+                conn,
+                media,
+                scratch,
+                slug,
+                ai,
+                reviewer,
+                track,
+                caps,
+                now,
+                retry_render=only is None,
+                replace_pending=replace_pending,
             )
         except DraftBlocked as exc:
             results.append({"slug": slug, "blocked": str(exc)})
@@ -300,7 +411,12 @@ def outputs(conn, media, scratch, ai, reviewer, track, caps, now, *, only=None):
         )
         video = media / draft_id / "reel.mp4"
         preview.append((video, f"{slug}/reel.mp4"))
-        for idx, second in enumerate((0.7, 7.0, reel["seconds"] - 1), 1):
+        if replace_pending:
+            results[-1].update(replaced_draft_id=reel["replaces"], trimmed_source_shots=reel["trimmed_shots"])
+            seconds = (*range(0, int(reel["seconds"]), 3), reel["seconds"] - 1.5 / render.FPS)
+        else:
+            seconds = (0.7, 7.0, reel["seconds"] - 1)
+        for idx, second in enumerate(seconds, 1):
             frame = scratch / f"{slug}-{idx}.jpg"
             render._run(
                 [caps["ffmpeg"], "-v", "error", "-ss", str(second), "-i", str(video), "-frames:v", "1", str(frame)]
@@ -309,10 +425,33 @@ def outputs(conn, media, scratch, ai, reviewer, track, caps, now, *, only=None):
     return results, preview
 
 
+def daily_snapshot(db, now):
+    day = now.astimezone(drafts.LONDON).date().isoformat()
+    with closing(storage.connect(db, read_only=True)) as conn:
+        previous_count = conn.execute("SELECT COUNT(*) FROM drafts WHERE created_on=?", (day,)).fetchone()[0] - sum(
+            storage.image_review_rejected(row)
+            for row in conn.execute("SELECT status,reel FROM drafts WHERE created_on=? AND status='rejected'", (day,))
+        )
+        return {
+            "day": day,
+            "checked_at": now.isoformat(),
+            "previous_count": previous_count,
+            "regular_count": storage.drafts_on(conn, day),
+            "daily_quota": cli.DAILY_DRAFTS,
+            "start_hour_london": cli.DAILY_FROM_HOUR,
+            "daily_runs": dict(
+                conn.execute("SELECT outcome, COUNT(*) FROM daily_runs WHERE run_on=? GROUP BY outcome", (day,))
+            ),
+        }
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--only", choices=SHOTS)
+    parser.add_argument("--replace-pending", action="store_true")
     args = parser.parse_args()
+    if args.replace_pending and args.only != "start-here":
+        parser.error("--replace-pending requires --only start-here")
     os.umask(0o077)
     db, media = Path("data/instagram.sqlite3"), Path("data/instagram/drafts")
     if not db.is_file() or db.is_symlink() or not media.is_dir() or media.is_symlink():
@@ -339,11 +478,15 @@ def main():
         copy = scratch / original.relative_to(media)
         copy.parent.mkdir(mode=0o700, parents=True)
         shutil.copyfile(original, copy)
+        now = datetime.now(timezone.utc)
+        before = daily_snapshot(db, now) if args.replace_pending else None
         results, items = outputs(
-            conn, media, scratch, ai, reviewer, track, caps, datetime.now(timezone.utc), only=args.only
+            conn, media, scratch, ai, reviewer, track, caps, now, only=args.only, replace_pending=args.replace_pending
         )
         with tarfile.open(fileobj=sys.stdout.buffer, mode="w|gz") as archive:
-            data = json.dumps(results, indent=2).encode()
+            data = json.dumps(
+                {"daily_before_replacement": before, "drafts": results} if before else results, indent=2
+            ).encode()
             info = tarfile.TarInfo("results.json")
             info.size = len(data)
             archive.addfile(info, io.BytesIO(data))

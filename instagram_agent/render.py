@@ -124,7 +124,14 @@ def _layout(beat: dict, index: int) -> tuple[list[str], int, int]:
     return lines(beat["text"], hook), size, int(HEIGHT * (0.24 if hook else 0.56))
 
 
-def _drawtext(beats: list[dict], work: Path) -> list[str]:
+def _beat_window(beat: dict, hard_cuts: bool) -> str:
+    start, end = beat["start"], beat["end"]
+    if hard_cuts:
+        return f"gte(t,{start})*lt(t,{end})"
+    return f"between(t,{start},{end})"
+
+
+def _drawtext(beats: list[dict], work: Path, *, hard_cuts: bool = False) -> list[str]:
     filters = []
     for index, beat in enumerate(beats):
         rows, size, top = _layout(beat, index)
@@ -134,8 +141,8 @@ def _drawtext(beats: list[dict], work: Path) -> list[str]:
             filters.append(
                 f"drawtext=fontfile={_safe(FONT)}:textfile={_safe(file)}:expansion=none:fontsize={size}:"
                 f"fontcolor=white:box=1:boxcolor=black@0.55:boxborderw=18:x=(w-text_w)/2:"
-                f"alpha='max(0.15,min(1,(t-{beat['start']})/0.25))':"
-                f"y={top + row * int(size * 1.45)}:enable='between(t,{beat['start']},{beat['end']})'"
+                + ("" if hard_cuts else f"alpha='max(0.15,min(1,(t-{beat['start']})/0.25))':")
+                + f"y={top + row * int(size * 1.45)}:enable='{_beat_window(beat, hard_cuts)}'"
             )
     return filters
 
@@ -211,11 +218,11 @@ def command(draft_dir: Path, reel: dict, work: Path, caps: dict, track: Path | N
     beats = _beats(reel)
     inputs: list[str] = []
     graph: list[str] = []
+    hard_cuts = reel.get("source") == "photos" and reel.get("hard_cuts") is True
     if reel.get("source") == "photos":
         photos = int(reel["photos"])
         count = photo_segments(photos)
         each = photo_seconds(photos)
-        hard_cuts = reel.get("hard_cuts") is True
         transitions = not hard_cuts and bool(caps.get("xfade"))
         for n in range(count):
             number = n % photos + 1
@@ -246,7 +253,8 @@ def command(draft_dir: Path, reel: dict, work: Path, caps: dict, track: Path | N
                 )
                 previous = label
         else:
-            graph.append("".join(f"[v{n}]" for n in range(count)) + f"concat=n={count}:v=1:a=0[base]")
+            clock = f",settb=1/{FPS},setpts=N" if hard_cuts else ""
+            graph.append("".join(f"[v{n}]" for n in range(count)) + f"concat=n={count}:v=1:a=0{clock}[base]")
         seconds, source_audio = round(each * count, 2), None
     else:
         trim = reel.get("trim") or {"in": 0, "out": reel["seconds"]}
@@ -256,16 +264,15 @@ def command(draft_dir: Path, reel: dict, work: Path, caps: dict, track: Path | N
         count, source_audio = 1, "0:a" if reel.get("audio", True) else None
     label = "base"
     if caps["drawtext"]:
-        graph.append(f"[{label}]" + ",".join(_drawtext(beats, work) or ["null"]) + "[texted]")
+        graph.append(f"[{label}]" + ",".join(_drawtext(beats, work, hard_cuts=hard_cuts) or ["null"]) + "[texted]")
         label = "texted"
     else:
         for index, png in enumerate(_pngs(beats, work)):
             inputs += ["-loop", "1", "-framerate", str(FPS), "-i", str(png)]
             beat = beats[index]
-            graph.append(f"[{count + index}:v]format=rgba,fade=t=in:st={beat['start']}:d=0.25:alpha=1[ink{index}]")
-            graph.append(
-                f"[{label}][ink{index}]overlay=0:0:enable='between(t,{beat['start']},{beat['end']})'[t{index}]"
-            )
+            fade = "" if hard_cuts else f",fade=t=in:st={beat['start']}:d=0.25:alpha=1"
+            graph.append(f"[{count + index}:v]format=rgba{fade}[ink{index}]")
+            graph.append(f"[{label}][ink{index}]overlay=0:0:enable='{_beat_window(beat, hard_cuts)}'[t{index}]")
             label = f"t{index}"
         count += len(beats)
     graph.append(f"[{label}]format=yuv420p[vout]")

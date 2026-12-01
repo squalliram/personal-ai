@@ -127,6 +127,76 @@ class SearchTokPinDraftsTests(unittest.TestCase):
             self.prepare("start-here")
         self.assertEqual(self.conn.execute("SELECT status FROM drafts").fetchone()[0], "rejected")
 
+    def test_flat_bottom_matte_is_removed_but_textured_shadows_are_not(self):
+        row = bytes([220, 150, 90] * pin.MATTE_SAMPLE_WIDTH)
+        matte = bytes([23] * len(row))
+        textured = bytes([10, 23, 32] * pin.MATTE_SAMPLE_WIDTH)
+        self.assertEqual(pin.bottom_matte_content_height(row * 150 + matte * 42), 150)
+        self.assertEqual(pin.bottom_matte_content_height(row * 150 + textured * 42), 192)
+
+    def test_replacement_only_rejects_the_old_pin_after_review_and_insert(self):
+        old, _, _ = self.prepare("start-here")
+        self.prepare("budget-bowl")
+        self.prepare("pick-a-swirl")
+        new = pin.candidate_id("start-here:full-bleed")
+
+        def reuse(previous, folder, number, reviewer, ffmpeg):
+            name, result = self.slide(None, None, None, folder, number)
+            return name, result, number == 1
+
+        def replace():
+            return pin.prepare(
+                self.conn,
+                self.media,
+                self.scratch,
+                "start-here",
+                None,
+                None,
+                TRACK,
+                {"ffmpeg": "ffmpeg"},
+                NOW,
+                retry_render=False,
+                replace_pending=True,
+            )
+
+        def verify_old():
+            self.assertFalse((self.media / new).exists())
+            row = self.conn.execute("SELECT status,scheduled_for FROM drafts WHERE draft_id=?", (old,)).fetchone()
+            self.assertEqual(tuple(row), ("pending", None))
+            self.assertIsNone(self.conn.execute("SELECT decision FROM examples WHERE draft_id=?", (old,)).fetchone())
+
+        with patch.object(pin, "copy_reviewed_slide", side_effect=reuse) as copy:
+            self.vision.return_value = {"status": "failed"}
+            with self.assertRaisesRegex(pin.DraftBlocked, "rendered frame review"):
+                replace()
+            verify_old()
+            (self.scratch / new).rename(self.scratch / "failed-review")
+            self.vision.return_value = {"status": "passed", "reasons": [], "frames": []}
+            with patch.object(storage, "insert_draft", side_effect=RuntimeError("insert failed")):
+                with self.assertRaisesRegex(RuntimeError, "insert failed"):
+                    replace()
+            verify_old()
+            (self.scratch / new).rename(self.scratch / "failed-insert")
+            draft_id, _, reel = replace()
+            self.assertEqual(copy.call_count, 18)
+
+        self.assertEqual((draft_id, reel["replaces"], reel["trimmed_shots"]), (new, old, [1]))
+        rows = dict(self.conn.execute("SELECT draft_id, status FROM drafts"))
+        self.assertEqual(
+            rows,
+            {
+                old: "rejected",
+                new: "pending",
+                **{pin.candidate_id(slug): "pending" for slug in ("budget-bowl", "pick-a-swirl")},
+            },
+        )
+        self.assertEqual(
+            self.conn.execute("SELECT scheduled_for FROM drafts WHERE draft_id=?", (new,)).fetchone()[0], None
+        )
+        self.assertEqual(
+            self.conn.execute("SELECT decision FROM examples WHERE draft_id=?", (old,)).fetchone()[0], "rejected"
+        )
+
     def test_weak_text_review_never_renders_or_queues(self):
         self.review.side_effect = lambda ai, ctx, drafts, **kwargs: drafts[0].update(review_score=69)
         with self.assertRaisesRegex(pin.DraftBlocked, "text review did not pass"):
