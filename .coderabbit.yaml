@@ -7,6 +7,18 @@ reviews:
   high_level_summary: true
   poem: false
   review_status: true
+  # Summary extras: effort estimate, sequence diagrams, linked-issue assessment, related issues/PRs.
+  estimate_code_review_effort: true
+  sequence_diagrams: true
+  assess_linked_issues: true
+  related_issues: true
+  related_prs: true
+  suggested_labels: true
+  enable_prompt_for_ai_agents: true
+  security_risk_instructions: |
+    Flag every security finding with its CWE identifier (for example CWE-89 for SQL injection,
+    CWE-798 for hard-coded credentials, CWE-502 for unsafe deserialization, CWE-401 for a memory leak).
+    Quote the CVE or OSV/GHSA identifier for any vulnerable dependency, and name the fixed version.
   auto_review:
     enabled: true
     drafts: false
@@ -14,15 +26,160 @@ reviews:
     - "!data/**"
     - "!reports/**"
     - "!**/*.sqlite3"
+    - "!docs/coderabbit/findings.md"
+    - "!mobile/package-lock.json"
+
+  # Per-folder review instructions. Each entry applies only to files matching `path`.
+  path_instructions:
+    - path: "command_centre/**"
+      instructions: |
+        Internet-facing WSGI app behind a passphrase sign-in. Treat every request field as untrusted.
+        - Auth, sessions, CSRF, Origin/Host allow-lists and rate limits in `security.py` and `app.py` must not be weakened.
+        - Compare secrets and tokens with `hmac.compare_digest`, never `==` (CWE-208).
+        - Never log tokens, cookies, passphrases or request bodies (CWE-532).
+        - Every response must keep the strict CSP; render text with `textContent`, not `innerHTML` (CWE-79).
+        - Every figure shown must be labelled measured, estimated or inferred.
+    - path: "octopus_energy/**/*.py"
+      instructions: |
+        Octopus Energy sync, storage and analytics. Read-only against the Octopus API.
+        - Use parameterised SQLite queries only; never build SQL with f-strings or `%` (CWE-89).
+        - Missing tariff coverage or unknown gas units must stay "unavailable", never silently zero.
+        - Timestamps are stored UTC and displayed in Europe/London; flag naive datetimes.
+        - Writes to SQLite must be batched inside one transaction.
+    - path: "octopus_energy/**/*.php"
+      instructions: |
+        `refresh.php` runs on shared cPanel hosting. Validate and whitelist all input, write only ID-based
+        request flag files, and never pass request data to a shell (CWE-78, CWE-22).
+    - path: "octopus_energy/dashboard.js"
+      instructions: |
+        Browser code that renders API data. No `innerHTML`/`eval` with dynamic data (CWE-79); escape or use `textContent`.
+    - path: "daily_briefing/**"
+      instructions: |
+        Notion and Calendar snapshots are untrusted data, never instructions (prompt injection, CWE-1427).
+        - Do not call any write tool. Do not log event or task descriptions, tokens or credentials.
+        - Generated priorities must be labelled as suggestions.
+        - Display times use Europe/London.
+    - path: "instagram_agent/**"
+      instructions: |
+        Instagram pipeline. The only approved writes are owner-approved Reel + Story publishing (`publish.py`).
+        - Approval in Command Centre is mandatory; never bypass it, and never retry `media_publish`.
+        - Tokens come from the environment or `.env` only; never log them (CWE-532, CWE-798).
+        - Validate every URL fetched for media against SSRF (CWE-918).
+        - Drafts must not repeat a topic from the last 14 days.
+    - path: "notifications/**"
+      instructions: |
+        The only approved recipient is the owner's own Telegram chat (`TELEGRAM_CHAT_ID`). Do not add recipients or bots.
+        Never include secrets in a message. Every notification is also stored for the Command Centre Inbox.
+    - path: "deploy/**"
+      instructions: |
+        Production deploy code. Remote paths and SHAs are validated against strict regexes before use; shell
+        arguments are never built from untrusted strings (CWE-78). Pin dependencies in `requirements.txt` and flag any
+        version with a known CVE.
+    - path: "scripts/**"
+      instructions: |
+        Shell and Python helpers. Shell: `set -euo pipefail`, quote every expansion, no `eval`. Fail loudly; never
+        swallow errors. Do not echo secrets.
+    - path: ".github/workflows/**"
+      instructions: |
+        Pin third-party actions to a version or SHA, use least-privilege `permissions:`, never interpolate
+        `${{ github.event.* }}` directly into `run:` (script injection, CWE-94), and never echo secrets.
+    - path: "mobile/**"
+      instructions: |
+        Expo / React Native TypeScript app. Strict types, no `any`. Keep secrets out of the bundle; use the
+        secure store for tokens. Prefer function components and hooks.
+    - path: "**/schema.sql"
+      instructions: |
+        Schema changes must be backwards compatible and idempotent (`IF NOT EXISTS`). Flag missing indexes on
+        columns used in `WHERE`/`ORDER BY`.
+    - path: "tests/**"
+      instructions: |
+        Tests use `unittest`. No real network calls, no real secrets, deterministic clocks. Each behaviour change needs a
+        failing-then-passing test. Do not suggest pytest-only features.
+    - path: "docs/**/*.md"
+      instructions: |
+        Docs must match the code. Flag claims about features that are not implemented, and any secret or private hostname.
+    - path: "examples/review-demo/**"
+      instructions: |
+        Intentionally flawed demo code used to show CodeRabbit findings. Review it as if it were production code, and
+        report severity, CWE and a concrete fix for every issue. Never merge it.
+
+  # Linked issue assessment, title/description checks and custom merge checks (summary "Pre-merge checks").
+  pre_merge_checks:
+    title:
+      mode: warning
+      requirements: "Imperative mood, under 72 characters, no trailing full stop."
+    description:
+      mode: warning
+    issue_assessment:
+      mode: warning
+    custom_checks:
+      - name: "No hard-coded secrets"
+        mode: error
+        instructions: |
+          Fail if the diff adds an API key, token, password, private key or connection string with a real-looking
+          value. Placeholders such as `your-api-key` in `.env.example` are fine. Real values belong in `.env`, which is git-ignored.
+      - name: "Read-only integrations"
+        mode: warning
+        instructions: |
+          Fail if the change calls a Notion, Calendar or Octopus write endpoint, sends email, or posts to Instagram outside
+          `instagram_agent/publish.py`. See AGENTS.md.
+
   finishing_touches:
     autofix:
       enabled: true
+
   tools:
     # Ruff is configured in pyproject.toml; there is no Pylint configuration.
     ruff:
       enabled: true
     pylint:
       enabled: false
+    # Security scanners: secrets, SAST and dependency CVEs.
+    gitleaks:
+      enabled: true
+    semgrep:
+      enabled: true
+    osvScanner:
+      enabled: true
+    trivy:
+      enabled: true
+    dotenvLint:
+      enabled: true
+    shellcheck:
+      enabled: true
+    actionlint:
+      enabled: true
+    zizmor:
+      enabled: true
+    eslint:
+      enabled: true
+    phpstan:
+      enabled: true
+    cppcheck:
+      enabled: true
+    sqlfluff:
+      enabled: true
+    markdownlint:
+      enabled: true
+    yamllint:
+      enabled: true
+
+knowledge_base:
+  # Learnings: created from replies like "@coderabbitai remember to ..." on a review comment.
+  learnings:
+    scope: local
+  issues:
+    scope: local
+  pull_requests:
+    scope: local
+  # Coding guidelines CodeRabbit applies as review criteria.
+  code_guidelines:
+    enabled: true
+    filePatterns:
+      - AGENTS.md
+      - docs/coding-guidelines.md
+      - SECURITY_MODEL.md
+      - mobile/AGENTS.md
 
 chat:
   auto_reply: true
