@@ -261,6 +261,59 @@ class SearchTokPinDraftsTests(unittest.TestCase):
         self.assertEqual(self.review.call_count, 3)
         self.assertEqual([call.args[0] for call in backoff.call_args_list], [2, 4])
 
+    def test_previews_read_the_scheduled_source_without_changing_rows_or_production_files(self):
+        originals = {slug: self.prepare(slug)[0] for slug in pin.SHOTS}
+        start = originals["start-here"]
+        self.assertTrue(storage.decide_draft(self.conn, start, "approved", NOW.isoformat()))
+        self.assertTrue(storage.decide_draft(self.conn, originals["pick-a-swirl"], "rejected", NOW.isoformat()))
+        rows_before = list(self.conn.execute("SELECT * FROM drafts ORDER BY draft_id"))
+        examples_before = list(self.conn.execute("SELECT * FROM examples ORDER BY draft_id"))
+        mtimes_before = {path: path.stat().st_mtime_ns for path in self.media.glob("*/reel.mp4")}
+        self.encoder.reset_mock()
+        self.vision.reset_mock()
+        self.slides.reset_mock()
+
+        def reuse(previous, folder, number, reviewer, ffmpeg):
+            name, result = self.slide(None, None, None, folder, number)
+            return name, result, False
+
+        with (
+            closing(storage.connect(self.root / "test.sqlite3", read_only=True)) as read_only,
+            tempfile.TemporaryDirectory(dir=self.root) as working,
+            patch.object(pin, "copy_reviewed_slide", side_effect=reuse) as copy,
+            patch.object(pin.render, "_run", side_effect=lambda argv: Path(argv[-1]).write_bytes(b"frame")),
+        ):
+            before = pin.campaign_snapshot(read_only)
+            results, previews = pin.outputs(
+                read_only,
+                self.media,
+                Path(working),
+                None,
+                None,
+                TRACK,
+                {"ffmpeg": "ffmpeg"},
+                NOW,
+                preview_only=True,
+            )
+            self.assertEqual(before, pin.campaign_snapshot(read_only))
+            self.assertEqual(
+                [(item["slug"], item["status"]) for item in results],
+                [
+                    ("start-here", "preview_only"),
+                    ("budget-bowl", "preview_only"),
+                ],
+            )
+            self.assertEqual([item["source_draft_id"] for item in results], [start, originals["budget-bowl"]])
+            self.assertEqual(len(previews), 16)
+            self.assertTrue(all(path.is_relative_to(working) and path.is_file() for path, _ in previews))
+            self.assertEqual(copy.call_count, 12)
+        self.assertEqual(rows_before, list(self.conn.execute("SELECT * FROM drafts ORDER BY draft_id")))
+        self.assertEqual(examples_before, list(self.conn.execute("SELECT * FROM examples ORDER BY draft_id")))
+        self.assertEqual(mtimes_before, {path: path.stat().st_mtime_ns for path in self.media.glob("*/reel.mp4")})
+        self.slides.assert_not_called()
+        self.assertEqual(self.encoder.call_count, 2)
+        self.assertEqual(self.vision.call_count, 2)
+
     def test_text_review_stops_after_three_transient_attempts_or_one_permanent_failure(self):
         for message, attempts in (
             ("Workers AI returned no JSON reply", 3),

@@ -23,6 +23,7 @@ from instagram_agent.openai_client import AIError, image_extension
 from octopus_energy.cli import load_env
 
 CAMPAIGN = "searchtok-pins-2026-12-01"
+PREVIEW_SLUGS = ("start-here", "budget-bowl")
 RULES = (
     "Review this UK cosy weeknight cooking Reel, not a carousel. It has six three-second shots, "
     "shows the finished food immediately and uses food-only stills and instrumental audio. "
@@ -269,12 +270,30 @@ def review_text(ai, context, draft):
             time.sleep(2**attempt)
 
 
-def prepare(conn, media, scratch, slug, ai, reviewer, track, caps, now, *, retry_render=True, replace_pending=False):
-    previous_id = candidate_id(slug) if replace_pending else None
+def prepare(
+    conn,
+    media,
+    scratch,
+    slug,
+    ai,
+    reviewer,
+    track,
+    caps,
+    now,
+    *,
+    retry_render=True,
+    replace_pending=False,
+    preview_only=False,
+):
+    previous_id = candidate_id(slug) if replace_pending or preview_only else None
     draft_id = candidate_id(f"{slug}:full-bleed") if replace_pending else candidate_id(slug)
-    existing = conn.execute(
-        "SELECT topic,kind,status,scheduled_for,review_score,reel FROM drafts WHERE draft_id=?", (draft_id,)
-    ).fetchone()
+    existing = (
+        None
+        if preview_only
+        else conn.execute(
+            "SELECT topic,kind,status,scheduled_for,review_score,reel FROM drafts WHERE draft_id=?", (draft_id,)
+        ).fetchone()
+    )
     final = media / draft_id
     if existing:
         try:
@@ -299,7 +318,7 @@ def prepare(conn, media, scratch, slug, ai, reviewer, track, caps, now, *, retry
         if not safe:
             raise DraftBlocked("existing draft changed; left untouched")
         return draft_id, existing["review_score"], reel
-    if final.exists() or final.is_symlink():
+    if not preview_only and (final.exists() or final.is_symlink()):
         raise DraftBlocked("draft directory already exists; left untouched")
     previous = None
     if previous_id:
@@ -307,17 +326,17 @@ def prepare(conn, media, scratch, slug, ai, reviewer, track, caps, now, *, retry
         old_media = media / previous_id
         if (
             previous is None
-            or previous["status"] != "pending"
-            or previous["scheduled_for"] is not None
             or previous["kind"] != "reel"
             or previous["topic"] != SHOTS[slug][0]
             or old_media.is_symlink()
             or not old_media.is_dir()
         ):
+            raise DraftBlocked("source draft or media unavailable; left untouched")
+        if not preview_only and (previous["status"] != "pending" or previous["scheduled_for"] is not None):
             raise DraftBlocked("old draft is no longer pending and unscheduled; left untouched")
         old_reel = json.loads(previous["reel"] or "{}")
-        if old_reel.get("pin_proposal") != CAMPAIGN or old_reel.get("hold") is not True:
-            raise DraftBlocked("old draft is not a held campaign pin; left untouched")
+        if old_reel.get("pin_proposal") != CAMPAIGN or (not preview_only and old_reel.get("hold") is not True):
+            raise DraftBlocked("source draft is not an eligible campaign pin; left untouched")
     draft = spec(slug)
     review_text(ai, drafts.context(conn, now), draft)
     if draft["review_score"] < drafts.PASS_SCORE:
@@ -348,13 +367,20 @@ def prepare(conn, media, scratch, slug, ai, reviewer, track, caps, now, *, retry
         "hold": True,
         "music": {k: track[k] for k in ("track_id", "title", "licence")} | {"mix": "replace"},
     }
-    if replace_pending or slug == "start-here":
+    if replace_pending or preview_only or slug == "start-here":
         reel["hard_cuts"] = True
-    if previous_id:
+    if replace_pending:
         reel.update(replaces=previous_id, trimmed_shots=trimmed_shots)
+    if preview_only:
+        reel.update(preview_source=previous_id, trimmed_shots=trimmed_shots)
     reel = render.render(conn, scratch, draft_id, reel, caps)
     visual = image_review.frames(folder / reel["file"], reel["seconds"], reviewer, caps["ffmpeg"], render._run)
-    if retry_render and visual["status"] == "failed" and (retry := rerender_shots(visual, count, each)):
+    if (
+        retry_render
+        and not preview_only
+        and visual["status"] == "failed"
+        and (retry := rerender_shots(visual, count, each))
+    ):
         for idx in retry:
             slide = draft["slides"][idx]
             (folder / slide["file"]).unlink()
@@ -381,6 +407,8 @@ def prepare(conn, media, scratch, slug, ai, reviewer, track, caps, now, *, retry
         reasons = "; ".join(details or visual.get("reasons", []))[:750]
         raise DraftBlocked(f"rendered frame review: {visual['status']}" + (f" — {reasons}" if reasons else ""))
     reel["image_review"] = {"slides": checks, **visual}
+    if preview_only:
+        return draft_id, draft["review_score"], reel
     draft.update(draft_id=draft_id, reel=reel, scheduled_for=None)
     folder.rename(final)
     try:
@@ -397,9 +425,12 @@ def prepare(conn, media, scratch, slug, ai, reviewer, track, caps, now, *, retry
     return draft_id, draft["review_score"], reel
 
 
-def outputs(conn, media, scratch, ai, reviewer, track, caps, now, *, only=None, replace_pending=False):
+def outputs(
+    conn, media, scratch, ai, reviewer, track, caps, now, *, only=None, replace_pending=False, preview_only=False
+):
     results, preview = [], []
-    for slug in (only,) if only else SHOTS:
+    slugs = PREVIEW_SLUGS if preview_only else SHOTS
+    for slug in (only,) if only else slugs:
         try:
             draft_id, score, reel = prepare(
                 conn,
@@ -413,6 +444,7 @@ def outputs(conn, media, scratch, ai, reviewer, track, caps, now, *, only=None, 
                 now,
                 retry_render=only is None and not replace_pending,
                 replace_pending=replace_pending,
+                preview_only=preview_only,
             )
         except DraftBlocked as exc:
             results.append({"slug": slug, "blocked": str(exc)})
@@ -420,22 +452,27 @@ def outputs(conn, media, scratch, ai, reviewer, track, caps, now, *, only=None, 
         except (AIError, render.RenderError) as exc:
             results.append({"slug": slug, "blocked": type(exc).__name__})
             continue
-        results.append(
-            {
-                "slug": slug,
-                "draft_id": draft_id,
-                "review_score": score,
-                "visual_review": reel["image_review"]["status"],
-                "seconds": reel["seconds"],
-                "music": reel["music"]["title"],
-                "status": "pending",
-                "scheduled_for": None,
-            }
-        )
-        video = media / draft_id / "reel.mp4"
+        result = {
+            "slug": slug,
+            "review_score": score,
+            "visual_review": reel["image_review"]["status"],
+            "seconds": reel["seconds"],
+            "music": reel["music"]["title"],
+        }
+        if preview_only:
+            result.update(
+                status="preview_only",
+                source_draft_id=reel["preview_source"],
+                trimmed_source_shots=reel["trimmed_shots"],
+            )
+        else:
+            result.update(draft_id=draft_id, status="pending", scheduled_for=None)
+        results.append(result)
+        video = (scratch if preview_only else media) / draft_id / "reel.mp4"
         preview.append((video, f"{slug}/reel.mp4"))
         if replace_pending:
-            results[-1].update(replaced_draft_id=reel["replaces"], trimmed_source_shots=reel["trimmed_shots"])
+            result.update(replaced_draft_id=reel["replaces"], trimmed_source_shots=reel["trimmed_shots"])
+        if replace_pending or preview_only:
             seconds = (*range(0, int(reel["seconds"]), 3), reel["seconds"] - 1.5 / render.FPS)
         else:
             seconds = (0.7, 7.0, reel["seconds"] - 1)
@@ -487,8 +524,12 @@ def campaign_snapshot(conn):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--only", choices=SHOTS)
-    parser.add_argument("--replace-pending", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--replace-pending", action="store_true")
+    mode.add_argument("--preview-only", action="store_true")
     args = parser.parse_args()
+    if args.preview_only and args.only and args.only not in PREVIEW_SLUGS:
+        parser.error("--preview-only supports Start here and Budget bowl")
     os.umask(0o077)
     db, media = Path("data/instagram.sqlite3"), Path("data/instagram/drafts")
     if not db.is_file() or db.is_symlink() or not media.is_dir() or media.is_symlink():
@@ -498,9 +539,10 @@ def main():
     caps = render.capabilities()
     if not ai or not reviewer or not render.can_render("photos", caps):
         raise SystemExit("Existing image, review and photo render providers required.")
+    db_mode = "ro" if args.preview_only else "rw"
     with (
-        closing(sqlite3.connect(db.resolve().as_uri() + "?mode=rw", uri=True, timeout=5)) as conn,
-        TemporaryDirectory(prefix=".pin-reels-", dir=media) as working,
+        closing(sqlite3.connect(db.resolve().as_uri() + f"?mode={db_mode}", uri=True, timeout=5)) as conn,
+        TemporaryDirectory(prefix=".pin-reels-", dir=None if args.preview_only else media) as working,
     ):
         conn.row_factory = sqlite3.Row
         choices = music.for_reel(conn, media)
@@ -517,12 +559,29 @@ def main():
         shutil.copyfile(original, copy)
         now = datetime.now(timezone.utc)
         before = daily_snapshot(db, now) if args.replace_pending else None
+        campaign_before = campaign_snapshot(conn) if args.preview_only else None
         results, items = outputs(
-            conn, media, scratch, ai, reviewer, track, caps, now, only=args.only, replace_pending=args.replace_pending
+            conn,
+            media,
+            scratch,
+            ai,
+            reviewer,
+            track,
+            caps,
+            now,
+            only=args.only,
+            replace_pending=args.replace_pending,
+            preview_only=args.preview_only,
         )
         receipt = results
         if args.replace_pending:
             receipt = {"daily_before_replacement": before, "drafts": results, "campaign_after": campaign_snapshot(conn)}
+        elif args.preview_only:
+            receipt = {
+                "previews": results,
+                "campaign_before": campaign_before,
+                "campaign_after": campaign_snapshot(conn),
+            }
         with tarfile.open(fileobj=sys.stdout.buffer, mode="w|gz") as archive:
             data = json.dumps(receipt, indent=2).encode()
             info = tarfile.TarInfo("results.json")
