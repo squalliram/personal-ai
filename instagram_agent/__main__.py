@@ -25,7 +25,11 @@ except Exception as exc:  # noqa: BLE001
             now = datetime.now(timezone.utc)
             today = now.astimezone(ZoneInfo("Europe/London")).date().isoformat()
             env_file = _selected_env_file(sys.argv[1:])
-            env = {**load_env(env_file), **os.environ}
+            try:
+                file_env = load_env(env_file)
+            except (OSError, ValueError):
+                file_env = {}
+            env = {**file_env, **os.environ}
             notify(
                 "instagram",
                 "failed",

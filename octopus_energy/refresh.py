@@ -423,7 +423,11 @@ def _notify_failure(app: Path, env: dict[str, str], category: str) -> None:
         from notifications import command_centre_link, notify
         from octopus_energy.cli import load_env
 
-        merged = {**load_env(app / ".env"), **env}
+        try:
+            file_env = load_env(app / ".env")
+        except (OSError, ValueError):
+            file_env = {}
+        merged = {**file_env, **env}
         db_path = app / "data/notifications.sqlite3"
         now = _now()
         today = now.astimezone(ZoneInfo("Europe/London")).date().isoformat()
