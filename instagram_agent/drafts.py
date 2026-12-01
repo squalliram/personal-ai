@@ -29,7 +29,17 @@ MAX_ROUNDS = 3
 READY_BY = time(12, 0)
 RECENT_DAYS = 14
 TOPIC_STOPWORDS = frozenset("a an and at by for from how in is it its my of on or the this to vs with your".split())
-TOPIC_SPELLINGS = {"cozy": "cosy", "flavor": "flavour", "flavors": "flavours", "colorful": "colourful"}
+TOPIC_SPELLINGS = {
+    "cozy": "cosy",
+    "flavor": "flavour",
+    "flavors": "flavours",
+    "colorful": "colourful",
+    "eggplant": "aubergine",
+    "eggplants": "aubergines",
+    "zucchini": "courgette",
+    "zucchinis": "courgettes",
+    "cilantro": "coriander",
+}
 TOPIC_DESCRIPTORS = frozenset(
     "autumn autumnal best blended bowl budget cheap chilly classic cold comforting cosy creamy easy frosty hearty "
     "homemade midweek night perfect pureed quick rainy seasonal silky simple smooth snowy stormy ultimate velvety "
