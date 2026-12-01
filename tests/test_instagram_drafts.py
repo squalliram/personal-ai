@@ -146,6 +146,8 @@ class DraftTests(unittest.TestCase):
             ("Blended tomato basil soup", "Puréed tomato basil soup", True),
             ("Caramel apple and pear crumble dessert", "Spiced apple and pear crumble", True),
             ("Lobster bisque in a bread bowl", "Fridge raid soup with lobster", True),
+            ("Gingerbread bowl", "Gingerbread yoghurt bowl", True),
+            ("Sourdough bread bowls", "Sourdough grilled cheese sandwich", False),
             ("Cheese sandwiches", "Toasted cheese sandwich", True),
             ("Cheese sandwich", "Ham sandwich", False),
             ("Leek quiches", "Leek quiche", True),

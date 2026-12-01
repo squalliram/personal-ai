@@ -272,7 +272,7 @@ def _topic_words(topic: str) -> frozenset[str]:
     plain = "".join(c for c in unicodedata.normalize("NFKD", topic.casefold()) if not unicodedata.combining(c))
     words = (
         TOPIC_SPELLINGS.get(w, w)
-        for w in re.findall(r"[^\W_]+", re.sub(r"bread bowl", "bowl", re.sub(r"['’]", "", plain)))
+        for w in re.findall(r"[^\W_]+", re.sub(r"\bin (?:an? )?bread bowl", "in a bowl", re.sub(r"['’]", "", plain)))
     )
     return frozenset(_singular(w) for w in words) - TOPIC_STOPWORDS
 
