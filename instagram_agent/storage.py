@@ -224,10 +224,19 @@ def insert_draft(
         conn.execute("UPDATE content_plan SET status='Scripted' WHERE id=? AND status='Idea'", (plan_id,))
 
 
+def _daily_drafts(conn: sqlite3.Connection, day: str):
+    for row in conn.execute("SELECT status,scheduled_for,reel FROM drafts WHERE created_on=?", (day,)):
+        if row["scheduled_for"] is None:
+            try:
+                if json.loads(row["reel"] or "{}").get("pin_proposal"):
+                    continue
+            except (ValueError, AttributeError):
+                pass
+        yield row
+
+
 def drafts_on(conn: sqlite3.Connection, day: str) -> int:
-    return conn.execute("SELECT COUNT(*) FROM drafts WHERE created_on=?", (day,)).fetchone()[0] - review_rejections_on(
-        conn, day
-    )
+    return sum(not image_review_rejected(row) for row in _daily_drafts(conn, day))
 
 
 def image_review_rejected(row) -> bool:
@@ -241,10 +250,7 @@ def image_review_rejected(row) -> bool:
 
 
 def review_rejections_on(conn: sqlite3.Connection, day: str) -> int:
-    return sum(
-        image_review_rejected(row)
-        for row in conn.execute("SELECT status,reel FROM drafts WHERE created_on=? AND status='rejected'", (day,))
-    )
+    return sum(image_review_rejected(row) for row in _daily_drafts(conn, day))
 
 
 def record_run(
