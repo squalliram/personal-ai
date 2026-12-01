@@ -47,8 +47,10 @@ TOPIC_DESCRIPTORS = frozenset(
     "warming weeknight wet".split()
 )
 DISH_TYPES = frozenset(
-    "bake bread brownie cake cheesecake coffee cookie crumble curry dip drink latte mousse muffin pancake "
-    "pasta pie pudding risotto salad sandwich soup stew tart".split()
+    "bake biscuit bread brownie bun burger cake cheesecake coffee compote cookie crepe crumble curry dip drink "
+    "dumpling flapjack frittata fudge gnocchi granola lasagne latte mousse muffin noodle omelette pancake pasta "
+    "pie pizza porridge pudding quiche risotto roll salad sandwich scone smoothie sorbet soup stew taco tart tea "
+    "toast traybake truffle waffle wrap".split()
 )
 E_WORDS = frozenset("brioche brownie cookie ganache pie quiche smoothie veggie".split())
 FALLBACK_HOURS = (18, 12, 20)
