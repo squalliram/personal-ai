@@ -31,13 +31,14 @@ RECENT_DAYS = 14
 TOPIC_STOPWORDS = frozenset("a an and at by for from how in is it its my of on or the this to vs with your".split())
 TOPIC_SPELLINGS = {"cozy": "cosy", "flavor": "flavour", "flavors": "flavours", "colorful": "colourful"}
 TOPIC_DESCRIPTORS = frozenset(
-    "autumn autumnal best bowl budget cheap chilly classic cold comforting cosy creamy easy frosty hearty homemade "
-    "midweek night perfect quick rainy seasonal simple snowy stormy ultimate warming weeknight wet".split()
+    "autumn autumnal best blended bowl budget cheap chilly classic cold comforting cosy creamy easy frosty hearty "
+    "homemade midweek night perfect pureed quick rainy seasonal silky simple smooth snowy stormy ultimate velvety "
+    "warming weeknight wet".split()
 )
 DISH_TYPES = frozenset(
     "bake bread cake coffee curry dessert drink latte pasta pie risotto salad sandwich soup stew tart".split()
 )
-IE_WORDS = frozenset("brownie cookie pie smoothie veggie".split())
+E_WORDS = frozenset("brioche brownie cookie ganache pie quiche smoothie veggie".split())
 FALLBACK_HOURS = (18, 12, 20)
 DRAFT_ID_RE = re.compile(r"[0-9a-f]{16}")
 AI = typing.Any  # OpenAIClient or CloudflareAI: chat_json(system, user, images=...) -> dict, image(prompt) -> bytes
@@ -258,14 +259,21 @@ def recent_topics(conn: sqlite3.Connection, now: datetime) -> list[str]:
 def _singular(word: str) -> str:
     if len(word) <= 3 or not word.endswith("s") or word.endswith("ss"):
         return word
+    if word[:-1] in E_WORDS:
+        return word[:-1]
     if word.endswith("ies"):
-        return word[:-1] if word[:-1] in IE_WORDS else word[:-3] + "y"
+        return word[:-3] + "y"
+    if word.endswith(("ches", "shes", "xes")):
+        return word[:-2]
     return word[:-2] if word.endswith("oes") else word[:-1]
 
 
 def _topic_words(topic: str) -> frozenset[str]:
     plain = "".join(c for c in unicodedata.normalize("NFKD", topic.casefold()) if not unicodedata.combining(c))
-    words = (TOPIC_SPELLINGS.get(w, w) for w in re.findall(r"[^\W_]+", re.sub(r"['’]", "", plain)))
+    words = (
+        TOPIC_SPELLINGS.get(w, w)
+        for w in re.findall(r"[^\W_]+", re.sub(r"bread bowl", "bowl", re.sub(r"['’]", "", plain)))
+    )
     return frozenset(_singular(w) for w in words) - TOPIC_STOPWORDS
 
 
