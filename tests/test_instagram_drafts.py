@@ -148,6 +148,7 @@ class DraftTests(unittest.TestCase):
             ("Lobster bisque in a bread bowl", "Fridge raid soup with lobster", True),
             ("Tomato soup served inside a sourdough bread bowl", "Tomato soup", True),
             ("Gingerbread bowl", "Gingerbread yoghurt bowl", True),
+            ("Spinach and artichoke dip in a bread bowl", "Spinach and artichoke pasta", False),
             ("Eggplant stew in sourdough bread bowls", "Aubergine stew", True),
             ("Sourdough bread bowls", "Sourdough grilled cheese sandwich", False),
             ("Cheese sandwiches", "Toasted cheese sandwich", True),
