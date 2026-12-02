@@ -145,6 +145,76 @@ class SearchTokPinDraftsTests(unittest.TestCase):
             self.prepare("start-here")
         self.assertEqual(self.conn.execute("SELECT status FROM drafts").fetchone()[0], "rejected")
 
+    def test_retries_interrupted_creates_and_replacements_without_using_orphaned_media(self):
+        old, _, _ = self.prepare("start-here")
+        insert = storage.insert_draft
+
+        def interrupt(*args, **kwargs):
+            insert(*args, **kwargs)
+            raise SystemExit("interrupted before commit")
+
+        def reuse(previous, folder, number, reviewer, ffmpeg):
+            name, result = self.slide(None, None, None, folder, number)
+            return name, result, False
+
+        def replace():
+            return pin.prepare(
+                self.conn,
+                self.media,
+                self.scratch,
+                "start-here",
+                None,
+                None,
+                TRACK,
+                {"ffmpeg": "ffmpeg"},
+                NOW,
+                replace_pending=True,
+            )
+
+        for draft_id, prepare in (
+            (pin.candidate_id("budget-bowl"), lambda: self.prepare("budget-bowl")),
+            (pin.candidate_id("start-here:full-bleed"), replace),
+        ):
+            with (
+                self.subTest(draft_id=draft_id),
+                patch.object(pin, "copy_reviewed_slide", side_effect=reuse),
+            ):
+                before = [tuple(row) for row in self.conn.execute("SELECT * FROM drafts ORDER BY draft_id")]
+                with patch.object(storage, "insert_draft", side_effect=interrupt):
+                    with self.assertRaisesRegex(SystemExit, "interrupted before commit"):
+                        prepare()
+                self.assertEqual(
+                    before, [tuple(row) for row in self.conn.execute("SELECT * FROM drafts ORDER BY draft_id")]
+                )
+                orphan = self.media / draft_id / "reel.mp4"
+                orphan.write_bytes(b"stale render")
+                self.vision.reset_mock()
+                self.assertEqual(prepare()[0], draft_id)
+                self.vision.assert_called_once()
+                self.assertEqual(orphan.read_bytes(), b"preview")
+                self.assertEqual(
+                    tuple(
+                        self.conn.execute(
+                            "SELECT status, scheduled_for FROM drafts WHERE draft_id=?", (draft_id,)
+                        ).fetchone()
+                    ),
+                    ("pending", None),
+                )
+        self.assertEqual(
+            self.conn.execute("SELECT status FROM drafts WHERE draft_id=?", (old,)).fetchone()[0], "rejected"
+        )
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM examples").fetchone()[0], 0)
+
+    def test_does_not_reclaim_unmarked_media(self):
+        final = self.media / pin.candidate_id("start-here")
+        final.mkdir()
+        media = final / "reel.mp4"
+        media.write_bytes(b"unknown media")
+        with self.assertRaisesRegex(pin.DraftBlocked, "draft directory already exists"):
+            self.prepare("start-here")
+        self.review.assert_not_called()
+        self.assertEqual(media.read_bytes(), b"unknown media")
+
     def test_flat_bottom_matte_is_removed_but_textured_shadows_are_not(self):
         row = bytes([220, 150, 90] * pin.MATTE_SAMPLE_WIDTH)
         matte = bytes([23] * len(row))

@@ -1,6 +1,7 @@
 """Prepare the three owner-requested pins without a posting slot or Instagram calls."""
 
 import argparse
+import fcntl
 import hashlib
 import io
 import json
@@ -23,6 +24,7 @@ from instagram_agent.openai_client import AIError, image_extension
 from octopus_energy.cli import load_env
 
 CAMPAIGN = "searchtok-pins-2026-12-01"
+MEDIA_MARKER = ".searchtok-draft"
 PREVIEW_SLUGS = ("start-here", "budget-bowl")
 RULES = (
     "Review this UK cosy weeknight cooking Reel, not a carousel. It has six three-second shots, "
@@ -270,6 +272,40 @@ def review_text(ai, context, draft):
             time.sleep(2**attempt)
 
 
+def owns_media(folder):
+    marker = folder / MEDIA_MARKER
+    if folder.is_symlink() or marker.is_symlink() or not marker.is_file():
+        return False
+    try:
+        return marker.read_text(encoding="utf-8") == f"{CAMPAIGN}:{folder.name}\n"
+    except (OSError, ValueError):
+        return False
+
+
+def commit_draft(conn, folder, final, draft, previous, now):
+    (folder / MEDIA_MARKER).write_text(f"{CAMPAIGN}:{final.name}\n", encoding="utf-8")
+    day, stamp = now.astimezone(drafts.LONDON).date().isoformat(), now.isoformat()
+    with (final.parent / f".{CAMPAIGN}.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if conn.execute("SELECT 1 FROM drafts WHERE draft_id=?", (draft["draft_id"],)).fetchone():
+            raise DraftBlocked("draft appeared during review; left untouched")
+        if final.exists() or final.is_symlink():
+            if not owns_media(final):
+                raise DraftBlocked("draft directory already exists; left untouched")
+            final.rename(folder.with_name(f"{final.name}.orphaned"))
+        folder.rename(final)
+        try:
+            if previous is not None:
+                if not storage.replace_unscheduled_draft(conn, previous, draft, day, stamp):
+                    raise DraftBlocked("old draft changed during review; left untouched")
+            else:
+                with conn:
+                    storage.insert_draft(conn, draft, day, stamp)
+        except Exception:
+            final.rename(folder)
+            raise
+
+
 def prepare(
     conn,
     media,
@@ -318,7 +354,7 @@ def prepare(
         if not safe:
             raise DraftBlocked("existing draft changed; left untouched")
         return draft_id, existing["review_score"], reel
-    if not preview_only and (final.exists() or final.is_symlink()):
+    if not preview_only and (final.exists() or final.is_symlink()) and not owns_media(final):
         raise DraftBlocked("draft directory already exists; left untouched")
     previous = None
     if previous_id:
@@ -411,18 +447,7 @@ def prepare(
     if preview_only:
         return draft_id, draft["review_score"], reel
     draft.update(draft_id=draft_id, reel=reel, scheduled_for=None)
-    folder.rename(final)
-    try:
-        day, stamp = now.astimezone(drafts.LONDON).date().isoformat(), now.isoformat()
-        if previous is not None:
-            if not storage.replace_unscheduled_draft(conn, previous, draft, day, stamp):
-                raise DraftBlocked("old draft changed during review; left untouched")
-        else:
-            with conn:
-                storage.insert_draft(conn, draft, day, stamp)
-    except Exception:
-        final.rename(folder)
-        raise
+    commit_draft(conn, folder, final, draft, previous, now)
     return draft_id, draft["review_score"], reel
 
 
