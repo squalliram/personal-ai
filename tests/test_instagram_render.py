@@ -206,6 +206,87 @@ class CommandTests(unittest.TestCase):
 
 @unittest.skipUnless(has_ffmpeg(), "needs ffmpeg with libx264, aac, zoompan and a text renderer")
 class RealRenderTests(Case):
+    def test_hard_cut_captions_switch_on_the_same_frame_in_both_render_paths(self):
+        folder = self.media / "d1"
+        folder.mkdir(parents=True)
+        for number in range(1, 4):
+            (folder / f"slide-{number}.jpg").write_bytes(photo((600, 800)))
+        beats = [{"start": 0, "end": 3, "text": "First caption"}, {"start": 3, "end": 6, "text": "Second caption"}]
+        reel = photo_reel(photos=3, hard_cuts=True, on_screen=beats)
+        caps = PROBE()
+        for drawtext in (True, False):
+            if not caps["drawtext" if drawtext else "pillow"]:
+                continue
+            with self.subTest(drawtext=drawtext):
+                result = render.render(self.conn, self.media, "d1", reel, {**caps, "drawtext": drawtext})
+                grey = subprocess.check_output(
+                    [
+                        caps["ffmpeg"],
+                        "-v",
+                        "error",
+                        "-i",
+                        str(folder / result["file"]),
+                        "-vf",
+                        "select=eq(n\\,89)+eq(n\\,90),scale=180:320,format=gray",
+                        "-frames:v",
+                        "2",
+                        "-threads",
+                        "1",
+                        "-f",
+                        "rawvideo",
+                        "-",
+                    ]
+                )
+                size = 180 * 320
+                self.assertEqual(len(grey), 2 * size)
+                for number, upper_visible in enumerate((True, False)):
+                    frame = grey[number * size : (number + 1) * size]
+                    upper = max(frame[: 180 * 140])
+                    lower = max(frame[180 * 140 :])
+                    self.assertEqual((upper > 210, lower > 210), (upper_visible, not upper_visible))
+
+    def test_hard_cuts_keep_the_photo_visible_at_the_rendered_midpoint(self):
+        folder = self.media / "d1"
+        folder.mkdir(parents=True)
+        source = photo((600, 800))
+        for number in range(1, 7):
+            (folder / f"slide-{number}.jpg").write_bytes(source)
+        caps = {**PROBE(), "xfade": False}
+        for hard_cuts in (False, True):
+            reel = photo_reel(
+                photos=6,
+                hard_cuts=hard_cuts,
+                on_screen=[{"start": 9, "end": 12, "text": "Caption over photo"}],
+            )
+            result = render.render(self.conn, self.media, "d1", reel, caps)
+            rgb = subprocess.check_output(
+                [
+                    caps["ffmpeg"],
+                    "-v",
+                    "error",
+                    "-ss",
+                    "9",
+                    "-i",
+                    str(folder / result["file"]),
+                    "-vf",
+                    "scale=1:1",
+                    "-frames:v",
+                    "1",
+                    "-pix_fmt",
+                    "rgb24",
+                    "-threads",
+                    "1",
+                    "-f",
+                    "rawvideo",
+                    "-",
+                ]
+            )
+            self.assertEqual(len(rgb), 3)
+            if hard_cuts:
+                self.assertGreater(max(rgb), 150)
+            else:
+                self.assertLess(max(rgb), 30)
+
     def test_default_photo_music_is_baked_into_the_reusable_reel_file(self):
         audio = io.BytesIO()
         with wave.open(audio, "wb") as track:
