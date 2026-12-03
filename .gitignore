@@ -13,5 +13,12 @@ reports/daily/*.md
 reports/energy/*.md
 reports/energy/dashboard/
 .DS_Store
+# Local Graphify caches and machine-specific build metadata. Shared graph outputs
+# (graph.json, GRAPH_REPORT.md, graph.html, and manifest.json) remain tracked.
+graphify-out/cache/
+graphify-out/.graphify_root
+graphify-out/.graphify_build.json
+graphify-out/.graphify_partition_cache.json
+graphify-out/.graphify_analysis.json
 !data/.gitkeep
 !reports/daily/.gitkeep

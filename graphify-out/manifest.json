@@ -1,0 +1,826 @@
+{
+  ".coderabbit.yaml": {
+    "mtime": 1796313562.2125983,
+    "seen": 1796313600.881851,
+    "ast_hash": "1e8f515297bb83a6f185e6b66c5f306b",
+    "semantic_hash": "1e8f515297bb83a6f185e6b66c5f306b"
+  },
+  ".github/workflows/coderabbit-findings.yml": {
+    "mtime": 1796313562.214355,
+    "seen": 1796313600.881953,
+    "ast_hash": "70bce76751ffc4b1a54c91c2a81f0cb0",
+    "semantic_hash": "70bce76751ffc4b1a54c91c2a81f0cb0"
+  },
+  ".github/workflows/deploy-command-centre.yml": {
+    "mtime": 1796313562.215092,
+    "seen": 1796313600.8820019,
+    "ast_hash": "0e4b5d437cb88ed099074606d111b202",
+    "semantic_hash": "0e4b5d437cb88ed099074606d111b202"
+  },
+  ".github/workflows/deploy-dashboard.yml": {
+    "mtime": 1796313562.2162387,
+    "seen": 1796313600.882043,
+    "ast_hash": "e20ffd25496417364ff20e379a0dd0e4",
+    "semantic_hash": "e20ffd25496417364ff20e379a0dd0e4"
+  },
+  ".github/workflows/instagram-baseline.yml": {
+    "mtime": 1796313562.2166712,
+    "seen": 1796313600.882082,
+    "ast_hash": "12a8c585dc7f98f1a83a2b89b2a69c98",
+    "semantic_hash": "12a8c585dc7f98f1a83a2b89b2a69c98"
+  },
+  ".github/workflows/notify-owner.yml": {
+    "mtime": 1796313562.2168534,
+    "seen": 1796313600.88212,
+    "ast_hash": "408573a17a238acee20fd92950cf4f76",
+    "semantic_hash": "408573a17a238acee20fd92950cf4f76"
+  },
+  ".github/workflows/probe-command-centre.yml": {
+    "mtime": 1796313562.2172785,
+    "seen": 1796313600.882158,
+    "ast_hash": "9d5457eb0b3591b28ac1f6585024286e",
+    "semantic_hash": "9d5457eb0b3591b28ac1f6585024286e"
+  },
+  ".github/workflows/test.yml": {
+    "mtime": 1796313562.2178123,
+    "seen": 1796313600.882197,
+    "ast_hash": "b21ff1ff3e02b8237cde1512e18b7860",
+    "semantic_hash": "b21ff1ff3e02b8237cde1512e18b7860"
+  },
+  "command_centre/__init__.py": {
+    "mtime": 1796313562.2228408,
+    "seen": 1796313600.8822348,
+    "ast_hash": "dc0c3a1e606e71364b978609020f7cea",
+    "semantic_hash": "dc0c3a1e606e71364b978609020f7cea"
+  },
+  "command_centre/__main__.py": {
+    "mtime": 1796313562.2231648,
+    "seen": 1796313600.882271,
+    "ast_hash": "dbfeb4c390b75cf957e6492c0812e6db",
+    "semantic_hash": "dbfeb4c390b75cf957e6492c0812e6db"
+  },
+  "command_centre/app.py": {
+    "mtime": 1796313562.2240355,
+    "seen": 1796313600.882306,
+    "ast_hash": "7f3aa75ce1113ad9dc1e4f35a27a1c80",
+    "semantic_hash": "7f3aa75ce1113ad9dc1e4f35a27a1c80"
+  },
+  "command_centre/assistant.py": {
+    "mtime": 1796313562.224938,
+    "seen": 1796313600.88235,
+    "ast_hash": "76bd9f2254853ff0190d69e5fb473a4c",
+    "semantic_hash": "76bd9f2254853ff0190d69e5fb473a4c"
+  },
+  "command_centre/audit.py": {
+    "mtime": 1796313562.2263715,
+    "seen": 1796313600.8823848,
+    "ast_hash": "d787c61f16a8b9a33cddbfe2a4db3d65",
+    "semantic_hash": "d787c61f16a8b9a33cddbfe2a4db3d65"
+  },
+  "command_centre/automations.py": {
+    "mtime": 1796313562.227005,
+    "seen": 1796313600.882418,
+    "ast_hash": "324193f9e35804c95a017df3bff093cc",
+    "semantic_hash": "324193f9e35804c95a017df3bff093cc"
+  },
+  "command_centre/config.py": {
+    "mtime": 1796313562.22779,
+    "seen": 1796313600.882453,
+    "ast_hash": "dc19c36709b4d66a285414158ca567c7",
+    "semantic_hash": "dc19c36709b4d66a285414158ca567c7"
+  },
+  "command_centre/energy_refresh.py": {
+    "mtime": 1796313562.2285109,
+    "seen": 1796313600.882486,
+    "ast_hash": "fc05fac626b4eeaf4c45f0e50bfc50bf",
+    "semantic_hash": "fc05fac626b4eeaf4c45f0e50bfc50bf"
+  },
+  "command_centre/insights.py": {
+    "mtime": 1796313562.2292953,
+    "seen": 1796313600.8825212,
+    "ast_hash": "33b22cb1f8dd238da01c6ec5a2355414",
+    "semantic_hash": "33b22cb1f8dd238da01c6ec5a2355414"
+  },
+  "command_centre/passkeys.py": {
+    "mtime": 1796313562.2298238,
+    "seen": 1796313600.882556,
+    "ast_hash": "03db97c3390f49f472e5273c5b917334",
+    "semantic_hash": "03db97c3390f49f472e5273c5b917334"
+  },
+  "command_centre/security.py": {
+    "mtime": 1796313562.2301087,
+    "seen": 1796313600.88259,
+    "ast_hash": "bb60e21f8fa33de33bb5a8d3d5cb5d0a",
+    "semantic_hash": "bb60e21f8fa33de33bb5a8d3d5cb5d0a"
+  },
+  "command_centre/server.py": {
+    "mtime": 1796313562.2303324,
+    "seen": 1796313600.882624,
+    "ast_hash": "80146a0926f5e7a673fcc1baca5dc611",
+    "semantic_hash": "80146a0926f5e7a673fcc1baca5dc611"
+  },
+  "command_centre/sources.py": {
+    "mtime": 1796313562.2314851,
+    "seen": 1796313600.882664,
+    "ast_hash": "a1e119d81591d1e62a21ec690607b44b",
+    "semantic_hash": "a1e119d81591d1e62a21ec690607b44b"
+  },
+  "command_centre/static/app.css": {
+    "mtime": 1796313562.2321389,
+    "seen": 1796313600.882708,
+    "ast_hash": "12894e464cddda60dea052102efbd651",
+    "semantic_hash": "12894e464cddda60dea052102efbd651",
+    "ast_empty": true
+  },
+  "command_centre/static/app.js": {
+    "mtime": 1796313562.2333236,
+    "seen": 1796313600.88271,
+    "ast_hash": "84c5a61eef9b355ac893ba39e668dd82",
+    "semantic_hash": "84c5a61eef9b355ac893ba39e668dd82"
+  },
+  "config.example.json": {
+    "mtime": 1796313562.2341907,
+    "seen": 1796313600.882751,
+    "ast_hash": "879b159f94ca99ccf32cd351bcdea01f",
+    "semantic_hash": "879b159f94ca99ccf32cd351bcdea01f",
+    "ast_empty": true
+  },
+  "daily_briefing/__init__.py": {
+    "mtime": 1796313562.234404,
+    "seen": 1796313600.8827531,
+    "ast_hash": "9f66849dd9744a3ca984e5ad483ca5c0",
+    "semantic_hash": "9f66849dd9744a3ca984e5ad483ca5c0"
+  },
+  "daily_briefing/briefing.py": {
+    "mtime": 1796313562.2345846,
+    "seen": 1796313600.882787,
+    "ast_hash": "3841185f55f87757f1600850c8c69baf",
+    "semantic_hash": "3841185f55f87757f1600850c8c69baf"
+  },
+  "daily_briefing/cli.py": {
+    "mtime": 1796313562.2350416,
+    "seen": 1796313600.882821,
+    "ast_hash": "1564f9985c9fa13844ad45709af7dff1",
+    "semantic_hash": "1564f9985c9fa13844ad45709af7dff1"
+  },
+  "daily_briefing/snapshot.py": {
+    "mtime": 1796313562.2353656,
+    "seen": 1796313600.882855,
+    "ast_hash": "4ba85c6b30a0e6d8521bce33231fe137",
+    "semantic_hash": "4ba85c6b30a0e6d8521bce33231fe137"
+  },
+  "daily_briefing/storage.py": {
+    "mtime": 1796313562.2358818,
+    "seen": 1796313600.8828921,
+    "ast_hash": "50fc10ad1a72236cdd86fcf4c63db180",
+    "semantic_hash": "50fc10ad1a72236cdd86fcf4c63db180"
+  },
+  "deploy/command-centre/deploy_host.py": {
+    "mtime": 1796313562.2373922,
+    "seen": 1796313600.882926,
+    "ast_hash": "6cb47b48bb4544a344b71ec89ad4bc85",
+    "semantic_hash": "6cb47b48bb4544a344b71ec89ad4bc85"
+  },
+  "deploy/command-centre/passenger_wsgi.py": {
+    "mtime": 1796313562.2378435,
+    "seen": 1796313600.882966,
+    "ast_hash": "3b9aab03886a79e4a5235614a543a42d",
+    "semantic_hash": "3b9aab03886a79e4a5235614a543a42d"
+  },
+  "deploy/command-centre/probe_host.py": {
+    "mtime": 1796313562.2384462,
+    "seen": 1796313600.883005,
+    "ast_hash": "cd89b326476dffa0c312597b6119b113",
+    "semantic_hash": "cd89b326476dffa0c312597b6119b113"
+  },
+  "deploy/command-centre/run_deploy.py": {
+    "mtime": 1796313562.2391918,
+    "seen": 1796313600.883042,
+    "ast_hash": "bb3402b50f9ec1d44ff664db9eff92f8",
+    "semantic_hash": "bb3402b50f9ec1d44ff664db9eff92f8"
+  },
+  "instagram_agent/__init__.py": {
+    "mtime": 1796313562.2601197,
+    "seen": 1796313600.88308,
+    "ast_hash": "0a14eca7891e2b9ef3cccb2f167830b6",
+    "semantic_hash": "0a14eca7891e2b9ef3cccb2f167830b6"
+  },
+  "instagram_agent/__main__.py": {
+    "mtime": 1796313562.2602446,
+    "seen": 1796313600.883115,
+    "ast_hash": "470ebc9c3d9621d3ace3882ed82730bd",
+    "semantic_hash": "470ebc9c3d9621d3ace3882ed82730bd"
+  },
+  "instagram_agent/analysis.py": {
+    "mtime": 1796313562.260518,
+    "seen": 1796313600.883148,
+    "ast_hash": "a99125cdff2118d1259a65f16569db5b",
+    "semantic_hash": "a99125cdff2118d1259a65f16569db5b"
+  },
+  "instagram_agent/cli.py": {
+    "mtime": 1796313562.2629447,
+    "seen": 1796313600.883181,
+    "ast_hash": "7dffc669e55e90fbaaeabef015f9a781",
+    "semantic_hash": "7dffc669e55e90fbaaeabef015f9a781"
+  },
+  "instagram_agent/clips.py": {
+    "mtime": 1796313562.263703,
+    "seen": 1796313600.8832152,
+    "ast_hash": "0f75016fc6907569bf15f9ab23dd8a32",
+    "semantic_hash": "0f75016fc6907569bf15f9ab23dd8a32"
+  },
+  "instagram_agent/cloudflare_client.py": {
+    "mtime": 1796313562.26432,
+    "seen": 1796313600.8832488,
+    "ast_hash": "7a551ff906b10457ffebd9835c903b70",
+    "semantic_hash": "7a551ff906b10457ffebd9835c903b70"
+  },
+  "instagram_agent/cron_install.py": {
+    "mtime": 1796313562.2646546,
+    "seen": 1796313600.883282,
+    "ast_hash": "95e3e285217e381c73dc56d6ee23f069",
+    "semantic_hash": "95e3e285217e381c73dc56d6ee23f069"
+  },
+  "instagram_agent/drafts.py": {
+    "mtime": 1796313562.2658036,
+    "seen": 1796313600.8833148,
+    "ast_hash": "f7d6553c7f004b94c91e107867472a2e",
+    "semantic_hash": "f7d6553c7f004b94c91e107867472a2e"
+  },
+  "instagram_agent/env_install.py": {
+    "mtime": 1796313562.2665513,
+    "seen": 1796313600.883348,
+    "ast_hash": "d6b781c8e08aebcbede27516000cf73b",
+    "semantic_hash": "d6b781c8e08aebcbede27516000cf73b"
+  },
+  "instagram_agent/following.py": {
+    "mtime": 1796313562.266895,
+    "seen": 1796313600.883382,
+    "ast_hash": "a994a1e0af16d3e7702f52ff2235a662",
+    "semantic_hash": "a994a1e0af16d3e7702f52ff2235a662"
+  },
+  "instagram_agent/graph.py": {
+    "mtime": 1796313562.2674873,
+    "seen": 1796313600.883429,
+    "ast_hash": "52d04083c944416bba38d8200d30b5d7",
+    "semantic_hash": "52d04083c944416bba38d8200d30b5d7"
+  },
+  "instagram_agent/host_probe.py": {
+    "mtime": 1796313562.2681122,
+    "seen": 1796313600.883462,
+    "ast_hash": "262e65871b469bcb292ba512bcf78f9f",
+    "semantic_hash": "262e65871b469bcb292ba512bcf78f9f"
+  },
+  "instagram_agent/learnings.py": {
+    "mtime": 1796313562.268654,
+    "seen": 1796313600.883497,
+    "ast_hash": "1adae0bf606f25c3813b61369a0a4529",
+    "semantic_hash": "1adae0bf606f25c3813b61369a0a4529"
+  },
+  "instagram_agent/music.py": {
+    "mtime": 1796313562.2693746,
+    "seen": 1796313600.883531,
+    "ast_hash": "fd0a4cae18d916c8f30c21e79d90e6dc",
+    "semantic_hash": "fd0a4cae18d916c8f30c21e79d90e6dc"
+  },
+  "instagram_agent/openai_client.py": {
+    "mtime": 1796313562.2700093,
+    "seen": 1796313600.883568,
+    "ast_hash": "c865e08a71804562292ed007064b3c7e",
+    "semantic_hash": "c865e08a71804562292ed007064b3c7e"
+  },
+  "instagram_agent/post_report.py": {
+    "mtime": 1796313562.2707062,
+    "seen": 1796313600.883602,
+    "ast_hash": "cd858c5c66407974faed62b593777975",
+    "semantic_hash": "cd858c5c66407974faed62b593777975"
+  },
+  "instagram_agent/preflight.py": {
+    "mtime": 1796313562.2712781,
+    "seen": 1796313600.883636,
+    "ast_hash": "839596a8ff53578cebdc6dffebe99559",
+    "semantic_hash": "839596a8ff53578cebdc6dffebe99559"
+  },
+  "instagram_agent/publish.py": {
+    "mtime": 1796313562.2718892,
+    "seen": 1796313600.883671,
+    "ast_hash": "8111bb9e37e79be19be88efedec134b1",
+    "semantic_hash": "8111bb9e37e79be19be88efedec134b1"
+  },
+  "instagram_agent/render.py": {
+    "mtime": 1796313562.2722332,
+    "seen": 1796313600.883706,
+    "ast_hash": "f28723edba26376061369790a67b1ba2",
+    "semantic_hash": "f28723edba26376061369790a67b1ba2"
+  },
+  "instagram_agent/schema.sql": {
+    "mtime": 1796313562.2726178,
+    "seen": 1796313600.88374,
+    "ast_hash": "fae85f7395abe494ca1e33beb7095d01",
+    "semantic_hash": "fae85f7395abe494ca1e33beb7095d01"
+  },
+  "instagram_agent/storage.py": {
+    "mtime": 1796313562.272981,
+    "seen": 1796313600.883775,
+    "ast_hash": "dc65eded1a9f3b07f16404d3c938f9eb",
+    "semantic_hash": "dc65eded1a9f3b07f16404d3c938f9eb"
+  },
+  "instagram_agent/token_refresh.py": {
+    "mtime": 1796313562.2733333,
+    "seen": 1796313600.88384,
+    "ast_hash": "3e6b163a0731413087c8dfcc7f879ed3",
+    "semantic_hash": "3e6b163a0731413087c8dfcc7f879ed3"
+  },
+  "instagram_agent/uploads.py": {
+    "mtime": 1796313562.273953,
+    "seen": 1796313600.883915,
+    "ast_hash": "4a46fc28d9012425145f916a7df350a5",
+    "semantic_hash": "4a46fc28d9012425145f916a7df350a5"
+  },
+  "instagram_agent/video.py": {
+    "mtime": 1796313562.2744966,
+    "seen": 1796313600.8839521,
+    "ast_hash": "c154baba4217856169813570b64ba00a",
+    "semantic_hash": "c154baba4217856169813570b64ba00a"
+  },
+  "notifications/__init__.py": {
+    "mtime": 1796313562.2749367,
+    "seen": 1796313600.883989,
+    "ast_hash": "d00d2de4459ab636a6f26406407047cb",
+    "semantic_hash": "d00d2de4459ab636a6f26406407047cb"
+  },
+  "octopus_energy/__init__.py": {
+    "mtime": 1796313562.2754288,
+    "seen": 1796313600.884025,
+    "ast_hash": "508e2298c7798110ebae282ac7a5a95e",
+    "semantic_hash": "508e2298c7798110ebae282ac7a5a95e"
+  },
+  "octopus_energy/analytics.py": {
+    "mtime": 1796313562.2759607,
+    "seen": 1796313600.8840692,
+    "ast_hash": "2c583204a16cb53c61e7fef348dab6ee",
+    "semantic_hash": "2c583204a16cb53c61e7fef348dab6ee"
+  },
+  "octopus_energy/cli.py": {
+    "mtime": 1796313562.276833,
+    "seen": 1796313600.8841128,
+    "ast_hash": "00e89803c02e3d0f936a0cebb139b952",
+    "semantic_hash": "00e89803c02e3d0f936a0cebb139b952"
+  },
+  "octopus_energy/client.py": {
+    "mtime": 1796313562.2771091,
+    "seen": 1796313600.8845088,
+    "ast_hash": "90e69bb20944168ea0cae4b89cf87d4b",
+    "semantic_hash": "90e69bb20944168ea0cae4b89cf87d4b"
+  },
+  "octopus_energy/dashboard.js": {
+    "mtime": 1796313562.2779179,
+    "seen": 1796313600.8846169,
+    "ast_hash": "af681a08871bb9b41549ed055d757296",
+    "semantic_hash": "af681a08871bb9b41549ed055d757296"
+  },
+  "octopus_energy/dashboard.py": {
+    "mtime": 1796313562.2783597,
+    "seen": 1796313600.884675,
+    "ast_hash": "7f83d2db0486107c3c00c5c393f05f64",
+    "semantic_hash": "7f83d2db0486107c3c00c5c393f05f64"
+  },
+  "octopus_energy/mcp_server.py": {
+    "mtime": 1796313562.2791216,
+    "seen": 1796313600.884713,
+    "ast_hash": "8306f2182a88b5d2c392d97a1c4d233a",
+    "semantic_hash": "8306f2182a88b5d2c392d97a1c4d233a"
+  },
+  "octopus_energy/publisher.py": {
+    "mtime": 1796313562.2794113,
+    "seen": 1796313600.884748,
+    "ast_hash": "4e595855bae29593bec9659e4c03e61c",
+    "semantic_hash": "4e595855bae29593bec9659e4c03e61c"
+  },
+  "octopus_energy/refresh.php": {
+    "mtime": 1796313562.2798657,
+    "seen": 1796313600.884783,
+    "ast_hash": "742b10bf6c1c7c8c8872998f72092ccc",
+    "semantic_hash": "742b10bf6c1c7c8c8872998f72092ccc"
+  },
+  "octopus_energy/refresh.py": {
+    "mtime": 1796313562.2802877,
+    "seen": 1796313600.88482,
+    "ast_hash": "1dca0e6191a5f8d52ad863d7c4d60b04",
+    "semantic_hash": "1dca0e6191a5f8d52ad863d7c4d60b04"
+  },
+  "octopus_energy/refresh_install.py": {
+    "mtime": 1796313562.2809262,
+    "seen": 1796313600.884855,
+    "ast_hash": "326f4243f71331399440a8424f81d602",
+    "semantic_hash": "326f4243f71331399440a8424f81d602"
+  },
+  "octopus_energy/reports.py": {
+    "mtime": 1796313562.2812514,
+    "seen": 1796313600.88489,
+    "ast_hash": "6f145573e0144e8d42ba569cc09639a0",
+    "semantic_hash": "6f145573e0144e8d42ba569cc09639a0"
+  },
+  "octopus_energy/schema.sql": {
+    "mtime": 1796313562.2819934,
+    "seen": 1796313600.8849258,
+    "ast_hash": "f376c6039f0dc6b33e2973e63e83155f",
+    "semantic_hash": "f376c6039f0dc6b33e2973e63e83155f"
+  },
+  "octopus_energy/storage.py": {
+    "mtime": 1796313562.2829213,
+    "seen": 1796313600.88496,
+    "ast_hash": "3295cd33955c79966aced6500e27a6d9",
+    "semantic_hash": "3295cd33955c79966aced6500e27a6d9"
+  },
+  "pyproject.toml": {
+    "mtime": 1796313562.283309,
+    "seen": 1796313600.8850439,
+    "ast_hash": "746892b56df6a58b8367440951b4bbee",
+    "semantic_hash": "746892b56df6a58b8367440951b4bbee"
+  },
+  "schema.sql": {
+    "mtime": 1796313562.2843127,
+    "seen": 1796313600.885077,
+    "ast_hash": "2bf2b72d395d364fd30937d5afe4e584",
+    "semantic_hash": "2bf2b72d395d364fd30937d5afe4e584"
+  },
+  "scripts/coderabbit-findings.py": {
+    "mtime": 1796313562.2849712,
+    "seen": 1796313600.8851478,
+    "ast_hash": "5c7ff0eddb48b760573bafddf24e0a2a",
+    "semantic_hash": "5c7ff0eddb48b760573bafddf24e0a2a"
+  },
+  "scripts/energy-demo-data.py": {
+    "mtime": 1796313562.285252,
+    "seen": 1796313600.885207,
+    "ast_hash": "ce0e1bb8789362ab019159da5ee7cbd4",
+    "semantic_hash": "ce0e1bb8789362ab019159da5ee7cbd4"
+  },
+  "scripts/find-python.sh": {
+    "mtime": 1796313562.2855783,
+    "seen": 1796313600.885248,
+    "ast_hash": "b3874680238b918d18dd2901425a6170",
+    "semantic_hash": "b3874680238b918d18dd2901425a6170"
+  },
+  "scripts/instagram-baseline.py": {
+    "mtime": 1796313562.28579,
+    "seen": 1796313600.8852851,
+    "ast_hash": "957cb0446281150e9ea76e11a10cd360",
+    "semantic_hash": "957cb0446281150e9ea76e11a10cd360"
+  },
+  "scripts/instagram-daily.sh": {
+    "mtime": 1796313562.2859728,
+    "seen": 1796313600.88532,
+    "ast_hash": "5b2c792161df9f724c3309b98af65b74",
+    "semantic_hash": "5b2c792161df9f724c3309b98af65b74"
+  },
+  "scripts/install-energy-refresh.sh": {
+    "mtime": 1796313562.2863317,
+    "seen": 1796313600.885355,
+    "ast_hash": "25bed95212368405b7f1f5612a06a3ae",
+    "semantic_hash": "25bed95212368405b7f1f5612a06a3ae"
+  },
+  "scripts/install-instagram-daily.sh": {
+    "mtime": 1796313562.2867084,
+    "seen": 1796313600.88539,
+    "ast_hash": "d631b93dfd434fc59487b683a1ffc104",
+    "semantic_hash": "d631b93dfd434fc59487b683a1ffc104"
+  },
+  "scripts/notify-owner.py": {
+    "mtime": 1796313562.2875996,
+    "seen": 1796313600.8854349,
+    "ast_hash": "5aafeda8b6085a8c58b4ea4576f8f9c2",
+    "semantic_hash": "5aafeda8b6085a8c58b4ea4576f8f9c2"
+  },
+  "scripts/publish-energy-dashboard.sh": {
+    "mtime": 1796313562.2880323,
+    "seen": 1796313600.88547,
+    "ast_hash": "e58b1e6d29b6fec567712b7bce034c8d",
+    "semantic_hash": "e58b1e6d29b6fec567712b7bce034c8d"
+  },
+  "scripts/refresh-energy.sh": {
+    "mtime": 1796313562.288341,
+    "seen": 1796313600.885505,
+    "ast_hash": "4633dfcc97a0be3ca8741970cfae41bf",
+    "semantic_hash": "4633dfcc97a0be3ca8741970cfae41bf"
+  },
+  "scripts/start-command-centre.sh": {
+    "mtime": 1796313562.2886922,
+    "seen": 1796313600.885542,
+    "ast_hash": "73d8b6a605ddee70059b40f5a5f11b54",
+    "semantic_hash": "73d8b6a605ddee70059b40f5a5f11b54"
+  },
+  "scripts/start-energy.sh": {
+    "mtime": 1796313562.289036,
+    "seen": 1796313600.885576,
+    "ast_hash": "d834803b32c8a5297f123c3cb7ce9890",
+    "semantic_hash": "d834803b32c8a5297f123c3cb7ce9890"
+  },
+  "scripts/start.sh": {
+    "mtime": 1796313562.2893302,
+    "seen": 1796313600.8856452,
+    "ast_hash": "d12ca34b4a384a8059155516c6d5e6b0",
+    "semantic_hash": "d12ca34b4a384a8059155516c6d5e6b0"
+  },
+  "scripts/stop-energy.sh": {
+    "mtime": 1796313562.2896292,
+    "seen": 1796313600.8856819,
+    "ast_hash": "0521c8220eea1d31fe1a9a0f5de994b1",
+    "semantic_hash": "0521c8220eea1d31fe1a9a0f5de994b1"
+  },
+  "scripts/stop.sh": {
+    "mtime": 1796313562.2899437,
+    "seen": 1796313600.885737,
+    "ast_hash": "c88e4545a2565c3496870164d063529d",
+    "semantic_hash": "c88e4545a2565c3496870164d063529d"
+  },
+  "tests/command_centre_fixtures.py": {
+    "mtime": 1796313562.2911992,
+    "seen": 1796313600.885771,
+    "ast_hash": "c7f06e34b54ecb872cf538491e0b4175",
+    "semantic_hash": "c7f06e34b54ecb872cf538491e0b4175"
+  },
+  "tests/dashboard.test.js": {
+    "mtime": 1796313562.2920249,
+    "seen": 1796313600.885807,
+    "ast_hash": "10b5b6cbbe550994a0160679c9e941f5",
+    "semantic_hash": "10b5b6cbbe550994a0160679c9e941f5"
+  },
+  "tests/test_briefing.py": {
+    "mtime": 1796313562.2924516,
+    "seen": 1796313600.885841,
+    "ast_hash": "be748e166868cd744d1d3878a3d36d0f",
+    "semantic_hash": "be748e166868cd744d1d3878a3d36d0f"
+  },
+  "tests/test_cli_integration.py": {
+    "mtime": 1796313562.2928112,
+    "seen": 1796313600.885875,
+    "ast_hash": "1d29e46cf668a25e7302abe7d5b4f038",
+    "semantic_hash": "1d29e46cf668a25e7302abe7d5b4f038"
+  },
+  "tests/test_coderabbit_findings.py": {
+    "mtime": 1796313562.2934597,
+    "seen": 1796313600.885918,
+    "ast_hash": "470d32d98eab4aa932ffc0a48b7288bc",
+    "semantic_hash": "470d32d98eab4aa932ffc0a48b7288bc"
+  },
+  "tests/test_command_centre_api.py": {
+    "mtime": 1796313562.29414,
+    "seen": 1796313600.885952,
+    "ast_hash": "d6d7797f3a27c57bdeafcee961d389b1",
+    "semantic_hash": "d6d7797f3a27c57bdeafcee961d389b1"
+  },
+  "tests/test_command_centre_assistant.py": {
+    "mtime": 1796313562.2946088,
+    "seen": 1796313600.885986,
+    "ast_hash": "16647ab623f6dd9da37edd146da256e9",
+    "semantic_hash": "16647ab623f6dd9da37edd146da256e9"
+  },
+  "tests/test_command_centre_energy.py": {
+    "mtime": 1796313562.2954912,
+    "seen": 1796313600.8860202,
+    "ast_hash": "8f48aba38068b38b749c70e549b7cb9b",
+    "semantic_hash": "8f48aba38068b38b749c70e549b7cb9b"
+  },
+  "tests/test_command_centre_hosting.py": {
+    "mtime": 1796313562.2961316,
+    "seen": 1796313600.8860538,
+    "ast_hash": "65d9657cb1744cdf65784ea316d68eaa",
+    "semantic_hash": "65d9657cb1744cdf65784ea316d68eaa"
+  },
+  "tests/test_command_centre_insights.py": {
+    "mtime": 1796313562.2968886,
+    "seen": 1796313600.886088,
+    "ast_hash": "d4a3ac7e1f5e12310a020ba7db38e877",
+    "semantic_hash": "d4a3ac7e1f5e12310a020ba7db38e877"
+  },
+  "tests/test_command_centre_instagram.py": {
+    "mtime": 1796313562.29739,
+    "seen": 1796313600.886134,
+    "ast_hash": "4e96100363494bf80c13f9bb75b6ddb0",
+    "semantic_hash": "4e96100363494bf80c13f9bb75b6ddb0"
+  },
+  "tests/test_command_centre_notify_ingest.py": {
+    "mtime": 1796313562.298103,
+    "seen": 1796313600.886168,
+    "ast_hash": "7a795493203a3968d5d980ad9f492ee4",
+    "semantic_hash": "7a795493203a3968d5d980ad9f492ee4"
+  },
+  "tests/test_command_centre_passkeys.py": {
+    "mtime": 1796313562.2985444,
+    "seen": 1796313600.886202,
+    "ast_hash": "a8addd105c2f9e70f5f105b610c3c993",
+    "semantic_hash": "a8addd105c2f9e70f5f105b610c3c993"
+  },
+  "tests/test_command_centre_probe.py": {
+    "mtime": 1796313562.2991302,
+    "seen": 1796313600.886246,
+    "ast_hash": "dc3d217cfdffa52692ad39ffa12c1f57",
+    "semantic_hash": "dc3d217cfdffa52692ad39ffa12c1f57"
+  },
+  "tests/test_command_centre_release.py": {
+    "mtime": 1796313562.2993855,
+    "seen": 1796313600.8862789,
+    "ast_hash": "ea8653efefe8f0fe667913a8c35a080f",
+    "semantic_hash": "ea8653efefe8f0fe667913a8c35a080f"
+  },
+  "tests/test_command_centre_security.py": {
+    "mtime": 1796313562.3000827,
+    "seen": 1796313600.886313,
+    "ast_hash": "11e5b9f8f141a96e2beafd542c5a7fae",
+    "semantic_hash": "11e5b9f8f141a96e2beafd542c5a7fae"
+  },
+  "tests/test_command_centre_server.py": {
+    "mtime": 1796313562.3006532,
+    "seen": 1796313600.886351,
+    "ast_hash": "62fac8cb934d8d6f80ed112f460b1e29",
+    "semantic_hash": "62fac8cb934d8d6f80ed112f460b1e29"
+  },
+  "tests/test_command_centre_settings.py": {
+    "mtime": 1796313562.3013315,
+    "seen": 1796313600.886385,
+    "ast_hash": "9219b0a3dd77d83dd3fbad9f256f92a8",
+    "semantic_hash": "9219b0a3dd77d83dd3fbad9f256f92a8"
+  },
+  "tests/test_command_centre_snapshot_cache.py": {
+    "mtime": 1796313562.3016827,
+    "seen": 1796313600.886419,
+    "ast_hash": "f114b6674a93cb0235bb258002d67739",
+    "semantic_hash": "f114b6674a93cb0235bb258002d67739"
+  },
+  "tests/test_command_centre_sources.py": {
+    "mtime": 1796313562.3023803,
+    "seen": 1796313600.886463,
+    "ast_hash": "516cb083980a1ef4c76c1654573a4390",
+    "semantic_hash": "516cb083980a1ef4c76c1654573a4390"
+  },
+  "tests/test_energy_analytics.py": {
+    "mtime": 1796313562.3033328,
+    "seen": 1796313600.886497,
+    "ast_hash": "7dcb455cd74b6a861c75f7adda024537",
+    "semantic_hash": "7dcb455cd74b6a861c75f7adda024537"
+  },
+  "tests/test_energy_dashboard.py": {
+    "mtime": 1796313562.3042715,
+    "seen": 1796313600.886531,
+    "ast_hash": "3ebb009cb5fe4d8f0827fd7e77e5c971",
+    "semantic_hash": "3ebb009cb5fe4d8f0827fd7e77e5c971"
+  },
+  "tests/test_energy_demo_data.py": {
+    "mtime": 1796313562.304721,
+    "seen": 1796313600.886564,
+    "ast_hash": "289e00ec467deedb9e38c24346fcf4c3",
+    "semantic_hash": "289e00ec467deedb9e38c24346fcf4c3"
+  },
+  "tests/test_energy_latest_day.py": {
+    "mtime": 1796313562.3052876,
+    "seen": 1796313600.886604,
+    "ast_hash": "98e58aa45bb287af036f5a627281a107",
+    "semantic_hash": "98e58aa45bb287af036f5a627281a107"
+  },
+  "tests/test_energy_mcp.py": {
+    "mtime": 1796313562.3059454,
+    "seen": 1796313600.886637,
+    "ast_hash": "089761f4ffd26b14df58803166d2bb22",
+    "semantic_hash": "089761f4ffd26b14df58803166d2bb22"
+  },
+  "tests/test_energy_publisher.py": {
+    "mtime": 1796313562.3062942,
+    "seen": 1796313600.88667,
+    "ast_hash": "1985b1ae27a62bbe2a08cdfcd2b6f722",
+    "semantic_hash": "1985b1ae27a62bbe2a08cdfcd2b6f722"
+  },
+  "tests/test_energy_python.py": {
+    "mtime": 1796313562.3069737,
+    "seen": 1796313600.8867042,
+    "ast_hash": "57e2094b91a74852ea4c231c7812389a",
+    "semantic_hash": "57e2094b91a74852ea4c231c7812389a"
+  },
+  "tests/test_energy_refresh.py": {
+    "mtime": 1796313562.3071842,
+    "seen": 1796313600.886768,
+    "ast_hash": "edf468112558fa5bd9c596bdbfc47522",
+    "semantic_hash": "edf468112558fa5bd9c596bdbfc47522"
+  },
+  "tests/test_energy_refresh_install.py": {
+    "mtime": 1796313562.3075612,
+    "seen": 1796313600.886802,
+    "ast_hash": "e18cd1485eea1826bc114a5bd9a40733",
+    "semantic_hash": "e18cd1485eea1826bc114a5bd9a40733"
+  },
+  "tests/test_energy_refresh_php.py": {
+    "mtime": 1796313562.3078144,
+    "seen": 1796313600.886836,
+    "ast_hash": "9656bdb4b8b09844dab27b94fe4f6eb0",
+    "semantic_hash": "9656bdb4b8b09844dab27b94fe4f6eb0"
+  },
+  "tests/test_energy_release.py": {
+    "mtime": 1796313562.3081284,
+    "seen": 1796313600.886869,
+    "ast_hash": "cd26acfd5c50945a4b66615280132468",
+    "semantic_hash": "cd26acfd5c50945a4b66615280132468"
+  },
+  "tests/test_instagram_agent.py": {
+    "mtime": 1796313562.3083732,
+    "seen": 1796313600.886904,
+    "ast_hash": "a7973c3fc315c7f602fa154edec18c9d",
+    "semantic_hash": "a7973c3fc315c7f602fa154edec18c9d"
+  },
+  "tests/test_instagram_baseline.py": {
+    "mtime": 1796313562.3085637,
+    "seen": 1796313600.886938,
+    "ast_hash": "0de2c884d17000e303cb6931864aac86",
+    "semantic_hash": "0de2c884d17000e303cb6931864aac86"
+  },
+  "tests/test_instagram_drafts.py": {
+    "mtime": 1796313562.3087437,
+    "seen": 1796313600.886971,
+    "ast_hash": "f5c17bdd2673a4712fa1005a2f35565e",
+    "semantic_hash": "f5c17bdd2673a4712fa1005a2f35565e"
+  },
+  "tests/test_instagram_env_install.py": {
+    "mtime": 1796313562.3090322,
+    "seen": 1796313600.887006,
+    "ast_hash": "d99a65f5974a952a076ea270fd7ef31f",
+    "semantic_hash": "d99a65f5974a952a076ea270fd7ef31f"
+  },
+  "tests/test_instagram_host_probe.py": {
+    "mtime": 1796313562.3093376,
+    "seen": 1796313600.887039,
+    "ast_hash": "451a24c302198cb53a9fee7957a0a3f6",
+    "semantic_hash": "451a24c302198cb53a9fee7957a0a3f6"
+  },
+  "tests/test_instagram_post_reports.py": {
+    "mtime": 1796313562.3097928,
+    "seen": 1796313600.887071,
+    "ast_hash": "22267370a8e4eeaec72f8d643865195f",
+    "semantic_hash": "22267370a8e4eeaec72f8d643865195f"
+  },
+  "tests/test_instagram_preflight.py": {
+    "mtime": 1796313562.3101168,
+    "seen": 1796313600.887105,
+    "ast_hash": "70443a4878880d9371f84aae22899bb2",
+    "semantic_hash": "70443a4878880d9371f84aae22899bb2"
+  },
+  "tests/test_instagram_publish.py": {
+    "mtime": 1796313562.3105123,
+    "seen": 1796313600.8871381,
+    "ast_hash": "4d7c023cf06168e9b0037e994c80198e",
+    "semantic_hash": "4d7c023cf06168e9b0037e994c80198e"
+  },
+  "tests/test_instagram_reels.py": {
+    "mtime": 1796313562.3111348,
+    "seen": 1796313600.887172,
+    "ast_hash": "1c99d45e83661f55b7060ef09f8b8617",
+    "semantic_hash": "1c99d45e83661f55b7060ef09f8b8617"
+  },
+  "tests/test_instagram_render.py": {
+    "mtime": 1796313562.311709,
+    "seen": 1796313600.8872058,
+    "ast_hash": "93e2ef99ef35696c76bb0aac220ec4fe",
+    "semantic_hash": "93e2ef99ef35696c76bb0aac220ec4fe"
+  },
+  "tests/test_instagram_token_refresh.py": {
+    "mtime": 1796313562.3122535,
+    "seen": 1796313600.887239,
+    "ast_hash": "db245d3cbb88509e673cde9b45635faf",
+    "semantic_hash": "db245d3cbb88509e673cde9b45635faf"
+  },
+  "tests/test_instagram_uploads.py": {
+    "mtime": 1796313562.31271,
+    "seen": 1796313600.887273,
+    "ast_hash": "24855fbf982c8dc5b96206c4c14880bf",
+    "semantic_hash": "24855fbf982c8dc5b96206c4c14880bf"
+  },
+  "tests/test_notifications.py": {
+    "mtime": 1796313562.3131218,
+    "seen": 1796313600.887306,
+    "ast_hash": "6e0d7747bd9690d8c5420d51ebc2a928",
+    "semantic_hash": "6e0d7747bd9690d8c5420d51ebc2a928"
+  },
+  "tests/test_notify_owner.py": {
+    "mtime": 1796313562.3137107,
+    "seen": 1796313600.88734,
+    "ast_hash": "bab5125f66174ba528609143ea68e8b1",
+    "semantic_hash": "bab5125f66174ba528609143ea68e8b1"
+  },
+  "tests/test_octopus_energy.py": {
+    "mtime": 1796313562.314318,
+    "seen": 1796313600.887373,
+    "ast_hash": "7eaeb0eb4bc95b158b51da36001e90c4",
+    "semantic_hash": "7eaeb0eb4bc95b158b51da36001e90c4"
+  },
+  "tests/test_octopus_integration.py": {
+    "mtime": 1796313562.314746,
+    "seen": 1796313600.88742,
+    "ast_hash": "2d18e06ef75f305df3796ebf08ac896b",
+    "semantic_hash": "2d18e06ef75f305df3796ebf08ac896b"
+  },
+  "tests/test_snapshot.py": {
+    "mtime": 1796313562.3153849,
+    "seen": 1796313600.88748,
+    "ast_hash": "161ce7fb699ba594398880a6e8210251",
+    "semantic_hash": "161ce7fb699ba594398880a6e8210251"
+  }
+}
