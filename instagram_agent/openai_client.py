@@ -26,6 +26,14 @@ class OpenAIError(AIError):
     pass
 
 
+class AIJSONReplyError(AIError):
+    """The provider returned a response, but its chat reply was not a JSON object."""
+
+
+class OpenAIJSONReplyError(OpenAIError, AIJSONReplyError):
+    pass
+
+
 class NoRedirects(HTTPRedirectHandler):
     """Model APIs never redirect; following one could send the bearer token to another host."""
 
@@ -116,9 +124,9 @@ class OpenAIClient:
         try:
             parsed = json.loads(reply["choices"][0]["message"]["content"])
         except (KeyError, IndexError, TypeError, json.JSONDecodeError):
-            raise OpenAIError("OpenAI returned no JSON reply") from None
+            raise OpenAIJSONReplyError("OpenAI returned no JSON reply") from None
         if not isinstance(parsed, dict):
-            raise OpenAIError("OpenAI returned no JSON reply")
+            raise OpenAIJSONReplyError("OpenAI returned no JSON reply")
         return parsed
 
     def chat_text(self, system: str, user: str, *, max_tokens: int = 2000) -> str:

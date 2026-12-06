@@ -11,7 +11,7 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, build_opener
 
 from . import ai_usage
-from .openai_client import AIError, NoRedirects, image_extension, jpeg_data_url
+from .openai_client import AIError, AIJSONReplyError, NoRedirects, image_extension, jpeg_data_url
 
 API_BASE = "https://api.cloudflare.com/client/v4/accounts/{account}/ai/run/"
 TEXT_MODEL = "@cf/meta/llama-4-scout-17b-16e-instruct"
@@ -23,6 +23,10 @@ urlopen = build_opener(NoRedirects()).open
 
 
 class CloudflareError(AIError):
+    pass
+
+
+class CloudflareJSONReplyError(CloudflareError, AIJSONReplyError):
     pass
 
 
@@ -100,7 +104,7 @@ class CloudflareAI:
         reply = result.get("response") if isinstance(result, dict) else None
         parsed = reply if isinstance(reply, dict) else _json_object(reply) if isinstance(reply, str) else None
         if parsed is None:
-            raise CloudflareError("Workers AI returned no JSON reply")
+            raise CloudflareJSONReplyError("Workers AI returned no JSON reply")
         return parsed
 
     def chat_text(self, system: str, user: str, *, max_tokens: int = 1024) -> str:

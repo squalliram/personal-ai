@@ -14,7 +14,7 @@ from urllib.error import HTTPError
 
 from instagram_agent import cli, cron_install, drafts, image_review, storage
 from instagram_agent.cloudflare_client import CloudflareAI, CloudflareError
-from instagram_agent.openai_client import OpenAIClient, OpenAIError
+from instagram_agent.openai_client import AIJSONReplyError, OpenAIClient, OpenAIError
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 32
 MORNING = datetime(2026, 11, 12, 10, 0, tzinfo=timezone.utc)  # 10:00 London (GMT)
@@ -282,6 +282,29 @@ class DraftTests(unittest.TestCase):
                 drafts.render_and_store(self.conn, ai, [drafts.normalise(raw_draft("coffee"))], media, MORNING)
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM drafts").fetchone()[0], 0)
         self.assertEqual(list(media.iterdir()), [])
+
+    def test_truncated_music_reply_keeps_the_reviewed_draft_with_performance_based_music(self):
+        media = self.root / "drafts"
+        tracks = [
+            {"track_id": "a" * 16, "title": "One", "licence": "CC0", "performance": {}},
+            {"track_id": "b" * 16, "title": "Two", "licence": "CC0", "performance": {"24h": {"mean_views": 80}}},
+        ]
+        ai = FakeAI([], [])
+        client = OpenAIClient("sk-test-secret")
+        reply = {"choices": [{"finish_reason": "length", "message": {"content": '{"music_track":'}}]}
+        with (
+            patch.object(drafts.music, "for_reel", return_value=tracks),
+            patch.object(ai, "chat_json", side_effect=client.chat_json) as picker,
+            patch.object(client, "_post", return_value=reply),
+        ):
+            self.assertEqual(
+                drafts.render_and_store(self.conn, ai, [drafts.normalise(raw_draft("coffee"))], media, MORNING),
+                1,
+            )
+        picker.assert_called_once()
+        row = self.conn.execute("SELECT status, reel FROM drafts").fetchone()
+        self.assertEqual(row["status"], "pending")
+        self.assertEqual(json.loads(row["reel"])["music"]["track_id"], tracks[1]["track_id"])
 
     def test_decisions_remember_withdrawn_approval(self):
         draft = {**drafts.normalise(raw_draft("flat white")), "draft_id": "a" * 16, "hashtags": ["#coffee"]}
@@ -711,8 +734,9 @@ class CloudflareClientTests(unittest.TestCase):
         with patch(
             "instagram_agent.cloudflare_client.urlopen", return_value=self.reply({"result": {"response": "no"}})
         ):
-            with self.assertRaises(CloudflareError):
+            with self.assertRaises(CloudflareError) as caught:
                 self.client().chat_json("s", "u")
+            self.assertIsInstance(caught.exception, AIJSONReplyError)
 
     def test_logs_only_numeric_workers_usage_when_enabled_and_sends_the_json_cap(self):
         body = {

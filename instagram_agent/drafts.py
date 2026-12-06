@@ -17,7 +17,7 @@ from pathlib import Path
 
 from . import analysis, clips, image_review, learnings, music, render, storage, uploads, video
 from .analysis import LONDON
-from .openai_client import AIError, image_extension
+from .openai_client import AIError, AIJSONReplyError, image_extension
 from .pillar_config import PILLARS
 
 CATEGORIES = ("food", "coffee", "restaurant")
@@ -908,17 +908,20 @@ def render_and_store(
             tracks = music.for_reel(conn, media_dir) if verdict["status"] == "passed" else []
             selected = {}
             if tracks:
-                selected = ai.chat_json(
-                    _prompt(PICK_MUSIC + ' Reply with JSON only: {"music_track":"<track_id>"}', "", ""),
-                    _prompt_json(
-                        {
-                            "topic": draft["topic"],
-                            "caption": draft["caption"],
-                            "music_tracks": _music_candidates(tracks),
-                        }
-                    ),
-                    max_tokens=MUSIC_REPLY_TOKENS,
-                )
+                try:
+                    selected = ai.chat_json(
+                        _prompt(PICK_MUSIC + ' Reply with JSON only: {"music_track":"<track_id>"}', "", ""),
+                        _prompt_json(
+                            {
+                                "topic": draft["topic"],
+                                "caption": draft["caption"],
+                                "music_tracks": _music_candidates(tracks),
+                            }
+                        ),
+                        max_tokens=MUSIC_REPLY_TOKENS,
+                    )
+                except AIJSONReplyError:
+                    pass
             draft = _with_render(
                 draft,
                 selected,

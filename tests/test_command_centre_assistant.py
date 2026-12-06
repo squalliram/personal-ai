@@ -37,7 +37,7 @@ class AssistantTests(unittest.TestCase):
         self.root = Path(self.tmp.name)
         self.requests = []
 
-    def client(self, key=KEY, permission=Permission.READ, cloudflare=False):
+    def client(self, key=KEY, permission=Permission.READ, cloudflare=False, *, clock=None):
         settings = make_settings(
             self.root,
             openai_api_key=key,
@@ -47,7 +47,7 @@ class AssistantTests(unittest.TestCase):
         )
         if not settings.energy_db.exists():
             seed_energy(settings.energy_db)
-        self.app = make_app(settings, clock=Clock())
+        self.app = make_app(settings, clock=clock)
         client = Client(self.app)
         client.login()
         return client
@@ -156,7 +156,8 @@ class AssistantTests(unittest.TestCase):
         self.assertEqual((entry["outcome"], entry["detail"]["provider"]), ("success", "cloudflare"))
 
     def test_identical_questions_reuse_the_primary_answer_until_context_changes_or_it_expires(self):
-        client = self.client()
+        clock = Clock(start=1_795_000_000)
+        client = self.client(clock=clock)
         with self.fake_openai(), patch.object(assistant, "build_context", return_value='{"state":"ok"}') as snapshot:
             first = self.ask(client, {"question": "Anything stale?"}).json()
             self.assertEqual(self.ask(client, {"question": "Anything   stale?"}).json(), first)
@@ -164,7 +165,7 @@ class AssistantTests(unittest.TestCase):
             snapshot.return_value = '{"state":"stale"}'
             self.assertEqual(self.ask(client, {"question": "Anything stale?"}).status, 200)
             self.assertEqual(len(self.requests), 2)
-            self.app.clock.now += assistant.ANSWER_CACHE_SECONDS
+            clock.now += assistant.ANSWER_CACHE_SECONDS
             regenerated = self.ask(client, {"question": "Anything stale?"}).json()
             self.assertNotEqual(regenerated["generated_at"], first["generated_at"])
             self.assertEqual(len(self.requests), 3)
@@ -173,7 +174,7 @@ class AssistantTests(unittest.TestCase):
         self.assertNotIn(first["answer"], json.dumps(cached))
 
     def test_does_not_cache_fallback_answers(self):
-        client = self.client(cloudflare=True)
+        client = self.client(cloudflare=True, clock=Clock(start=1_795_000_000))
         with self.fake_cloudflare(fail=True), self.fake_openai(answer="Fallback."):
             self.assertEqual(self.ask(client, {"question": "Anything stale?"}).json()["answer"], "Fallback.")
         with self.fake_cloudflare(answer="Primary recovered."):
