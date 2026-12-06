@@ -196,6 +196,7 @@ class ReleaseTests(unittest.TestCase):
             cloudflare_api_token=token,
         )
         config = (self.app / "command-centre.env").read_text()
+        self.assertIn(f"COMMAND_CENTRE_AI_USAGE_DB={self.checkout / 'data/jarvis_ai_usage.sqlite3'}\n", config)
         self.assertIn(f"COMMAND_CENTRE_CLOUDFLARE_ACCOUNT_ID={account}\n", config)
         self.assertIn(f"COMMAND_CENTRE_CLOUDFLARE_API_TOKEN={token}\n", config)
         self.assertNotIn("COMMAND_CENTRE_OPENAI_API_KEY", config)

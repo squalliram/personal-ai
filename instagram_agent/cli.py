@@ -16,6 +16,7 @@ from notifications import command_centre_link, notify
 from octopus_energy.cli import load_env
 
 from . import (
+    ai_usage,
     analysis,
     clips,
     cloudflare_client,
@@ -566,8 +567,14 @@ def main(argv: list[str] | None = None) -> int:
                             env, now, f"token-refresh-{refreshed}", f"Instagram token refresh {refreshed}"
                         )
                     content_plan.ensure_week(conn, now)
-                    outcome = daily(conn, env, args.media)
-                    render.render_due(conn, args.media, _notify_render(env, _now()), reviewer=image_review.client(env))
+                    usage_db = (
+                        args.database.with_name(ai_usage.DB_NAME) if env.get("JARVIS_AI_USAGE_STORE") == "1" else None
+                    )
+                    with ai_usage.capture(usage_db, "instagram"):
+                        outcome = daily(conn, env, args.media)
+                        render.render_due(
+                            conn, args.media, _notify_render(env, _now()), reviewer=image_review.client(env)
+                        )
                     _notify_visual_review(conn, env, _now())
                     content_plan.notify_scripts(conn, env, _now())
                     published = publish.tick(conn, env, args.media, _now())

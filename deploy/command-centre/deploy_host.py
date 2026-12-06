@@ -443,6 +443,7 @@ def install(
             "BRIEFING_DB": str(checkout / "data/daily_briefing.sqlite3"),
             "BRIEFING_REPORTS": str(checkout / "reports/daily"),
             "INSTAGRAM_DB": str(checkout / "data/instagram.sqlite3"),
+            "AI_USAGE_DB": str(checkout / "data/jarvis_ai_usage.sqlite3"),
             "INSTAGRAM_MEDIA": str(checkout / "data/instagram/drafts"),
             "NOTIFICATIONS_DB": str(checkout / "data/notifications.sqlite3"),
             "PERMISSION": "recommend",

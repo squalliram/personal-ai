@@ -30,6 +30,7 @@ ALLOWED = (
     "COMMAND_CENTRE_URL",
     "JARVIS_ALERT_WEBHOOK_URL",
     "JARVIS_ALERT_WEBHOOK_SECRET",
+    "JARVIS_AI_USAGE_STORE",
 )
 SAFE_VALUE = re.compile(r"[A-Za-z0-9._~+/=-]+|https://[A-Za-z0-9._~/-]+")
 # Bot tokens contain ':' and group chat IDs start with '-'; only these keys allow them.
@@ -41,6 +42,7 @@ KEY_VALUES = {
         r"https://[A-Za-z0-9.-]+(?::[0-9]{1,5})?(?:/[A-Za-z0-9._~!$&'()*+,;=:@%/?#-]*)?"
     ),
     "JARVIS_ALERT_WEBHOOK_SECRET": re.compile(r"[A-Za-z0-9._~+/=:-]{8,256}"),
+    "JARVIS_AI_USAGE_STORE": re.compile(r"[01]"),
 }
 
 

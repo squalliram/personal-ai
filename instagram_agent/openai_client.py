@@ -91,7 +91,9 @@ class OpenAIClient:
             try:
                 with urlopen(Request(API_BASE + path, body, headers), timeout=self.timeout) as response:
                     reply = json.loads(response.read().decode("utf-8"))
-                ai_usage.record("openai", "chat" if path == "chat/completions" else "image", reply)
+                ai_usage.record(
+                    "openai", "chat" if path == "chat/completions" else "image", reply, model=payload["model"]
+                )
                 return reply
             except HTTPError as exc:
                 code = _error_code(exc)
