@@ -5,6 +5,7 @@
 
 import glob
 import json
+import os
 import re
 import shutil
 import sqlite3
@@ -13,6 +14,10 @@ import subprocess
 import sys
 from contextlib import closing
 from pathlib import Path
+
+OWNER_DRAFT = "896ec430cf778864"
+QUEUE_RUN_REVISION = "4439e9a831583d83c2c782af14576384ea1d5f86"
+QUEUE_RUNTIME_PATHS = ("instagram_agent", "octopus_energy", "notifications", "scripts/find-python.sh")
 
 
 def inspect_command(args, timeout):
@@ -118,6 +123,116 @@ def ai_usage_summary(path):
         return {"status": "unavailable"}
 
 
+def lock_state(path):
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return {"present": False, "active": False}
+    except OSError:
+        return {"present": None, "active": None}
+    if not stat.S_ISREG(info.st_mode):
+        return {"present": True, "active": None}
+    device = f"{os.major(info.st_dev):02x}:{os.minor(info.st_dev):02x}:{info.st_ino}"
+    try:
+        locks = Path("/proc/locks").read_text()
+    except OSError:
+        return {"present": True, "active": None}
+    active = any("FLOCK" in line.split() and device in line.split() for line in locks.splitlines())
+    return {"present": True, "active": active}
+
+
+def owner_photo_state(checkout):
+    media = checkout / "data/instagram/drafts"
+    transfer = Path.home() / ".owner-photo-transfer"
+    request = transfer / "request"
+    db_path = checkout / "data/instagram.sqlite3"
+    result = {
+        "transfer_staging_present": request.exists() or request.is_symlink(),
+        "transfer_lock": lock_state(transfer / "lock"),
+        "render_lock": lock_state(media / ".owner-photo-reel.lock"),
+        "render_staging_count": sum(1 for p in media.glob(".owner-photo-reel-*") if p.is_dir() and not p.is_symlink()),
+        "final_media_directory_present": (media / OWNER_DRAFT).is_dir(),
+        "final_reel_present": (media / OWNER_DRAFT / "reel.mp4").is_file(),
+        "timeout_available": bool(shutil.which("timeout")),
+        "flock_available": bool(shutil.which("flock")),
+        "database": "missing",
+    }
+    if db_path.is_file() and not db_path.is_symlink():
+        try:
+            with closing(sqlite3.connect(db_path.absolute().as_uri() + "?mode=ro", uri=True, timeout=1)) as conn:
+                row = conn.execute(
+                    "SELECT status, scheduled_for FROM drafts WHERE draft_id=?", (OWNER_DRAFT,)
+                ).fetchone()
+            result["database"] = "readable"
+            result["draft"] = {"present": row is not None}
+            if row:
+                result["draft"].update(status=row[0], scheduled_for=row[1])
+        except sqlite3.Error as exc:
+            message = str(exc).lower()
+            result["database"] = (
+                "schema_error" if "no such table" in message or "no such column" in message else "unavailable"
+            )
+
+    def objects(ref):
+        return inspect_command(
+            ["git", "-C", str(checkout), "rev-parse"] + [ref + ":" + path for path in QUEUE_RUNTIME_PATHS], 10
+        )
+
+    expected, actual = objects(QUEUE_RUN_REVISION), objects("HEAD")
+    result["runtime_tree_matches_queue_run"] = (
+        actual.stdout == expected.stdout if expected.returncode == actual.returncode == 0 else None
+    )
+    diff = inspect_command(["git", "-C", str(checkout), "diff", "--quiet", "HEAD", "--", *QUEUE_RUNTIME_PATHS], 10)
+    result["runtime_paths_clean"] = diff.returncode == 0
+
+    probe = """
+import json, os, sqlite3
+from contextlib import closing
+from pathlib import Path
+from instagram_agent import cli, image_review, music, render
+from octopus_energy.cli import load_env
+
+def provider(client):
+    return {"CloudflareAI": "cloudflare", "OpenAIClient": "openai"}.get(type(client).__name__)
+
+result = {}
+env = {**load_env(Path(".env")), **os.environ}
+try:
+    result["text_review_provider"] = provider(cli.model_client(env))
+    result["vision_review_provider"] = provider(image_review.client(env))
+except ValueError:
+    result["review_configuration_invalid"] = True
+caps = render.capabilities()
+result["photo_render_ready"] = bool(render.can_render("photos", caps) and caps.get("loudnorm"))
+db = Path("data/instagram.sqlite3")
+if db.is_file() and not db.is_symlink():
+    try:
+        with closing(sqlite3.connect(db.absolute().as_uri() + "?mode=ro", uri=True, timeout=1)) as conn:
+            result["licensed_track_count"] = conn.execute(
+                "SELECT COUNT(*) FROM music WHERE length(trim(licence))>0"
+            ).fetchone()[0]
+            result["usable_licensed_track_count"] = len(music.for_reel(conn, Path("data/instagram/drafts")))
+    except sqlite3.Error as exc:
+        message = str(exc).lower()
+        result["music_read_status"] = "schema_error" if "no such table" in message or "no such column" in message else "unavailable"
+print(json.dumps(result))
+"""
+    try:
+        check = subprocess.run(
+            ["sh", "-ec", '. ./scripts/find-python.sh; PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$PWD" "$PYTHON" -'],
+            cwd=str(checkout),
+            input=probe,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            universal_newlines=True,
+            timeout=60,
+        )
+        result["creation_runtime"] = json.loads(check.stdout) if check.returncode == 0 else {"status": "failed"}
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        result["creation_runtime"] = {"status": "unavailable"}
+    return result
+
+
 def main():
     checkout = Path(sys.argv[1])
     app = checkout.parent / "command-centre-app"
@@ -151,6 +266,7 @@ def main():
         "selector_command_centre_registered": None,
         "app_diagnostics": app_diagnostics(app),
         "ai_usage": ai_usage_summary(checkout / "data/jarvis_ai_usage.sqlite3"),
+        "instagram_state": owner_photo_state(checkout),
     }
     uapi = shutil.which("uapi") or (
         "/usr/local/cpanel/bin/uapi" if Path("/usr/local/cpanel/bin/uapi").is_file() else None
