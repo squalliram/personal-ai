@@ -43,6 +43,7 @@ if (Path(checkout) / "vendor").is_dir():
 from command_centre.app import CommandCentreApp  # noqa: E402
 from command_centre.config import load_settings  # noqa: E402
 from command_centre.security import Permission, valid_password_hash  # noqa: E402
+from instagram_agent import ai_usage  # noqa: E402
 
 settings = load_settings(Path(checkout), environ=values)
 hosts = settings.allowed_hosts
@@ -59,6 +60,8 @@ deployment_id = values.get("COMMAND_CENTRE_DEPLOYMENT_ID", "")
 if deployment_id and not re.fullmatch(r"[a-f0-9]{32}", deployment_id):
     raise RuntimeError("Invalid deployment identity")
 app = CommandCentreApp(settings, allowed_hosts=hosts, secure=True)
+usage_path = values.get("COMMAND_CENTRE_AI_USAGE_DB")
+usage_db = Path(usage_path) if usage_path else None
 
 
 def application(environ, start_response):
@@ -80,4 +83,5 @@ def application(environ, start_response):
             headers.append(("X-Command-Centre-Transport", f"tls={int(tls)};port={port}"))
         return start_response(status, headers, exc_info) if exc_info else start_response(status, headers)
 
-    return app(environ, start)
+    with ai_usage.capture(usage_db, "assistant"):
+        return app(environ, start)

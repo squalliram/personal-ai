@@ -7,9 +7,11 @@ import glob
 import json
 import re
 import shutil
+import sqlite3
 import stat
 import subprocess
 import sys
+from contextlib import closing
 from pathlib import Path
 
 
@@ -92,6 +94,30 @@ def app_diagnostics(app):
     return result
 
 
+def ai_usage_summary(path):
+    """Only fixed labels and aggregate counts are safe in public Actions logs."""
+    if path.is_symlink() or not path.is_file():
+        return {"status": "not_recorded"}
+    try:
+        with closing(sqlite3.connect(path.absolute().as_uri() + "?mode=ro", uri=True, timeout=1)) as db:
+            db.row_factory = sqlite3.Row
+            summary = {}
+            for days in (7, 30):
+                rows = db.execute(
+                    "SELECT caller,provider,COUNT(*) AS calls_with_usage,SUM(prompt_tokens) AS prompt_tokens,"
+                    "SUM(completion_tokens) AS completion_tokens,SUM(total_tokens) AS total_tokens,"
+                    "COUNT(total_tokens) AS calls_with_total,SUM(cached_prompt_tokens) AS cached_prompt_tokens FROM usage "
+                    "WHERE recorded_at >= CAST(strftime('%s','now') AS INTEGER) - ? "
+                    "AND caller IN ('instagram','assistant') AND provider IN ('cloudflare','openai') "
+                    "GROUP BY caller,provider ORDER BY caller,provider",
+                    (days * 86400,),
+                ).fetchall()
+                summary[str(days)] = [dict(row) for row in rows]
+            return {"status": "available", "days": summary}
+    except sqlite3.Error:
+        return {"status": "unavailable"}
+
+
 def main():
     checkout = Path(sys.argv[1])
     app = checkout.parent / "command-centre-app"
@@ -124,6 +150,7 @@ def main():
         "selector_python312_enabled": None,
         "selector_command_centre_registered": None,
         "app_diagnostics": app_diagnostics(app),
+        "ai_usage": ai_usage_summary(checkout / "data/jarvis_ai_usage.sqlite3"),
     }
     uapi = shutil.which("uapi") or (
         "/usr/local/cpanel/bin/uapi" if Path("/usr/local/cpanel/bin/uapi").is_file() else None

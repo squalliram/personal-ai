@@ -77,7 +77,7 @@ class CloudflareAI:
                 if not isinstance(reply, dict) or not reply.get("success", True) or "result" not in reply:
                     raise CloudflareError("Workers AI returned no result")
                 result = reply["result"]
-                ai_usage.record("cloudflare", operation, result)
+                ai_usage.record("cloudflare", operation, result, model=model)
                 return result
             except HTTPError as exc:
                 if exc.code in NO_RETRY_STATUS or attempt == self.retries:

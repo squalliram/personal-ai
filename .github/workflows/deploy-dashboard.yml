@@ -121,6 +121,7 @@ jobs:
             printf 'INSTAGRAM_ACCESS_TOKEN=%s\nINSTAGRAM_USER_ID=%s\n' "$INSTAGRAM_ACCESS_TOKEN" "$INSTAGRAM_USER_ID"
             # Always sent, so the kill switch also reaches a token already on the server.
             printf 'INSTAGRAM_AUTO_PUBLISH=%s\n' "$INSTAGRAM_AUTO_PUBLISH"
+            printf 'JARVIS_AI_USAGE_STORE=1\n'
             printf 'TELEGRAM_BOT_TOKEN=%s\nTELEGRAM_CHAT_ID=%s\n' "$TELEGRAM_BOT_TOKEN" "$TELEGRAM_CHAT_ID"
             printf 'COMMAND_CENTRE_URL=%s\n' "$COMMAND_CENTRE_URL"
             printf 'JARVIS_ALERT_WEBHOOK_URL=%s\nJARVIS_ALERT_WEBHOOK_SECRET=%s\n' "$JARVIS_ALERT_WEBHOOK_URL" "$JARVIS_ALERT_WEBHOOK_SECRET"
