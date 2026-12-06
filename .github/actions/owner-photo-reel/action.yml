@@ -1,0 +1,27 @@
+name: Private owner-photo Reel transfer
+description: Use the existing cPanel SSH identity for encrypted input and SSH; encrypt the resulting preview.
+inputs:
+  ssh-key:
+    description: Existing cPanel deployment identity
+    required: true
+  ssh-host:
+    description: cPanel host
+    required: true
+  ssh-user:
+    description: cPanel SSH user
+    required: true
+  ssh-port:
+    description: Optional cPanel SSH port
+    required: false
+  ssh-known-hosts:
+    description: Pinned cPanel SSH host keys
+    required: true
+  app-path:
+    description: Absolute checkout path on cPanel
+    required: true
+  github-token:
+    description: Read-only GitHub API token
+    required: true
+runs:
+  using: node20
+  main: transfer.cjs

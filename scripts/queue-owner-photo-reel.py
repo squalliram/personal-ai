@@ -3,14 +3,19 @@
 import argparse
 import fcntl
 import hashlib
+import io
 import json
 import os
+import re
 import shutil
 import sqlite3
+import sys
+import tarfile
 from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from zipfile import BadZipFile, ZipFile
 
 from instagram_agent import cli, drafts, image_review, music, render, storage
 from instagram_agent.openai_client import AIError
@@ -25,6 +30,37 @@ LOCK = ".owner-photo-reel.lock"
 
 class DraftBlocked(RuntimeError):
     pass
+
+
+def unpack_bundle(source, folder):
+    try:
+        with ZipFile(source) as archive:
+            items = archive.infolist()
+            names = {item.filename for item in items}
+            if len(items) != len(names) or not 5 <= len(items) <= 7 or "draft.json" not in names:
+                raise DraftBlocked("Invalid private bundle contents.")
+            for item in items:
+                name = item.filename
+                limit = 16_384 if name == "draft.json" else 10_000_000
+                if (
+                    name != "draft.json" and not re.fullmatch(r"slide-[1-6]\.jpg", name)
+                ) or not 0 < item.file_size <= limit:
+                    raise DraftBlocked("Invalid private bundle entry.")
+                (folder / name).write_bytes(archive.read(item))
+    except (BadZipFile, NotImplementedError, RuntimeError) as exc:
+        if isinstance(exc, DraftBlocked):
+            raise
+        raise DraftBlocked("Unreadable private ZIP bundle.") from None
+
+
+def write_artifact(result, stream):
+    payload = json.dumps(result, indent=2).encode()
+    with tarfile.open(fileobj=stream, mode="w|gz") as archive:
+        receipt_info = tarfile.TarInfo("results.json")
+        receipt_info.size = len(payload)
+        receipt_info.mode = 0o600
+        archive.addfile(receipt_info, io.BytesIO(payload))
+        archive.add(result["video"], arcname="reel.mp4", recursive=False)
 
 
 def load_bundle(bundle):
@@ -180,6 +216,8 @@ def queue(conn, media, bundle, ai, reviewer, caps, now):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--archive", action="store_true", help="Read a private ZIP instead of a directory.")
+    parser.add_argument("--artifact", action="store_true", help="Write a gzip tar of the receipt and MP4 to stdout.")
     parser.add_argument("bundle", type=Path)
     args = parser.parse_args()
     os.umask(0o077)
@@ -191,12 +229,22 @@ def main():
     if not ai or not reviewer or not render.can_render("photos", caps) or not caps.get("loudnorm"):
         raise SystemExit("Text review, vision review and licensed-audio rendering must all be configured.")
     try:
-        with closing(sqlite3.connect(db.resolve().as_uri() + "?mode=rw", uri=True, timeout=5)) as conn:
+        with (
+            closing(sqlite3.connect(db.resolve().as_uri() + "?mode=rw", uri=True, timeout=5)) as conn,
+            TemporaryDirectory(prefix=".owner-photo-input-") as working,
+        ):
             conn.row_factory = sqlite3.Row
-            result = queue(conn, media, args.bundle, ai, reviewer, caps, datetime.now(timezone.utc))
+            bundle = args.bundle
+            if args.archive:
+                bundle = Path(working)
+                unpack_bundle(args.bundle, bundle)
+            result = queue(conn, media, bundle, ai, reviewer, caps, datetime.now(timezone.utc))
     except (AIError, DraftBlocked, render.RenderError) as exc:
         raise SystemExit(str(exc)) from None
-    print(json.dumps(result, indent=2))
+    if args.artifact:
+        write_artifact(result, sys.stdout.buffer)
+    else:
+        print(json.dumps(result, indent=2))
 
 
 if __name__ == "__main__":

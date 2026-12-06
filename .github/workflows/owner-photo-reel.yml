@@ -1,0 +1,48 @@
+name: Queue an owner-photo Reel
+
+on:
+  repository_dispatch:
+    types: [owner-photo-reel-key, owner-photo-reel-queue]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: owner-photo-reel-${{ github.event.action }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    if: github.repository == 'squalliram/personal-ai' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install age
+        run: sudo apt-get install -y age
+      - name: Prepare a public recipient or queue the encrypted draft
+        uses: ./.github/actions/owner-photo-reel
+        with:
+          ssh-key: ${{ secrets.CPANEL_SSH_PRIVATE_KEY }}
+          ssh-host: ${{ secrets.CPANEL_SSH_HOST }}
+          ssh-user: ${{ secrets.CPANEL_SSH_USERNAME }}
+          ssh-port: ${{ secrets.CPANEL_SSH_PORT }}
+          ssh-known-hosts: ${{ secrets.CPANEL_SSH_KNOWN_HOSTS }}
+          app-path: ${{ secrets.CPANEL_APP_PATH }}
+          github-token: ${{ github.token }}
+      - uses: actions/upload-artifact@v4
+        if: github.event.action == 'owner-photo-reel-key'
+        with:
+          name: owner-photo-reel-input-recipient
+          path: ${{ runner.temp }}/owner-photo-reel-input.pub
+          if-no-files-found: error
+          retention-days: 3
+      - uses: actions/upload-artifact@v4
+        if: github.event.action == 'owner-photo-reel-queue'
+        with:
+          name: owner-photo-reel-encrypted
+          path: ${{ runner.temp }}/owner-photo-reel.tar.gz.age
+          if-no-files-found: error
+          retention-days: 3

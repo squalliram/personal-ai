@@ -1,11 +1,14 @@
 import importlib.util
+import io
 import json
+import tarfile
 import tempfile
 import unittest
 from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
+from zipfile import ZipFile
 
 from instagram_agent import music, publish, storage
 
@@ -109,3 +112,30 @@ class OwnerPhotoReelTests(unittest.TestCase):
         with self.assertRaisesRegex(job.DraftBlocked, "up to five"):
             self.queue()
         self.assert_not_queued()
+
+    def test_private_bundle_allows_only_named_draft_files(self):
+        wire = self.bundle.parent / "input.zip"
+        unpacked = self.bundle.parent / "unpacked"
+        unpacked.mkdir()
+        with ZipFile(wire, "w") as archive:
+            for path in self.bundle.iterdir():
+                archive.write(path, path.name)
+        job.unpack_bundle(wire, unpacked)
+        self.assertEqual(job.load_bundle(unpacked), job.load_bundle(self.bundle))
+
+        with ZipFile(wire, "a") as archive:
+            archive.writestr("../escaped", "unsafe")
+        with self.assertRaisesRegex(job.DraftBlocked, "Invalid private bundle entry"):
+            job.unpack_bundle(wire, unpacked)
+        self.assertFalse((unpacked.parent / "escaped").exists())
+
+    def test_private_host_artifact_contains_readback_and_the_rendered_mp4(self):
+        self.add_track()
+        result = self.queue()
+        output = io.BytesIO()
+        job.write_artifact(result, output)
+        output.seek(0)
+        with tarfile.open(fileobj=output) as archive:
+            self.assertEqual(archive.getnames(), ["results.json", "reel.mp4"])
+            self.assertEqual(json.load(archive.extractfile("results.json")), result)
+            self.assertEqual(archive.extractfile("reel.mp4").read(), b"test-video")
