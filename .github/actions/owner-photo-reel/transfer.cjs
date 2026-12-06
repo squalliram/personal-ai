@@ -1,0 +1,142 @@
+const { spawnSync } = require("node:child_process");
+const { createHash } = require("node:crypto");
+const { closeSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } = require("node:fs");
+const { join } = require("node:path");
+
+const INPUT_LIMIT = 12 * 1024 * 1024;
+const OUTPUT_RECIPIENT = "age1ry79v2lep9e8me0ppdmuhueaevehhrl3vaqfc0fqltrah44evawq6mzwrs";
+const repo = "squalliram/personal-ai";
+const HOST_PATHS = ["instagram_agent", "octopus_energy", "notifications", "scripts/find-python.sh"];
+const runtimeObjects = (ref) => HOST_PATHS.map((name) => `${ref}:${name}`);
+
+function input(name) {
+  return process.env["INPUT_" + name.toUpperCase()] || "";
+}
+
+function run(program, args, failure, { stdin = "ignore", stdout = "ignore", input: data } = {}) {
+  const result = spawnSync(program, args, {
+    // Do not forward the action's credential inputs to child processes.
+    env: { PATH: process.env.PATH, HOME: process.env.HOME, LANG: "C.UTF-8" },
+    stdio: [data ? "pipe" : stdin, stdout, "ignore"],
+    input: data,
+    maxBuffer: 1024 * 1024,
+  });
+  if (result.status !== 0) throw new Error(failure);
+  return result.stdout;
+}
+
+async function encryptedInput(oid) {
+  if (typeof oid !== "string" || !/^[a-f0-9]{40}$/.test(oid)) throw new Error("Expected a Git blob SHA.");
+  const response = await fetch(`https://api.github.com/repos/${repo}/git/blobs/${oid}`, {
+    headers: { Accept: "application/vnd.github.raw+json", Authorization: `Bearer ${input("github-token")}` },
+    redirect: "error",
+    signal: AbortSignal.timeout(30_000),
+  });
+  if (!response.ok || !response.body) throw new Error("Encrypted input blob unavailable.");
+  const parts = [];
+  let size = 0;
+  for await (const bytes of response.body) {
+    size += bytes.length;
+    if (size > INPUT_LIMIT) throw new Error("Encrypted input exceeds the limit.");
+    parts.push(bytes);
+  }
+  const data = Buffer.concat(parts, size);
+  const actual = createHash("sha1").update(`blob ${size}\0`).update(data).digest("hex");
+  if (actual !== oid || !data.subarray(0, 22).toString().startsWith("age-encryption.org/v1\n")) {
+    throw new Error("Input must be an age-encrypted Git blob.");
+  }
+  return data;
+}
+
+const remote = (app, runtime) => `set -eu
+umask 077
+cd '${app}'
+test "\$(git rev-parse ${runtimeObjects("HEAD").join(" ")})" = '${runtime}'
+git diff --quiet HEAD -- ${HOST_PATHS.join(" ")}
+command -v timeout >/dev/null
+staging=\${HOME:?}/.owner-photo-transfer
+test ! -L "\$staging"
+mkdir -p "\$staging"
+chmod 700 "\$staging"
+exec 9>"\$staging/lock"
+flock -x -w 30 9
+stage=\$staging/request
+rm -rf -- "\$stage"
+mkdir "\$stage"
+trap 'rm -rf -- "\$stage"' EXIT
+tar -xf - -C "\$stage"
+. ./scripts/find-python.sh
+TMPDIR="\$stage" PYTHONPATH="\$PWD\${PYTHONPATH:+:\$PYTHONPATH}" "\$PYTHON" "\$stage/queue-owner-photo-reel.py" --archive --artifact "\$stage/input.zip"`;
+
+async function main() {
+  if (process.env.GITHUB_REPOSITORY !== repo || process.env.GITHUB_REF !== "refs/heads/main") {
+    throw new Error("The trusted main branch is required.");
+  }
+  const event = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, "utf8"));
+  const scratch = mkdtempSync(join(process.env.RUNNER_TEMP, "owner-photo-reel-"));
+  try {
+    const identity = join(scratch, "identity");
+    const secretKey = input("ssh-key");
+    if (!secretKey) throw new Error("cPanel SSH identity is not configured.");
+    writeFileSync(identity, secretKey.trimEnd() + "\n", { mode: 0o600 });
+    if (event.action === "owner-photo-reel-key") {
+      const failure = "The cPanel key must be an age-compatible, usable Ed25519 or RSA identity.";
+      const publicKey = run("ssh-keygen", ["-y", "-f", identity], failure, { stdout: "pipe" })
+        .toString().trim().split(/\s+/).slice(0, 2).join(" ");
+      if (!/^ssh-(ed25519|rsa) [A-Za-z0-9+/=]+$/.test(publicKey)) throw new Error(failure);
+      const probe = Buffer.from("owner-photo-reel");
+      const encrypted = run("age", ["-r", publicKey], failure, { input: probe, stdout: "pipe" });
+      const decrypted = run("age", ["-d", "-i", identity], failure, { input: encrypted, stdout: "pipe" });
+      if (!probe.equals(decrypted)) throw new Error(failure);
+      writeFileSync(join(process.env.RUNNER_TEMP, "owner-photo-reel-input.pub"), publicKey + "\n");
+      return;
+    }
+    if (event.action !== "owner-photo-reel-queue") throw new Error("Unsupported dispatch event.");
+    const revision = process.env.GITHUB_SHA || "";
+    if (!/^[a-f0-9]{40}$/.test(revision)) throw new Error("Expected a trusted workflow revision.");
+    const [host, user, port, knownHosts, app] = [
+      input("ssh-host"), input("ssh-user"), input("ssh-port") || "22", input("ssh-known-hosts"), input("app-path"),
+    ];
+    if (!/^[A-Za-z0-9][A-Za-z0-9.-]*$/.test(host) || !/^[A-Za-z0-9_][A-Za-z0-9_-]*$/.test(user)
+        || !/^\d{1,5}$/.test(port) || Number(port) < 1 || Number(port) > 65535 || !knownHosts
+        || !/^\/[A-Za-z0-9_./-]+$/.test(app)) throw new Error("Invalid cPanel connection settings.");
+    const knownHostsFile = join(scratch, "known_hosts");
+    writeFileSync(knownHostsFile, knownHosts.trimEnd() + "\n", { mode: 0o600 });
+    const sealed = await encryptedInput(event.client_payload?.input_blob);
+    const runtime = run("git", ["rev-parse", ...runtimeObjects(revision)],
+      "Could not identify the trusted workflow's host modules.", { stdout: "pipe" }).toString().trim();
+    const objects = runtime.split("\n");
+    if (objects.length !== HOST_PATHS.length || objects.some((oid) => !/^[a-f0-9]{40}$/.test(oid))) {
+      throw new Error("Could not identify the trusted workflow's host modules.");
+    }
+    const zip = join(scratch, "input.zip");
+    run("age", ["-d", "-i", identity, "-o", zip], "Input decryption failed. Refresh the public recipient.", { input: sealed });
+    const transfer = join(scratch, "request.tar");
+    run("tar", ["-cf", transfer, "-C", process.cwd() + "/scripts", "queue-owner-photo-reel.py", "-C", scratch, "input.zip"],
+      "Could not prepare the private transfer.");
+    const result = join(scratch, "result.tar.gz");
+    const requestFd = openSync(transfer, "r");
+    const resultFd = openSync(result, "wx", 0o600);
+    try {
+      run("ssh", ["-i", identity, "-o", `UserKnownHostsFile=${knownHostsFile}`, "-o", "GlobalKnownHostsFile=/dev/null",
+        "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=20",
+        "-p", port, `${user}@${host}`, remote(app, runtime)],
+      "cPanel transfer or draft preparation failed. No preview artifact was produced; check the queue before retrying.",
+      { stdin: requestFd, stdout: resultFd });
+    } finally {
+      closeSync(requestFd);
+      closeSync(resultFd);
+    }
+    run("age", ["-r", OUTPUT_RECIPIENT, "-o", join(process.env.RUNNER_TEMP, "owner-photo-reel.tar.gz.age"), result],
+      "Draft ran, but preview encryption failed. Check the queue before retrying.");
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
+main().catch((error) => {
+  // Do not print provider responses, payloads, or child-process output to the public run.
+  const known = error instanceof Error && !error.code && !error.cause && error.constructor === Error;
+  console.error(known ? error.message : "Private owner-photo Reel transfer failed.");
+  process.exitCode = 1;
+});

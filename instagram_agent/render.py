@@ -312,25 +312,33 @@ def _beats(reel: dict) -> list[dict]:
     return beats
 
 
-def _run(argv: list[str]) -> None:
+def _run(argv: list[str], *, pass_fds: tuple[int, ...] = ()) -> None:
+    command = ["nice", "-n", str(NICE), *argv] if shutil.which("nice") else argv
+    if pass_fds:
+        command = ["timeout", "--signal=KILL", str(TIMEOUT), *command]
     try:
         result = subprocess.run(
-            ["nice", "-n", str(NICE), *argv] if shutil.which("nice") else argv,
+            command,
             stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
-            timeout=TIMEOUT,
+            timeout=TIMEOUT + 5 if pass_fds else TIMEOUT,
             check=False,
+            pass_fds=pass_fds,
         )
     except subprocess.TimeoutExpired:
         raise RenderError(f"ffmpeg took over {TIMEOUT // 60} minutes") from None
     except OSError as exc:
         raise RenderError(f"ffmpeg couldn't start ({type(exc).__name__})") from None
+    if pass_fds and result.returncode in (-9, 124, 137):
+        raise RenderError(f"ffmpeg took over {TIMEOUT // 60} minutes")
     if result.returncode != 0:
         raise RenderError(f"ffmpeg failed (exit {result.returncode})")
 
 
-def render(conn, media_dir: Path, draft_id: str, reel: dict, caps: dict | None = None) -> dict:
+def render(
+    conn, media_dir: Path, draft_id: str, reel: dict, caps: dict | None = None, *, pass_fds: tuple[int, ...] = ()
+) -> dict:
     """Render one draft's reel to <draft>/reel.mp4 and return the updated reel facts."""
     caps = caps or capabilities()
     if not can_render(reel.get("source", "clip"), caps):
@@ -348,8 +356,8 @@ def render(conn, media_dir: Path, draft_id: str, reel: dict, caps: dict | None =
     work.mkdir(mode=0o700)
     try:
         argv, seconds = command(draft_dir, reel, work, caps, track)
-        _run(argv)
-        facts, problems = video.check(work / OUT)
+        _run(argv, pass_fds=pass_fds)
+        facts, problems = video.check(work / OUT, pass_fds=pass_fds)
         if problems:
             raise RenderError("the rendered reel broke Instagram's rules: " + "; ".join(problems))
         os.replace(work / OUT, draft_dir / OUT)

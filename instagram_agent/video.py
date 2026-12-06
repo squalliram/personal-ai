@@ -187,11 +187,12 @@ def _read(path: Path) -> tuple[dict, list[str]]:
     return facts, problems
 
 
-def _ffprobe(path: Path, tool: str) -> list[str]:
+def _ffprobe(path: Path, tool: str, *, pass_fds: tuple[int, ...] = ()) -> list[str]:
     """What only a decoder sees: chroma subsampling, interlacing and the real frame rate."""
     try:
         result = subprocess.run(
             [
+                *(["timeout", "--signal=KILL", "60"] if pass_fds else []),
                 tool,
                 "-v",
                 "error",
@@ -203,12 +204,15 @@ def _ffprobe(path: Path, tool: str) -> list[str]:
             ],
             capture_output=True,
             text=True,
-            timeout=60,
+            timeout=65 if pass_fds else 60,
             check=False,
+            pass_fds=pass_fds,
         )
         streams = json.loads(result.stdout or "{}").get("streams", [])
     except (OSError, subprocess.TimeoutExpired, ValueError):
         return []  # Meta's status_code still judges the clip
+    if pass_fds and result.returncode in (-9, 124, 137):
+        return []
     if result.returncode != 0:
         return ["ffprobe couldn't read it; export it again"]
     problems = []
@@ -224,11 +228,11 @@ def _ffprobe(path: Path, tool: str) -> list[str]:
     return problems
 
 
-def check(path: Path, *, ffprobe: str | None = None) -> tuple[dict, list[str]]:
+def check(path: Path, *, ffprobe: str | None = None, pass_fds: tuple[int, ...] = ()) -> tuple[dict, list[str]]:
     """Facts and problems; `facts["checked_with"]` says whether ffprobe took part."""
     facts, problems = read(path)
     tool = ffprobe or find_tool("ffprobe")
     facts["checked_with"] = "ffprobe" if tool else "headers"
     if tool and not problems:
-        problems += _ffprobe(path, tool)
+        problems += _ffprobe(path, tool, pass_fds=pass_fds)
     return facts, problems
