@@ -366,6 +366,31 @@ class DailyTickTests(unittest.TestCase):
         self.assertEqual(storage.drafts_on(self.conn, "2026-11-12"), 1)
         self.assertEqual(self.tick(MORNING), "skipped")
 
+    def test_unscheduled_pin_drafts_do_not_take_the_daily_slot(self):
+        day = MORNING.date().isoformat()
+        with self.conn:
+            storage.insert_draft(
+                self.conn,
+                {
+                    "draft_id": "a" * 16,
+                    "category": "food",
+                    "topic": "Start here",
+                    "slides": [],
+                    "caption": "Start here",
+                    "hashtags": [],
+                    "kind": "reel",
+                    "reel": {"pin_proposal": "searchtok-pins-2026-12-01"},
+                },
+                day,
+                MORNING.isoformat(),
+            )
+        self.assertEqual(storage.drafts_on(self.conn, day), 0)
+        self.assertEqual(self.tick(MORNING), "ok")
+        self.assertEqual(storage.drafts_on(self.conn, day), 1)
+        self.assertEqual(self.tick(MORNING), "skipped")
+        pin = self.conn.execute("SELECT status,scheduled_for FROM drafts WHERE draft_id=?", ("a" * 16,)).fetchone()
+        self.assertEqual(tuple(pin), ("pending", None))
+
     def test_without_photo_rendering_no_ai_draft_is_generated_or_stored(self):
         ai = FakeAI([], [])
         with patch.object(cli.render, "can_render", return_value=False):
