@@ -192,6 +192,7 @@ def _ffprobe(path: Path, tool: str, *, pass_fds: tuple[int, ...] = ()) -> list[s
     try:
         result = subprocess.run(
             [
+                *(["timeout", "--signal=KILL", "60"] if pass_fds else []),
                 tool,
                 "-v",
                 "error",
@@ -203,13 +204,15 @@ def _ffprobe(path: Path, tool: str, *, pass_fds: tuple[int, ...] = ()) -> list[s
             ],
             capture_output=True,
             text=True,
-            timeout=60,
+            timeout=65 if pass_fds else 60,
             check=False,
             pass_fds=pass_fds,
         )
         streams = json.loads(result.stdout or "{}").get("streams", [])
     except (OSError, subprocess.TimeoutExpired, ValueError):
         return []  # Meta's status_code still judges the clip
+    if pass_fds and result.returncode in (-9, 137):
+        return []
     if result.returncode != 0:
         return ["ffprobe couldn't read it; export it again"]
     problems = []

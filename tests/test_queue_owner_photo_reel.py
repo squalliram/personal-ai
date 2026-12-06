@@ -179,6 +179,22 @@ class OwnerPhotoReelTests(unittest.TestCase):
         self.encoder.side_effect = encode
         self.assertEqual(self.queue()["status"], "pending")
 
+    def test_busy_worker_prevents_staging_cleanup(self):
+        stale = self.media / f"{job.RENDER_STAGING_PREFIX}deadbeef"
+        stale.mkdir()
+        with (self.media / job.LOCK).open("w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            with self.assertRaisesRegex(job.DraftBlocked, "media is busy"):
+                self.queue()
+        self.assertTrue(stale.is_dir())
+        self.text.assert_not_called()
+
+    def test_media_worker_supervisor_enforces_the_deadline(self):
+        with (self.media / job.LOCK).open("w") as lock:
+            self.start_patch(job.render, "TIMEOUT", new=1)
+            with self.assertRaisesRegex(job.render.RenderError, "took over"):
+                job.render._run([sys.executable, "-c", "import time; time.sleep(60)"], pass_fds=(lock.fileno(),))
+
     def test_failed_frame_review_does_not_create_a_draft(self):
         self.add_track()
         self.frames.return_value = {"status": "failed"}

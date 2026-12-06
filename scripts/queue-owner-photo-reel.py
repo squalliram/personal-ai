@@ -145,7 +145,10 @@ def receipt(conn, media, draft_id):
 def queue(conn, media, bundle, now, *, runtime):
     spec, photos, draft_id = load_bundle(bundle)
     with (media / LOCK).open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise DraftBlocked("Owner-photo media is busy; retry after the previous worker exits.") from None
         worker_fds = (lock.fileno(),)
         for stage in media.glob(f"{RENDER_STAGING_PREFIX}*"):
             suffix = stage.name.removeprefix(RENDER_STAGING_PREFIX)

@@ -313,13 +313,16 @@ def _beats(reel: dict) -> list[dict]:
 
 
 def _run(argv: list[str], *, pass_fds: tuple[int, ...] = ()) -> None:
+    command = ["nice", "-n", str(NICE), *argv] if shutil.which("nice") else argv
+    if pass_fds:
+        command = ["timeout", "--signal=KILL", str(TIMEOUT), *command]
     try:
         result = subprocess.run(
-            ["nice", "-n", str(NICE), *argv] if shutil.which("nice") else argv,
+            command,
             stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
-            timeout=TIMEOUT,
+            timeout=TIMEOUT + 5 if pass_fds else TIMEOUT,
             check=False,
             pass_fds=pass_fds,
         )
@@ -327,6 +330,8 @@ def _run(argv: list[str], *, pass_fds: tuple[int, ...] = ()) -> None:
         raise RenderError(f"ffmpeg took over {TIMEOUT // 60} minutes") from None
     except OSError as exc:
         raise RenderError(f"ffmpeg couldn't start ({type(exc).__name__})") from None
+    if pass_fds and result.returncode in (-9, 137):
+        raise RenderError(f"ffmpeg took over {TIMEOUT // 60} minutes")
     if result.returncode != 0:
         raise RenderError(f"ffmpeg failed (exit {result.returncode})")
 

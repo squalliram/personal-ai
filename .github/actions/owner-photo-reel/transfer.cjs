@@ -46,15 +46,17 @@ async function encryptedInput(oid) {
   return data;
 }
 
-const remote = (app) => `set -eu
+const remote = (app, revision) => `set -eu
 umask 077
 cd '${app}'
+git merge-base --is-ancestor '${revision}' HEAD
+command -v timeout >/dev/null
 staging=\${HOME:?}/.owner-photo-transfer
 test ! -L "\$staging"
 mkdir -p "\$staging"
 chmod 700 "\$staging"
 exec 9>"\$staging/lock"
-flock -x 9
+flock -x -w 30 9
 stage=\$staging/request
 rm -rf -- "\$stage"
 mkdir "\$stage"
@@ -87,6 +89,8 @@ async function main() {
       return;
     }
     if (event.action !== "owner-photo-reel-queue") throw new Error("Unsupported dispatch event.");
+    const revision = process.env.GITHUB_SHA || "";
+    if (!/^[a-f0-9]{40}$/.test(revision)) throw new Error("Expected a trusted workflow revision.");
     const [host, user, port, knownHosts, app] = [
       input("ssh-host"), input("ssh-user"), input("ssh-port") || "22", input("ssh-known-hosts"), input("app-path"),
     ];
@@ -107,7 +111,7 @@ async function main() {
     try {
       run("ssh", ["-i", identity, "-o", `UserKnownHostsFile=${knownHostsFile}`, "-o", "GlobalKnownHostsFile=/dev/null",
         "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=20",
-        "-p", port, `${user}@${host}`, remote(app)],
+        "-p", port, `${user}@${host}`, remote(app, revision)],
       "cPanel transfer or draft preparation failed. No preview artifact was produced; check the queue before retrying.",
       { stdin: requestFd, stdout: resultFd });
     } finally {
