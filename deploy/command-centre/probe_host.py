@@ -18,6 +18,7 @@ from pathlib import Path
 OWNER_DRAFT = "896ec430cf778864"
 QUEUE_RUN_REVISION = "4439e9a831583d83c2c782af14576384ea1d5f86"
 QUEUE_RUNTIME_PATHS = ("instagram_agent", "octopus_energy", "notifications", "scripts/find-python.sh")
+QUEUE_STEP_START, QUEUE_STEP_END = 1796571338, 1796571354
 
 
 def inspect_command(args, timeout):
@@ -132,13 +133,18 @@ def lock_state(path):
         return {"present": None, "active": None}
     if not stat.S_ISREG(info.st_mode):
         return {"present": True, "active": None}
+    state = {
+        "present": True,
+        "active": None,
+        "changed_during_queue_step": QUEUE_STEP_START <= info.st_ctime < QUEUE_STEP_END,
+    }
     device = f"{os.major(info.st_dev):02x}:{os.minor(info.st_dev):02x}:{info.st_ino}"
     try:
         locks = Path("/proc/locks").read_text()
     except OSError:
-        return {"present": True, "active": None}
-    active = any("FLOCK" in line.split() and device in line.split() for line in locks.splitlines())
-    return {"present": True, "active": active}
+        return state
+    state["active"] = any("FLOCK" in line.split() and device in line.split() for line in locks.splitlines())
+    return state
 
 
 def owner_photo_state(checkout):
@@ -157,6 +163,12 @@ def owner_photo_state(checkout):
         "flock_available": bool(shutil.which("flock")),
         "database": "missing",
     }
+    processes = inspect_command(["ps", "-ww", "-u", str(os.getuid()), "-o", "args="], 5)
+    if processes.returncode == 0:
+        result["owner_photo_worker_visible"] = any(
+            "queue-owner-photo-reel.py" in line or ".owner-photo-reel-" in line
+            for line in processes.stdout.splitlines()
+        )
     if db_path.is_file() and not db_path.is_symlink():
         try:
             with closing(sqlite3.connect(db_path.absolute().as_uri() + "?mode=ro", uri=True, timeout=1)) as conn:
