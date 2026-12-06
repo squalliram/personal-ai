@@ -211,7 +211,7 @@ def _ffprobe(path: Path, tool: str, *, pass_fds: tuple[int, ...] = ()) -> list[s
         streams = json.loads(result.stdout or "{}").get("streams", [])
     except (OSError, subprocess.TimeoutExpired, ValueError):
         return []  # Meta's status_code still judges the clip
-    if pass_fds and result.returncode in (-9, 137):
+    if pass_fds and result.returncode in (-9, 124, 137):
         return []
     if result.returncode != 0:
         return ["ffprobe couldn't read it; export it again"]

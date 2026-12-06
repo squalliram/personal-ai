@@ -330,7 +330,7 @@ def _run(argv: list[str], *, pass_fds: tuple[int, ...] = ()) -> None:
         raise RenderError(f"ffmpeg took over {TIMEOUT // 60} minutes") from None
     except OSError as exc:
         raise RenderError(f"ffmpeg couldn't start ({type(exc).__name__})") from None
-    if pass_fds and result.returncode in (-9, 137):
+    if pass_fds and result.returncode in (-9, 124, 137):
         raise RenderError(f"ffmpeg took over {TIMEOUT // 60} minutes")
     if result.returncode != 0:
         raise RenderError(f"ffmpeg failed (exit {result.returncode})")
