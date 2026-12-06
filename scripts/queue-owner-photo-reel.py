@@ -140,7 +140,7 @@ def receipt(conn, media, draft_id):
     }
 
 
-def queue(conn, media, bundle, ai, reviewer, caps, now):
+def queue(conn, media, bundle, now, *, runtime):
     spec, photos, draft_id = load_bundle(bundle)
     with (media / LOCK).open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -150,6 +150,7 @@ def queue(conn, media, bundle, ai, reviewer, caps, now):
         final = media / draft_id
         if final.exists() or final.is_symlink():
             raise DraftBlocked("Draft media already exists without a matching row; left untouched.")
+        ai, reviewer, caps = runtime()
         choices = music.for_reel(conn, media)
         if not choices:
             raise DraftBlocked("No existing licensed track with a usable media file.")
@@ -223,6 +224,14 @@ def queue(conn, media, bundle, ai, reviewer, caps, now):
         return receipt(conn, media, draft_id)
 
 
+def creation_runtime():
+    env = {**load_env(Path(".env")), **os.environ}
+    ai, reviewer, caps = cli.model_client(env), image_review.client(env), render.capabilities()
+    if not ai or not reviewer or not render.can_render("photos", caps) or not caps.get("loudnorm"):
+        raise DraftBlocked("Text review, vision review and licensed-audio rendering must all be configured.")
+    return ai, reviewer, caps
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--archive", action="store_true", help="Read a private ZIP instead of a directory.")
@@ -233,10 +242,6 @@ def main():
     db, media = Path("data/instagram.sqlite3"), Path("data/instagram/drafts")
     if not db.is_file() or db.is_symlink() or not media.is_dir() or media.is_symlink():
         raise SystemExit("Existing Instagram database and media directory required.")
-    env = {**load_env(Path(".env")), **os.environ}
-    ai, reviewer, caps = cli.model_client(env), image_review.client(env), render.capabilities()
-    if not ai or not reviewer or not render.can_render("photos", caps) or not caps.get("loudnorm"):
-        raise SystemExit("Text review, vision review and licensed-audio rendering must all be configured.")
     try:
         with (
             closing(sqlite3.connect(db.resolve().as_uri() + "?mode=rw", uri=True, timeout=5)) as conn,
@@ -247,7 +252,7 @@ def main():
             if args.archive:
                 bundle = Path(working)
                 unpack_bundle(args.bundle, bundle)
-            result = queue(conn, media, bundle, ai, reviewer, caps, datetime.now(timezone.utc))
+            result = queue(conn, media, bundle, datetime.now(timezone.utc), runtime=creation_runtime)
     except (AIError, DraftBlocked, render.RenderError) as exc:
         raise SystemExit(str(exc)) from None
     if args.artifact:

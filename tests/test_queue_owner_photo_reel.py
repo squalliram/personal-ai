@@ -71,8 +71,14 @@ class OwnerPhotoReelTests(unittest.TestCase):
     def add_track(self):
         return music.save(self.conn, self.media, "Morning Lap", "CC0 1.0", "", b"ID3test", NOW)
 
-    def queue(self):
-        return job.queue(self.conn, self.media, self.bundle, None, None, {"ffmpeg": "ffmpeg"}, NOW)
+    def queue(self, *, bundle=None, reviewer=None, runtime=None):
+        return job.queue(
+            self.conn,
+            self.media,
+            bundle or self.bundle,
+            NOW,
+            runtime=runtime or (lambda: (None, reviewer, {"ffmpeg": "ffmpeg"})),
+        )
 
     def assert_not_queued(self):
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM drafts").fetchone()[0], 0)
@@ -109,15 +115,18 @@ class OwnerPhotoReelTests(unittest.TestCase):
         held = {"status": "pending", "scheduled_for": None, "hold": True}
         self.assertEqual(queued["intake"], held)
 
+        def unavailable():
+            raise job.DraftBlocked("Review and rendering unavailable.")
+
         storage.hold_reel(self.conn, draft_id, False)
-        released = self.queue()
+        released = self.queue(runtime=unavailable)
         self.assertFalse(released["hold"])
         self.assertEqual(released["intake"], held)
 
         stamp = NOW.isoformat()
         for decision in ("approved", "rejected"):
             self.assertTrue(storage.decide_draft(self.conn, draft_id, decision, stamp))
-            replay = self.queue()
+            replay = self.queue(runtime=unavailable)
             self.assertEqual(replay["status"], decision)
             self.assertEqual(replay["scheduled_for"], stamp)
             self.assertFalse(replay["hold"])
@@ -153,7 +162,7 @@ class OwnerPhotoReelTests(unittest.TestCase):
         self.frames.side_effect = REVIEW_FRAMES
         self.start_patch(job.render, "_run", side_effect=lambda args: Path(args[-1]).write_bytes(b"\xff\xd8\xff"))
         with self.assertRaisesRegex(job.DraftBlocked, "Rendered frame review: failed"):
-            job.queue(self.conn, self.media, self.bundle, None, Reviewer(), {"ffmpeg": "ffmpeg"}, NOW)
+            self.queue(reviewer=Reviewer())
         self.assertEqual(seen, ["generated slide photo"] * 4 + ["reel frame"] * 3)
         self.assert_not_queued()
 
@@ -214,7 +223,7 @@ class OwnerPhotoReelTests(unittest.TestCase):
                         archive.writestr(f"slide-{i}.jpg", b"\xff\xd8\xff" + bytes([i]))
                 with self.assertRaisesRegex(job.DraftBlocked, "private bundle contents|exactly one sequential JPEG"):
                     job.unpack_bundle(wire, unpacked)
-                    job.queue(self.conn, self.media, unpacked, None, None, {"ffmpeg": "ffmpeg"}, NOW)
+                    self.queue(bundle=unpacked)
         self.text.assert_not_called()
         self.assert_not_queued()
 
