@@ -75,6 +75,7 @@ async function execute(t, event, { blob = encrypted, oid = blobId(blob), sshStat
     },
     Buffer,
     AbortSignal,
+    Error,
     console: { error: (message) => errors.push(message) },
   });
   assert.deepEqual(fs.readdirSync(temp).filter((name) => name.startsWith("owner-photo-reel-")
