@@ -3,7 +3,6 @@ import runpy
 import sqlite3
 import stat
 import tempfile
-import time
 import unittest
 from contextlib import closing
 from pathlib import Path
@@ -82,15 +81,31 @@ class AIUsageTests(unittest.TestCase):
         self.assertNotIn("recorded_at", json.dumps(summary))
 
     def test_prunes_old_records_and_never_creates_store_for_missing_usage(self):
-        now = int(time.time())
+        now = 1_795_000_000
         with ai_usage.capture(self.db, "instagram"):
             ai_usage.record("openai", "image", {"usage": {"prompt_tokens": True, "total_tokens": "private"}})
             self.assertEqual(PROBE["ai_usage_summary"](self.db), {"status": "not_recorded"})
             with patch.object(ai_usage.time, "time", return_value=now - ai_usage.RETENTION_SECONDS - 1):
                 ai_usage.record("openai", "image", {"usage": {"total_tokens": 100}})
-            ai_usage.record("openai", "image", {"usage": {"total_tokens": 20}})
+            with patch.object(ai_usage.time, "time", return_value=now):
+                ai_usage.record("openai", "image", {"usage": {"total_tokens": 20}})
         with closing(sqlite3.connect(self.db)) as db:
             self.assertEqual(db.execute("SELECT total_tokens FROM usage").fetchall(), [(20,)])
+
+    def test_maintenance_prunes_both_callers_when_capture_is_off_and_does_not_create_store(self):
+        day = 86400
+        start = 1_795_000_000
+        ai_usage.maintain(self.db)
+        self.assertFalse(self.db.exists())
+        for caller, at in (("assistant", start), ("instagram", start + 1), ("assistant", start + day)):
+            with ai_usage.capture(self.db, caller), patch.object(ai_usage.time, "time", return_value=at):
+                ai_usage.record("openai", "chat", {"usage": {"total_tokens": 10}})
+        with patch.object(ai_usage.time, "time", return_value=start + ai_usage.RETENTION_SECONDS + 2):
+            ai_usage.maintain(self.db)
+        with closing(sqlite3.connect(self.db)) as db:
+            self.assertEqual(
+                db.execute("SELECT caller,recorded_at FROM usage").fetchall(), [("assistant", start + day)]
+            )
 
     def test_refuses_symlink_and_does_not_raise_storage_errors_to_provider(self):
         target = self.db.with_suffix(".txt")
@@ -98,6 +113,7 @@ class AIUsageTests(unittest.TestCase):
         self.db.symlink_to(target)
         with ai_usage.capture(self.db, "assistant"):
             ai_usage.record("openai", "chat", {"usage": {"total_tokens": 10}})
+        ai_usage.maintain(self.db)
         self.assertEqual(PROBE["ai_usage_summary"](self.db), {"status": "not_recorded"})
         self.assertEqual(target.read_text(), "unchanged")
 

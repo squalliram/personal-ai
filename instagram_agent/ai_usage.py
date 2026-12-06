@@ -25,6 +25,32 @@ def capture(path: Path | None, caller: str):
         _capture.reset(token)
 
 
+def _is_private_store(path: Path, *, create: bool = False) -> bool:
+    flags = os.O_WRONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+    fd = os.open(path, flags | (os.O_CREAT if create else 0), 0o600)
+    try:
+        info = os.fstat(fd)
+        return stat.S_ISREG(info.st_mode) and info.st_uid == os.geteuid() and not info.st_mode & 0o077
+    finally:
+        os.close(fd)
+
+
+def _prune(conn: sqlite3.Connection, now: int) -> None:
+    conn.execute("PRAGMA secure_delete=ON")
+    conn.execute("DELETE FROM usage WHERE recorded_at < ?", (now - RETENTION_SECONDS,))
+
+
+def maintain(path: Path) -> None:
+    """Expire usage even when neither caller records a new result."""
+    try:
+        if _is_private_store(path):
+            uri = path.absolute().as_uri() + "?mode=rw"
+            with closing(sqlite3.connect(uri, uri=True, timeout=0.25)) as conn, conn:
+                _prune(conn, int(time.time()))
+    except (OSError, sqlite3.Error):
+        pass
+
+
 def _store(path: Path, caller: str, provider: str, operation: str, model: str, counts: dict[str, int]) -> None:
     def number(*keys: str) -> int | None:
         return next((counts[key] for key in keys if key in counts and counts[key] < 10**9), None)
@@ -36,13 +62,8 @@ def _store(path: Path, caller: str, provider: str, operation: str, model: str, c
     if all(value is None for value in (prompt, completion, total, cached)):
         return
     model = model if re.fullmatch(r"[a-zA-Z0-9._@/:-]{1,128}", model) else "unknown"
-    fd = os.open(path, os.O_CREAT | os.O_WRONLY | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
-    try:
-        info = os.fstat(fd)
-        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
-            return
-    finally:
-        os.close(fd)
+    if not _is_private_store(path, create=True):
+        return
     now = int(time.time())
     with closing(sqlite3.connect(path, timeout=0.25)) as conn, conn:
         conn.execute(
@@ -55,7 +76,7 @@ def _store(path: Path, caller: str, provider: str, operation: str, model: str, c
             "INSERT INTO usage VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (now, caller, provider, operation, model, prompt, completion, total, cached),
         )
-        conn.execute("DELETE FROM usage WHERE recorded_at < ?", (now - RETENTION_SECONDS,))
+        _prune(conn, now)
 
 
 def record(provider: str, operation: str, reply: object, *, model: str = "unknown") -> None:

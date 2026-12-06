@@ -557,6 +557,8 @@ def main(argv: list[str] | None = None) -> int:
                         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                     except BlockingIOError:
                         return 0  # The previous tick is still drafting.
+                    usage_db = args.database.with_name(ai_usage.DB_NAME)
+                    ai_usage.maintain(usage_db)
                     env = {**load_env(env_file), **os.environ}
                     refreshed = token_refresh.tick(conn, env, env_file, _now())
                     if refreshed in ("refreshed", "failed", "metadata_failed", "token_changed"):
@@ -567,10 +569,7 @@ def main(argv: list[str] | None = None) -> int:
                             env, now, f"token-refresh-{refreshed}", f"Instagram token refresh {refreshed}"
                         )
                     content_plan.ensure_week(conn, now)
-                    usage_db = (
-                        args.database.with_name(ai_usage.DB_NAME) if env.get("JARVIS_AI_USAGE_STORE") == "1" else None
-                    )
-                    with ai_usage.capture(usage_db, "instagram"):
+                    with ai_usage.capture(usage_db if env.get("JARVIS_AI_USAGE_STORE") == "1" else None, "instagram"):
                         outcome = daily(conn, env, args.media)
                         render.render_due(
                             conn, args.media, _notify_render(env, _now()), reviewer=image_review.client(env)
