@@ -32,7 +32,9 @@ INTAKE_STATE = {"status": "pending", "scheduled_for": None, "hold": True}
 
 
 class DraftBlocked(RuntimeError):
-    pass
+    def __init__(self, message, *, status=85):
+        super().__init__(message)
+        self.status = status
 
 
 def unpack_bundle(source, folder):
@@ -68,7 +70,10 @@ def write_artifact(result, stream):
 
 def load_bundle(bundle):
     raw = (bundle / "draft.json").read_bytes()
-    spec = json.loads(raw)
+    try:
+        spec = json.loads(raw)
+    except ValueError:
+        raise DraftBlocked("Invalid private bundle manifest.") from None
     keys = {"topic", "owner_note", "caption", "hashtags", "beats"}
     if not isinstance(spec, dict) or spec.keys() != keys:
         raise DraftBlocked("Invalid draft manifest fields.")
@@ -163,11 +168,11 @@ def queue(conn, media, bundle, now, *, runtime):
         ai, reviewer, caps = runtime()
         choices = music.for_reel(conn, media)
         if not choices:
-            raise DraftBlocked("No existing licensed track with a usable media file.")
+            raise DraftBlocked("No existing licensed track with a usable media file.", status=81)
         track = next((t for t in choices if t["title"] == "Morning Lap"), choices[0])
         source = music.usable_file(conn, media, track["track_id"])
         if source is None:
-            raise DraftBlocked("Chosen licensed track no longer available.")
+            raise DraftBlocked("Chosen licensed track no longer available.", status=81)
         name = lambda i: f"slide-{i}.jpg"  # noqa: E731
         draft = {
             "draft_id": draft_id,
@@ -181,7 +186,7 @@ def queue(conn, media, bundle, now, *, runtime):
         }
         drafts.review(ai, {**drafts.context(conn, now), "owner_note": spec["owner_note"]}, [draft], rules=RULES)
         if draft["review_score"] < drafts.PASS_SCORE:
-            raise DraftBlocked(f"Text review did not pass ({draft['review_score']}).")
+            raise DraftBlocked(f"Text review did not pass ({draft['review_score']}).", status=82)
 
         with TemporaryDirectory(prefix=RENDER_STAGING_PREFIX, dir=media) as working:
             scratch = Path(working)
@@ -194,7 +199,7 @@ def queue(conn, media, bundle, now, *, runtime):
             for i, photo in enumerate(photos, 1):
                 check = image_review.check(reviewer, photo)
                 if check["status"] != "passed":
-                    raise DraftBlocked(f"Slide {i} image review: {check['status']}.")
+                    raise DraftBlocked(f"Slide {i} image review: {check['status']}.", status=82)
                 checks.append({"slide": i, "attempts": [check]})
                 (folder / name(i)).write_bytes(photo)
             each = render.photo_seconds(len(photos))
@@ -225,7 +230,7 @@ def queue(conn, media, bundle, now, *, runtime):
                 partial(render._run, pass_fds=worker_fds),
             )
             if visual["status"] != "passed":
-                raise DraftBlocked(f"Rendered frame review: {visual['status']}.")
+                raise DraftBlocked(f"Rendered frame review: {visual['status']}.", status=82)
             draft["reel"] = {
                 **reel,
                 "image_review": {"slides": checks, **visual},
@@ -245,7 +250,7 @@ def creation_runtime():
     env = {**load_env(Path(".env")), **os.environ}
     ai, reviewer, caps = cli.model_client(env), image_review.client(env), render.capabilities()
     if not ai or not reviewer or not render.can_render("photos", caps) or not caps.get("loudnorm"):
-        raise DraftBlocked("Text review, vision review and licensed-audio rendering must all be configured.")
+        raise DraftBlocked("Text review, vision review and licensed-audio rendering must all be configured.", status=80)
     return ai, reviewer, caps
 
 
@@ -257,9 +262,9 @@ def main():
     args = parser.parse_args()
     os.umask(0o077)
     db, media = Path("data/instagram.sqlite3"), Path("data/instagram/drafts")
-    if not db.is_file() or db.is_symlink() or not media.is_dir() or media.is_symlink():
-        raise SystemExit("Existing Instagram database and media directory required.")
     try:
+        if not db.is_file() or db.is_symlink() or not media.is_dir() or media.is_symlink():
+            raise DraftBlocked("Existing Instagram database and media directory required.", status=80)
         with (
             closing(sqlite3.connect(db.resolve().as_uri() + "?mode=rw", uri=True, timeout=5)) as conn,
             TemporaryDirectory(prefix=".owner-photo-input-") as working,
@@ -270,12 +275,22 @@ def main():
                 bundle = Path(working)
                 unpack_bundle(args.bundle, bundle)
             result = queue(conn, media, bundle, datetime.now(timezone.utc), runtime=creation_runtime)
+        if args.artifact:
+            try:
+                write_artifact(result, sys.stdout.buffer)
+            except (OSError, tarfile.TarError) as exc:
+                raise DraftBlocked("Could not write the private preview.", status=84) from exc
+        else:
+            print(json.dumps(result, indent=2))
     except (AIError, DraftBlocked, render.RenderError) as exc:
-        raise SystemExit(str(exc)) from None
-    if args.artifact:
-        write_artifact(result, sys.stdout.buffer)
-    else:
-        print(json.dumps(result, indent=2))
+        if not args.artifact:
+            raise SystemExit(str(exc)) from None
+        status = exc.status if isinstance(exc, DraftBlocked) else 83 if isinstance(exc, render.RenderError) else 82
+        raise SystemExit(status) from None
+    except Exception:
+        if not args.artifact:
+            raise
+        raise SystemExit(86) from None
 
 
 if __name__ == "__main__":
