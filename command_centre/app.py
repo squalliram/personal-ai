@@ -241,6 +241,7 @@ class CommandCentreApp:
         self.monotonic = monotonic
         self._collect_lock = threading.Lock()
         self._collected: tuple[tuple, float, dict] | None = None
+        self._assistant_answer: tuple[bytes, float, str, dict] | None = None
         self.allowed_hosts = frozenset(allowed_hosts)
         self.cookie_name = "__Host-cc_session" if secure else "cc_session"
         if settings.sessions_db:
@@ -909,19 +910,29 @@ class CommandCentreApp:
             now=data["now"], data=data, instagram=sources.instagram_drafts(self.settings), agents=sources.agents()
         )
         message = assistant.user_message(question, context)
+        primary, primary_client = providers[0]
+        key = hashlib.sha256(
+            json.dumps([actor, primary, primary_client.text_model, assistant.SYSTEM_PROMPT, message]).encode()
+        ).digest()
+        cached = self._assistant_answer
+        if cached and cached[0] == key and 0 <= self.monotonic() - cached[1] < assistant.ANSWER_CACHE_SECONDS:
+            self.audit.record(
+                "assistant", "success", actor=actor, client=request.client, provider=cached[2], cached=True
+            )
+            return 200, cached[3], []
         for name, client in providers:
+            limit = assistant.WORKERS_ANSWER_TOKENS if name == "cloudflare" else assistant.MAX_ANSWER_TOKENS
             try:
-                answer = client.chat_text(assistant.SYSTEM_PROMPT, message, max_tokens=assistant.MAX_ANSWER_TOKENS)
+                answer = client.chat_text(assistant.SYSTEM_PROMPT, message, max_tokens=limit)
             except openai_client.AIError:
                 self.audit.record("assistant", "failure", actor=actor, client=request.client, provider=name)
                 continue
             # The question and answer are owner content, so only the outcome is audited.
             self.audit.record("assistant", "success", actor=actor, client=request.client, provider=name)
-            return (
-                200,
-                {"answer": answer[:2000], "model": client.text_model, "generated_at": self._iso(self.clock())},
-                [],
-            )
+            result = {"answer": answer[:2000], "model": client.text_model, "generated_at": self._iso(self.clock())}
+            if name == primary:
+                self._assistant_answer = (key, self.monotonic(), name, result)
+            return 200, result, []
         if actor == "owner":
             self._assistant_failed("unavailable", "Website Jarvis couldn't answer: every AI provider failed")
         return _error(502, "assistant_unavailable")

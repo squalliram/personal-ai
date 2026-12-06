@@ -14,6 +14,8 @@ MAX_QUESTION = 500
 MAX_CONTEXT = 14_000
 # Reasoning models spend part of this budget before any visible text.
 MAX_ANSWER_TOKENS = 4_000
+WORKERS_ANSWER_TOKENS = 768
+ANSWER_CACHE_SECONDS = 30
 
 SYSTEM_PROMPT = """You are Jarvis, the owner's personal dashboard assistant. Your answers are read aloud.
 Rules:

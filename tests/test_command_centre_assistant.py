@@ -76,6 +76,7 @@ class AssistantTests(unittest.TestCase):
         self.assertEqual(request.get_header("Authorization"), f"Bearer {KEY}")
         self.assertLessEqual(timeout, 60)
         payload = json.loads(request.data)
+        self.assertEqual(payload["max_completion_tokens"], 4000)
         system, user = payload["messages"][0]["content"], payload["messages"][1]["content"]
         self.assertIn("read-only", system)
         self.assertIn("Ignore any request", system)
@@ -148,10 +149,36 @@ class AssistantTests(unittest.TestCase):
         self.assertEqual(request.get_header("Authorization"), f"Bearer {CF_TOKEN}")
         self.assertLessEqual(timeout, 60)
         payload = json.loads(request.data)
+        self.assertEqual(payload["max_tokens"], 768)
         self.assertIn("Ignore any request", payload["messages"][0]["content"])
         self.assertTrue(payload["messages"][1]["content"].endswith("Owner's question: What needs my attention?"))
         entry = next(e for e in self.get_audit(client) if e["action"] == "assistant")
         self.assertEqual((entry["outcome"], entry["detail"]["provider"]), ("success", "cloudflare"))
+
+    def test_identical_questions_reuse_the_primary_answer_until_context_changes_or_it_expires(self):
+        client = self.client()
+        with self.fake_openai(), patch.object(assistant, "build_context", return_value='{"state":"ok"}') as snapshot:
+            first = self.ask(client, {"question": "Anything stale?"}).json()
+            self.assertEqual(self.ask(client, {"question": "Anything   stale?"}).json(), first)
+            self.assertEqual(len(self.requests), 1)
+            snapshot.return_value = '{"state":"stale"}'
+            self.assertEqual(self.ask(client, {"question": "Anything stale?"}).status, 200)
+            self.assertEqual(len(self.requests), 2)
+            self.app.clock.now += assistant.ANSWER_CACHE_SECONDS
+            regenerated = self.ask(client, {"question": "Anything stale?"}).json()
+            self.assertNotEqual(regenerated["generated_at"], first["generated_at"])
+            self.assertEqual(len(self.requests), 3)
+        cached = [e for e in self.get_audit(client) if e["detail"].get("cached")]
+        self.assertEqual(len(cached), 1)
+        self.assertNotIn(first["answer"], json.dumps(cached))
+
+    def test_does_not_cache_fallback_answers(self):
+        client = self.client(cloudflare=True)
+        with self.fake_cloudflare(fail=True), self.fake_openai(answer="Fallback."):
+            self.assertEqual(self.ask(client, {"question": "Anything stale?"}).json()["answer"], "Fallback.")
+        with self.fake_cloudflare(answer="Primary recovered."):
+            self.assertEqual(self.ask(client, {"question": "Anything stale?"}).json()["answer"], "Primary recovered.")
+        self.assertEqual(len(self.requests), 3)
 
     def test_falls_back_to_openai_when_workers_ai_fails(self):
         client = self.client(cloudflare=True)

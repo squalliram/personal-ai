@@ -10,6 +10,7 @@ from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, build_opener
 
+from . import ai_usage
 from .openai_client import AIError, NoRedirects, image_extension, jpeg_data_url
 
 API_BASE = "https://api.cloudflare.com/client/v4/accounts/{account}/ai/run/"
@@ -61,7 +62,7 @@ class CloudflareAI:
         self.width, self.height = (int(v) for v in image_size.lower().split("x"))
         self.timeout, self.retries = timeout, retries
 
-    def _run(self, model: str, body: bytes, content_type: str) -> dict[str, Any]:
+    def _run(self, model: str, body: bytes, content_type: str, *, operation: str) -> dict[str, Any]:
         if not re.fullmatch(r"@(cf|hf)/[A-Za-z0-9._/-]+", model):
             raise ValueError("Not a Workers AI model name")
         headers = {"Authorization": f"Bearer {self._token}", "Content-Type": content_type}
@@ -71,7 +72,9 @@ class CloudflareAI:
                     reply = json.loads(response.read().decode("utf-8"))
                 if not isinstance(reply, dict) or not reply.get("success", True) or "result" not in reply:
                     raise CloudflareError("Workers AI returned no result")
-                return reply["result"]
+                result = reply["result"]
+                ai_usage.record("cloudflare", operation, result)
+                return result
             except HTTPError as exc:
                 if exc.code in NO_RETRY_STATUS or attempt == self.retries:
                     raise CloudflareError(f"Workers AI request failed (HTTP {exc.code})") from None
@@ -81,7 +84,7 @@ class CloudflareAI:
             time.sleep(min(30, 5 * 2**attempt))
         raise AssertionError("unreachable")
 
-    def chat_json(self, system: str, user: str, *, images: list[bytes] = ()) -> dict[str, Any]:
+    def chat_json(self, system: str, user: str, *, images: list[bytes] = (), max_tokens: int = 4096) -> dict[str, Any]:
         """A JSON reply; `images` are JPEGs the (vision) text model looks at alongside the user message."""
         content: Any = user
         if images:
@@ -90,10 +93,10 @@ class CloudflareAI:
             ]
         payload = {
             "messages": [{"role": "system", "content": system}, {"role": "user", "content": content}],
-            "max_tokens": 4096,
+            "max_tokens": max_tokens,
             "response_format": {"type": "json_object"},
         }
-        result = self._run(self.text_model, json.dumps(payload).encode(), "application/json")
+        result = self._run(self.text_model, json.dumps(payload).encode(), "application/json", operation="chat")
         reply = result.get("response") if isinstance(result, dict) else None
         parsed = reply if isinstance(reply, dict) else _json_object(reply) if isinstance(reply, str) else None
         if parsed is None:
@@ -105,7 +108,7 @@ class CloudflareAI:
             "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
             "max_tokens": max_tokens,
         }
-        result = self._run(self.text_model, json.dumps(payload).encode(), "application/json")
+        result = self._run(self.text_model, json.dumps(payload).encode(), "application/json", operation="chat")
         reply = result.get("response") if isinstance(result, dict) else None
         if not isinstance(reply, str) or not reply.strip():
             raise CloudflareError("Workers AI returned no reply")
@@ -122,9 +125,14 @@ class CloudflareAI:
                 )
                 + f"--{boundary}--\r\n".encode()
             )
-            result = self._run(self.image_model, body, f"multipart/form-data; boundary={boundary}")
+            result = self._run(self.image_model, body, f"multipart/form-data; boundary={boundary}", operation="image")
         else:
-            result = self._run(self.image_model, json.dumps({"prompt": fields["prompt"]}).encode(), "application/json")
+            result = self._run(
+                self.image_model,
+                json.dumps({"prompt": fields["prompt"]}).encode(),
+                "application/json",
+                operation="image",
+            )
         try:
             data = base64.b64decode(result["image"], validate=True)
         except (KeyError, TypeError, ValueError):
