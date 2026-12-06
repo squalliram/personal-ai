@@ -105,8 +105,9 @@ class OwnerPhotoReelTests(unittest.TestCase):
         self.encoder.assert_called_once()
 
     def test_no_eligible_track_does_not_create_a_draft(self):
-        with self.assertRaisesRegex(job.DraftBlocked, "No existing licensed track"):
+        with self.assertRaisesRegex(job.DraftBlocked, "No existing licensed track") as blocked:
             self.queue()
+        self.assertEqual(blocked.exception.status, 81)
         self.assert_not_queued()
         self.text.assert_not_called()
 
@@ -198,8 +199,9 @@ class OwnerPhotoReelTests(unittest.TestCase):
     def test_failed_frame_review_does_not_create_a_draft(self):
         self.add_track()
         self.frames.return_value = {"status": "failed"}
-        with self.assertRaisesRegex(job.DraftBlocked, "Rendered frame review: failed"):
+        with self.assertRaisesRegex(job.DraftBlocked, "Rendered frame review: failed") as blocked:
             self.queue()
+        self.assertEqual(blocked.exception.status, 82)
         self.assert_not_queued()
 
     def test_edited_stills_and_rendered_frames_use_the_no_people_policy(self):
@@ -299,3 +301,68 @@ class OwnerPhotoReelTests(unittest.TestCase):
             self.assertEqual(archive.getnames(), ["results.json", "reel.mp4"])
             self.assertEqual(json.load(archive.extractfile("results.json")), result)
             self.assertEqual(archive.extractfile("reel.mp4").read(), b"test-video")
+
+    def test_artifact_mode_uses_only_fixed_exit_codes(self):
+        private = "private provider response"
+        cases = [
+            (job.DraftBlocked(private), 85),
+            *((job.DraftBlocked(private, status=status), status) for status in (80, 81, 82, 84)),
+            (job.AIError(private), 82),
+            (job.render.RenderError(private), 83),
+            (RuntimeError(private), 86),
+        ]
+        with (
+            patch.object(sys, "argv", [str(SCRIPT), "--artifact", str(self.bundle)]),
+            patch.object(Path, "is_file", return_value=True),
+            patch.object(Path, "is_dir", return_value=True),
+            patch.object(Path, "is_symlink", return_value=False),
+            patch.object(job.sqlite3, "connect"),
+            patch.object(job.os, "umask"),
+            patch.object(sys, "stdout", new_callable=io.StringIO) as stdout,
+            patch.object(sys, "stderr", new_callable=io.StringIO) as stderr,
+        ):
+            for error, status in cases:
+                with (
+                    self.subTest(status=status),
+                    patch.object(job, "queue", side_effect=error),
+                    self.assertRaises(SystemExit) as raised,
+                ):
+                    job.main()
+                self.assertEqual(raised.exception.code, status)
+            self.assertEqual(stdout.getvalue(), "")
+            self.assertEqual(stderr.getvalue(), "")
+
+    def test_artifact_setup_manifest_and_write_failures_are_silent(self):
+        root = self.temp_dir()
+        db = root / "data/instagram.sqlite3"
+        output = io.BytesIO()
+        with (
+            patch.object(sys, "argv", [str(SCRIPT), "--artifact", str(self.bundle)]),
+            patch.object(job, "Path", side_effect=lambda path: root / path),
+            patch.object(job.sqlite3, "connect"),
+            patch.object(job.os, "umask"),
+            patch.object(sys, "stdout", io.TextIOWrapper(output, encoding="utf-8")) as stdout,
+            patch.object(sys, "stderr", new_callable=io.StringIO) as stderr,
+        ):
+            with self.assertRaises(SystemExit) as setup:
+                job.main()
+            self.assertEqual(setup.exception.code, 80)
+
+            (root / "data/instagram/drafts").mkdir(parents=True)
+            db.touch()
+            (self.bundle / "draft.json").write_text('{"owner_note": "private incomplete JSON"', encoding="utf-8")
+            with self.assertRaises(SystemExit) as manifest:
+                job.main()
+            self.assertEqual(manifest.exception.code, 85)
+
+            with (
+                patch.object(job, "queue", return_value={}),
+                patch.object(job, "write_artifact", side_effect=OSError("private preview path")) as writer,
+                self.assertRaises(SystemExit) as artifact,
+            ):
+                job.main()
+            self.assertEqual(artifact.exception.code, 84)
+            writer.assert_called_once_with({}, output)
+            stdout.flush()
+            self.assertEqual(output.getvalue(), b"")
+            self.assertEqual(stderr.getvalue(), "")

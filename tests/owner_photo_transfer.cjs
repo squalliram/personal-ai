@@ -16,7 +16,7 @@ function blobId(bytes) {
   return createHash("sha1").update(`blob ${bytes.length}\0`).update(bytes).digest("hex");
 }
 
-async function execute(t, event, { blob = encrypted, oid = blobId(blob), failSsh = false, app,
+async function execute(t, event, { blob = encrypted, oid = blobId(blob), sshStatus = 0, app, fetchError,
   revision = "1".repeat(40), runtime = () => Array(4).fill("2".repeat(40)).join("\n") } = {}) {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), "owner-photo-test-"));
   t.after(() => fs.rmSync(temp, { recursive: true, force: true }));
@@ -59,9 +59,9 @@ async function execute(t, event, { blob = encrypted, oid = blobId(blob), failSsh
       return { status: 0 };
     }
     assert.equal(program, "ssh");
-    if (failSsh) {
+    if (sshStatus) {
       fs.writeSync(options.stdio[1], childOutput);
-      return { status: 1, stdout: Buffer.from(childOutput), stderr: Buffer.from(childOutput) };
+      return { status: sshStatus, stdout: Buffer.from(childOutput), stderr: Buffer.from(childOutput) };
     }
     return { status: 0 };
   }
@@ -70,10 +70,12 @@ async function execute(t, event, { blob = encrypted, oid = blobId(blob), failSsh
     process: proc,
     fetch: async (url, options) => {
       fetches.push({ url, options });
+      if (fetchError) throw fetchError;
       return { ok: true, body: [blob] };
     },
     Buffer,
     AbortSignal,
+    Error,
     console: { error: (message) => errors.push(message) },
   });
   assert.deepEqual(fs.readdirSync(temp).filter((name) => name.startsWith("owner-photo-reel-")
@@ -120,12 +122,29 @@ test("queue pins SSH identity and host verification and writes only encrypted ou
 });
 
 test("failed SSH does not log or upload child-process output", async (t) => {
-  const run = await execute(t, queue, { failSsh: true });
+  const run = await execute(t, queue, { sshStatus: 1 });
   assert.equal(run.exitCode, 1);
   assert.deepEqual(run.errors, [
     "cPanel transfer or draft preparation failed. No preview artifact was produced; check the queue before retrying.",
   ]);
   assert.equal(run.calls.find(({ program }) => program === "ssh").options.stdio[2], "ignore");
+  assert.equal(fs.existsSync(path.join(run.temp, "owner-photo-reel.tar.gz.age")), false);
+});
+
+test("classifies known SSH failures without logging child output", async (t) => {
+  const run = await execute(t, queue, { sshStatus: 81 });
+  assert.equal(run.exitCode, 1);
+  assert.deepEqual(run.errors, [
+    "No licensed library track with a usable file was available. No preview artifact was produced; check the queue before retrying.",
+  ]);
+  assert.equal(run.calls.find(({ program }) => program === "ssh").options.stdio[2], "ignore");
+  assert.equal(fs.existsSync(path.join(run.temp, "owner-photo-reel.tar.gz.age")), false);
+});
+
+test("unexpected runner errors cannot provide a public message", async (t) => {
+  const run = await execute(t, queue, { fetchError: new Error(childOutput) });
+  assert.equal(run.exitCode, 1);
+  assert.deepEqual(run.errors, ["Private owner-photo Reel transfer failed."]);
   assert.equal(fs.existsSync(path.join(run.temp, "owner-photo-reel.tar.gz.age")), false);
 });
 
@@ -138,7 +157,8 @@ test("remote command reaps abandoned plaintext while holding a staging lock", as
   fs.mkdirSync(stage, { recursive: true });
   fs.writeFileSync(path.join(stage, "stale.zip"), "abandoned input");
   fs.mkdirSync(path.join(app, "scripts"), { recursive: true });
-  fs.writeFileSync(path.join(app, "scripts/find-python.sh"), "PYTHON=/bin/sh\n");
+  fs.writeFileSync(path.join(app, "scripts/find-python.sh"),
+    'if [ "${FAIL_PYTHON_SETUP:-}" = "1" ]; then exit 1; fi\nPYTHON=/bin/sh\n');
   fs.writeFileSync(path.join(app, "queue-owner-photo-reel.py"), [
     "set -eu",
     'test ! -e "$TMPDIR/stale.zip"',
@@ -175,18 +195,32 @@ test("remote command reaps abandoned plaintext while holding a staging lock", as
   const outdatedRemote = outdatedRun.calls.find(({ program }) => program === "ssh").args.at(-1);
   const outdated = runLocal("/bin/sh", ["-c", outdatedRemote], { ...shell, input: archive });
   assert.equal(outdated.error, undefined);
-  assert.notEqual(outdated.status, 0);
+  assert.equal(outdated.status, 70);
   assert.equal(fs.readFileSync(path.join(stage, "stale.zip"), "utf8"), "abandoned input");
 
   const run = await execute(t, queue, { app, revision, runtime: (args) => git(...args) });
   const remote = run.calls.find(({ program }) => program === "ssh").args.at(-1);
+  fs.mkdirSync(path.join(root, "lock"));
+  const unavailable = runLocal("/bin/sh", ["-c", remote], { ...shell, input: archive });
+  assert.equal(unavailable.error, undefined);
+  assert.equal(unavailable.status, 71);
+  fs.rmdirSync(path.join(root, "lock"));
+  const noPython = runLocal("/bin/sh", ["-c", remote], {
+    ...shell, env: { ...shell.env, FAIL_PYTHON_SETUP: "1" }, input: archive,
+  });
+  assert.equal(noPython.error, undefined);
+  assert.equal(noPython.status, 70);
+  assert.deepEqual(fs.readdirSync(root), ["lock"]);
+
+  fs.mkdirSync(stage);
+  fs.writeFileSync(path.join(stage, "stale.zip"), "abandoned input");
   execFileSync("/bin/sh", ["-c", remote], { ...shell, input: archive });
   assert.deepEqual(fs.readdirSync(root), ["lock"]);
   assert.equal(status(), before);
 
   const failed = runLocal("/bin/sh", ["-c", remote], { ...shell, input: "invalid tar" });
   assert.equal(failed.error, undefined);
-  assert.notEqual(failed.status, 0);
+  assert.equal(failed.status, 72);
   assert.deepEqual(fs.readdirSync(root), ["lock"]);
   assert.equal(status(), before);
 });
