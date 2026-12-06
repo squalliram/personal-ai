@@ -49,7 +49,7 @@ async function encryptedInput(oid) {
 const remote = (app) => `set -eu
 umask 077
 cd '${app}'
-staging=\$PWD/data/.owner-photo-transfer
+staging=\${HOME:?}/.owner-photo-transfer
 test ! -L "\$staging"
 mkdir -p "\$staging"
 chmod 700 "\$staging"

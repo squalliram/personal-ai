@@ -1,5 +1,5 @@
 const assert = require("node:assert/strict");
-const { execFileSync } = require("node:child_process");
+const { execFileSync, spawnSync: runLocal } = require("node:child_process");
 const { createHash } = require("node:crypto");
 const fs = require("node:fs");
 const os = require("node:os");
@@ -127,13 +127,14 @@ test("failed SSH does not log or upload child-process output", async (t) => {
 });
 
 test("remote command reaps abandoned plaintext while holding a staging lock", async (t) => {
-  const app = fs.mkdtempSync(path.join(os.tmpdir(), "owner-photo-app-"));
-  t.after(() => fs.rmSync(app, { recursive: true, force: true }));
-  const root = path.join(app, "data/.owner-photo-transfer");
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "owner-photo-home-"));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const app = path.join(home, "app");
+  const root = path.join(home, ".owner-photo-transfer");
   const stage = path.join(root, "request");
   fs.mkdirSync(stage, { recursive: true });
   fs.writeFileSync(path.join(stage, "stale.zip"), "abandoned input");
-  fs.mkdirSync(path.join(app, "scripts"));
+  fs.mkdirSync(path.join(app, "scripts"), { recursive: true });
   fs.writeFileSync(path.join(app, "scripts/find-python.sh"), "PYTHON=/bin/sh\n");
   fs.writeFileSync(path.join(app, "queue-owner-photo-reel.py"), [
     "set -eu",
@@ -146,6 +147,18 @@ test("remote command reaps abandoned plaintext while holding a staging lock", as
   const run = await execute(t, queue, { app });
   const remote = run.calls.find(({ program }) => program === "ssh").args.at(-1);
   const archive = execFileSync("tar", ["-cf", "-", "-C", app, "queue-owner-photo-reel.py", "input.zip"]);
-  execFileSync("/bin/sh", ["-c", remote], { input: archive, timeout: 5000 });
+  execFileSync("git", ["init", "--quiet", app]);
+  execFileSync("git", ["-C", app, "add", "--", "scripts/find-python.sh", "queue-owner-photo-reel.py", "input.zip"]);
+  const status = () => execFileSync("git", ["-C", app, "status", "--porcelain", "--untracked-files=all"], { encoding: "utf8" });
+  const before = status();
+  const shell = { env: { ...process.env, HOME: home }, timeout: 5000 };
+  execFileSync("/bin/sh", ["-c", remote], { ...shell, input: archive });
   assert.deepEqual(fs.readdirSync(root), ["lock"]);
+  assert.equal(status(), before);
+
+  const failed = runLocal("/bin/sh", ["-c", remote], { ...shell, input: "invalid tar" });
+  assert.equal(failed.error, undefined);
+  assert.notEqual(failed.status, 0);
+  assert.deepEqual(fs.readdirSync(root), ["lock"]);
+  assert.equal(status(), before);
 });
