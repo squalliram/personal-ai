@@ -1,15 +1,16 @@
+import io
 import json
 import runpy
 import sqlite3
 import stat
 import tempfile
-import time
 import unittest
-from contextlib import closing
+from contextlib import closing, redirect_stdout
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
 
-from instagram_agent import ai_usage, env_install
+from instagram_agent import ai_usage, cli, env_install
 
 PROBE = runpy.run_path(str(Path(__file__).resolve().parents[1] / "deploy/command-centre/probe_host.py"))
 
@@ -82,15 +83,31 @@ class AIUsageTests(unittest.TestCase):
         self.assertNotIn("recorded_at", json.dumps(summary))
 
     def test_prunes_old_records_and_never_creates_store_for_missing_usage(self):
-        now = int(time.time())
+        now = 1_795_000_000
         with ai_usage.capture(self.db, "instagram"):
             ai_usage.record("openai", "image", {"usage": {"prompt_tokens": True, "total_tokens": "private"}})
             self.assertEqual(PROBE["ai_usage_summary"](self.db), {"status": "not_recorded"})
             with patch.object(ai_usage.time, "time", return_value=now - ai_usage.RETENTION_SECONDS - 1):
                 ai_usage.record("openai", "image", {"usage": {"total_tokens": 100}})
-            ai_usage.record("openai", "image", {"usage": {"total_tokens": 20}})
+            with patch.object(ai_usage.time, "time", return_value=now):
+                ai_usage.record("openai", "image", {"usage": {"total_tokens": 20}})
         with closing(sqlite3.connect(self.db)) as db:
             self.assertEqual(db.execute("SELECT total_tokens FROM usage").fetchall(), [(20,)])
+
+    def test_maintenance_prunes_both_callers_when_capture_is_off_and_does_not_create_store(self):
+        day = 86400
+        start = 1_795_000_000
+        ai_usage.maintain(self.db)
+        self.assertFalse(self.db.exists())
+        for caller, at in (("assistant", start), ("instagram", start + 1), ("assistant", start + day)):
+            with ai_usage.capture(self.db, caller), patch.object(ai_usage.time, "time", return_value=at):
+                ai_usage.record("openai", "chat", {"usage": {"total_tokens": 10}})
+        with patch.object(ai_usage.time, "time", return_value=start + ai_usage.RETENTION_SECONDS + 2):
+            ai_usage.maintain(self.db)
+        with closing(sqlite3.connect(self.db)) as db:
+            self.assertEqual(
+                db.execute("SELECT caller,recorded_at FROM usage").fetchall(), [("assistant", start + day)]
+            )
 
     def test_refuses_symlink_and_does_not_raise_storage_errors_to_provider(self):
         target = self.db.with_suffix(".txt")
@@ -98,8 +115,44 @@ class AIUsageTests(unittest.TestCase):
         self.db.symlink_to(target)
         with ai_usage.capture(self.db, "assistant"):
             ai_usage.record("openai", "chat", {"usage": {"total_tokens": 10}})
+        ai_usage.maintain(self.db)
         self.assertEqual(PROBE["ai_usage_summary"](self.db), {"status": "not_recorded"})
         self.assertEqual(target.read_text(), "unchanged")
+
+    def test_daily_tick_prunes_usage_when_capture_is_disabled(self):
+        now = 1_795_000_000
+        cutoff = now - ai_usage.RETENTION_SECONDS
+        root = self.db.parent
+        with ai_usage.capture(self.db, "assistant"):
+            for timestamp in (cutoff - 1, cutoff):
+                with patch.object(ai_usage.time, "time", return_value=timestamp):
+                    ai_usage.record("openai", "chat", {"usage": {"total_tokens": 10}})
+        args = [
+            "--env-file",
+            str(root / ".env"),
+            "--database",
+            str(root / "instagram.sqlite3"),
+            "daily",
+            "--media",
+            str(root / "media"),
+        ]
+        with (
+            patch.dict(cli.os.environ, {"JARVIS_AI_USAGE_STORE": "0"}, clear=True),
+            patch.object(ai_usage.time, "time", return_value=now),
+            patch.object(cli, "_now", return_value=datetime.fromtimestamp(now, timezone.utc)),
+            patch.object(cli.token_refresh, "tick", return_value="not_due"),
+            patch.object(cli, "daily", return_value="skipped"),
+            patch.object(cli.render, "render_due"),
+            patch.object(cli.publish, "tick"),
+            patch.object(cli, "_post_reports"),
+            patch.object(cli, "_capture_followers"),
+            patch.object(cli, "_capture_stories"),
+            patch.object(cli.weekly_performance, "tick"),
+            redirect_stdout(io.StringIO()),
+        ):
+            self.assertEqual(cli.main(args), 0)
+        with closing(sqlite3.connect(self.db)) as db:
+            self.assertEqual(db.execute("SELECT recorded_at FROM usage").fetchall(), [(cutoff,)])
 
     def test_deployment_upsert_accepts_only_boolean_usage_setting(self):
         self.assertEqual(env_install.parse("JARVIS_AI_USAGE_STORE=1\n"), {"JARVIS_AI_USAGE_STORE": "1"})
