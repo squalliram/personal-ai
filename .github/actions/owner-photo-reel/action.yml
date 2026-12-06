@@ -22,6 +22,9 @@ inputs:
   github-token:
     description: Read-only GitHub API token
     required: true
+outputs:
+  artifact-ready:
+    description: An age-encrypted queue result is ready to upload
 runs:
   using: node20
   main: transfer.cjs

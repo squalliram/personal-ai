@@ -392,7 +392,7 @@ def tag(ai: AI, ctx: dict, drafts: list[dict]) -> None:
         draft["hashtags"] = clean_hashtags(tags, draft["caption"])
 
 
-def review(ai: AI, ctx: dict, drafts: list[dict], *, rules: str) -> None:
+def review(ai: AI, ctx: dict, drafts: list[dict], *, rules: str, strict_response: bool = False) -> None:
     payload = {
         "top_benchmark_posts": ctx["top_benchmark_posts"],
         "approved_examples": ctx["approved_examples"],
@@ -406,7 +406,7 @@ def review(ai: AI, ctx: dict, drafts: list[dict], *, rules: str) -> None:
         ],
     }
     reply = ai.chat_json(_prompt(REVIEW, rules, ""), _prompt_json(payload))
-    reviews = reply.get("reviews") if isinstance(reply.get("reviews"), list) else []
+    reviews = reply.get("reviews") if isinstance(reply, dict) and isinstance(reply.get("reviews"), list) else []
     for draft, result in zip(drafts, reviews + [{}] * len(drafts), strict=False):
         score = result.get("score") if isinstance(result, dict) else None
         valid = (
@@ -414,6 +414,8 @@ def review(ai: AI, ctx: dict, drafts: list[dict], *, rules: str) -> None:
             and not isinstance(score, bool)
             and (isinstance(score, int) or math.isfinite(score))
         )
+        if strict_response and not valid:
+            raise AIJSONReplyError("Text review provider did not return a valid score.")
         draft["review_score"] = max(0, min(100, int(score))) if valid else 0
         draft["review_notes"] = _text(result.get("notes"), 500) if isinstance(result, dict) else None
 

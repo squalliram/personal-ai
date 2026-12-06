@@ -20,6 +20,7 @@ SPEC.loader.exec_module(job)
 NOW = datetime(2026, 12, 6, tzinfo=timezone.utc)
 REVIEW_STILL = job.image_review.check
 REVIEW_FRAMES = job.image_review.frames
+REVIEW_TEXT = job.drafts.review
 
 
 class OwnerPhotoReelTests(unittest.TestCase):
@@ -61,7 +62,7 @@ class OwnerPhotoReelTests(unittest.TestCase):
         (self.bundle / "draft.json").write_text(json.dumps(self.manifest), encoding="utf-8")
 
     @staticmethod
-    def score(ai, context, candidates, *, rules):
+    def score(ai, context, candidates, *, rules, strict_response):
         candidates[0].update(review_score=84, review_notes="Accurate review")
 
     def encode(self, conn, scratch, draft_id, reel, caps, *, pass_fds):
@@ -301,6 +302,74 @@ class OwnerPhotoReelTests(unittest.TestCase):
             self.assertEqual(archive.getnames(), ["results.json", "reel.mp4"])
             self.assertEqual(json.load(archive.extractfile("results.json")), result)
             self.assertEqual(archive.extractfile("reel.mp4").read(), b"test-video")
+
+    def test_review_failures_return_private_artifacts_without_inserting_a_draft(self):
+        track_id = self.add_track()
+        self.text.side_effect = REVIEW_TEXT
+        self.slides.side_effect = REVIEW_STILL
+        self.frames.side_effect = REVIEW_FRAMES
+        self.start_patch(
+            job.render, "_run", side_effect=lambda args, *, pass_fds: Path(args[-1]).write_bytes(b"\xff\xd8\xff")
+        )
+        cases = [
+            ("text", "rejection", {"reviews": [{"score": 27, "notes": "Weak hook"}]}, "Weak hook"),
+            ("text", "provider_error", job.AIError("Text API unavailable"), "Text API unavailable"),
+            ("text", "provider_error", {"reviews": []}, "Text review provider did not return a valid score."),
+            ("still", "rejection", {"pass": False, "reasons": ["Visible hand"]}, "Visible hand"),
+            ("still", "provider_error", job.AIError("Vision API unavailable"), "Vision API unavailable"),
+            ("rendered_frame", "rejection", {"pass": False, "reasons": ["Bad overlay"]}, "Bad overlay"),
+            ("rendered_frame", "provider_error", job.AIError("Frame API unavailable"), "Frame API unavailable"),
+        ]
+        paths = {"data/instagram.sqlite3": self.bundle.parent / "test.sqlite3", "data/instagram/drafts": self.media}
+        for stage, kind, verdict, reason in cases:
+            with self.subTest(stage=stage, kind=kind):
+
+                def reply(prompt, request, *, images=None, stage=stage, verdict=verdict):
+                    surface = None if images is None else json.loads(request)["surface"]
+                    selected = {None: "text", "generated slide photo": "still", "reel frame": "rendered_frame"}
+                    if selected[surface] == stage:
+                        if isinstance(verdict, Exception):
+                            raise verdict
+                        return verdict
+                    return {"reviews": [{"score": 90}]} if images is None else {"pass": True, "reasons": []}
+
+                with (
+                    io.TextIOWrapper(io.BytesIO(), encoding="utf-8") as stdout,
+                    patch.object(sys, "argv", [str(SCRIPT), "--artifact", str(self.bundle)]),
+                    patch.object(sys, "stdout", stdout),
+                    patch.object(sys, "stderr", new_callable=io.StringIO) as stderr,
+                    patch.object(job, "Path", side_effect=lambda path: paths.get(path, Path(path))),
+                    patch.object(job, "creation_runtime", return_value=(self, self, {"ffmpeg": "ffmpeg"})),
+                    patch.object(self, "chat_json", side_effect=reply, create=True),
+                    patch.object(job.os, "umask"),
+                ):
+                    with self.assertRaises(SystemExit) as raised:
+                        job.main()
+                    self.assertEqual(raised.exception.code, 87)
+                    self.assertEqual(stderr.getvalue(), "")
+                    stdout.buffer.seek(0)
+                    with tarfile.open(fileobj=stdout.buffer, mode="r:gz") as archive:
+                        result = json.load(archive.extractfile("results.json"))
+                        if stage == "rendered_frame":
+                            self.assertEqual(result["video"], "reel.mp4")
+                            self.assertEqual(archive.getnames(), ["results.json", "reel.mp4"])
+                            self.assertEqual(archive.extractfile("reel.mp4").read(), b"test-video")
+                            self.assertEqual(len(result["review"]["frames"]), 3)
+                        else:
+                            self.assertIsNone(result["video"])
+                            self.assertEqual(archive.getnames(), ["results.json"])
+                self.assertEqual(result["status"], "review_failed")
+                self.assertFalse(result["inserted"])
+                self.assertIsNone(result["scheduled_for"])
+                self.assertEqual(result["music"], {"track_id": track_id, "title": "Morning Lap", "licence": "CC0 1.0"})
+                self.assertEqual(result["review"]["stage"], stage)
+                self.assertEqual(result["review"]["failure"], kind)
+                self.assertIn(reason, result["review"]["reasons"])
+                if stage == "text":
+                    self.assertEqual(result["review"]["score"], 27 if kind == "rejection" else None)
+                if stage == "still":
+                    self.assertEqual(result["review"]["slide"], 1)
+                self.assert_not_queued()
 
     def test_artifact_mode_uses_only_fixed_exit_codes(self):
         private = "private provider response"

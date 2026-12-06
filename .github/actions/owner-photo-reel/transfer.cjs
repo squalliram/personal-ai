@@ -1,6 +1,6 @@
 const { spawnSync } = require("node:child_process");
 const { createHash } = require("node:crypto");
-const { closeSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } = require("node:fs");
+const { appendFileSync, closeSync, fstatSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } = require("node:fs");
 const { join } = require("node:path");
 
 const INPUT_LIMIT = 12 * 1024 * 1024;
@@ -9,6 +9,7 @@ const repo = "squalliram/personal-ai";
 const HOST_PATHS = ["instagram_agent", "octopus_energy", "notifications", "scripts/find-python.sh"];
 const runtimeObjects = (ref) => HOST_PATHS.map((name) => `${ref}:${name}`);
 const SSH_FAILURE = "cPanel transfer or draft preparation failed.";
+const REVIEW_RECEIPT = 87;
 const SSH_FAILURES = new Map([
   [70, "The cPanel checkout or its runtime tools are not ready."],
   [71, "The cPanel private staging area is unavailable or busy."],
@@ -29,7 +30,7 @@ function input(name) {
   return process.env["INPUT_" + name.toUpperCase()] || "";
 }
 
-function run(program, args, failure, { stdin = "ignore", stdout = "ignore", input: data } = {}) {
+function run(program, args, failure, { stdin = "ignore", stdout = "ignore", input: data, accept = [0] } = {}) {
   const result = spawnSync(program, args, {
     // Do not forward the action's credential inputs to child processes.
     env: { PATH: process.env.PATH, HOME: process.env.HOME, LANG: "C.UTF-8" },
@@ -37,8 +38,10 @@ function run(program, args, failure, { stdin = "ignore", stdout = "ignore", inpu
     input: data,
     maxBuffer: 1024 * 1024,
   });
-  if (result.status !== 0) throw new PublicFailure(typeof failure === "function" ? failure(result.status) : failure);
-  return result.stdout;
+  if (!accept.includes(result.status)) {
+    throw new PublicFailure(typeof failure === "function" ? failure(result.status) : failure);
+  }
+  return result;
 }
 
 async function encryptedInput(oid) {
@@ -98,11 +101,11 @@ async function main() {
     if (event.action === "owner-photo-reel-key") {
       const failure = "The cPanel key must be an age-compatible, usable Ed25519 or RSA identity.";
       const publicKey = run("ssh-keygen", ["-y", "-f", identity], failure, { stdout: "pipe" })
-        .toString().trim().split(/\s+/).slice(0, 2).join(" ");
+        .stdout.toString().trim().split(/\s+/).slice(0, 2).join(" ");
       if (!/^ssh-(ed25519|rsa) [A-Za-z0-9+/=]+$/.test(publicKey)) throw new PublicFailure(failure);
       const probe = Buffer.from("owner-photo-reel");
-      const encrypted = run("age", ["-r", publicKey], failure, { input: probe, stdout: "pipe" });
-      const decrypted = run("age", ["-d", "-i", identity], failure, { input: encrypted, stdout: "pipe" });
+      const encrypted = run("age", ["-r", publicKey], failure, { input: probe, stdout: "pipe" }).stdout;
+      const decrypted = run("age", ["-d", "-i", identity], failure, { input: encrypted, stdout: "pipe" }).stdout;
       if (!probe.equals(decrypted)) throw new PublicFailure(failure);
       writeFileSync(join(process.env.RUNNER_TEMP, "owner-photo-reel-input.pub"), publicKey + "\n");
       return;
@@ -120,7 +123,7 @@ async function main() {
     writeFileSync(knownHostsFile, knownHosts.trimEnd() + "\n", { mode: 0o600 });
     const sealed = await encryptedInput(event.client_payload?.input_blob);
     const runtime = run("git", ["rev-parse", ...runtimeObjects(revision)],
-      "Could not identify the trusted workflow's host modules.", { stdout: "pipe" }).toString().trim();
+      "Could not identify the trusted workflow's host modules.", { stdout: "pipe" }).stdout.toString().trim();
     const objects = runtime.split("\n");
     if (objects.length !== HOST_PATHS.length || objects.some((oid) => !/^[a-f0-9]{40}$/.test(oid))) {
       throw new PublicFailure("Could not identify the trusted workflow's host modules.");
@@ -133,18 +136,25 @@ async function main() {
     const result = join(scratch, "result.tar.gz");
     const requestFd = openSync(transfer, "r");
     const resultFd = openSync(result, "wx", 0o600);
+    let reviewFailed;
     try {
-      run("ssh", ["-i", identity, "-o", `UserKnownHostsFile=${knownHostsFile}`, "-o", "GlobalKnownHostsFile=/dev/null",
+      const outcome = run("ssh", ["-i", identity, "-o", `UserKnownHostsFile=${knownHostsFile}`, "-o", "GlobalKnownHostsFile=/dev/null",
         "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=20",
         "-p", port, `${user}@${host}`, remote(app, runtime)],
       (status) => `${SSH_FAILURES.get(status) || SSH_FAILURE} No preview artifact was produced; check the queue before retrying.`,
-      { stdin: requestFd, stdout: resultFd });
+      { stdin: requestFd, stdout: resultFd, accept: [0, REVIEW_RECEIPT] });
+      reviewFailed = outcome.status === REVIEW_RECEIPT;
+      if (reviewFailed && fstatSync(resultFd).size === 0) {
+        throw new PublicFailure(SSH_FAILURES.get(82));
+      }
     } finally {
       closeSync(requestFd);
       closeSync(resultFd);
     }
     run("age", ["-r", OUTPUT_RECIPIENT, "-o", join(process.env.RUNNER_TEMP, "owner-photo-reel.tar.gz.age"), result],
       "Draft ran, but preview encryption failed. Check the queue before retrying.");
+    appendFileSync(process.env.GITHUB_OUTPUT, "artifact-ready=true\n");
+    if (reviewFailed) throw new PublicFailure(SSH_FAILURES.get(82));
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }
