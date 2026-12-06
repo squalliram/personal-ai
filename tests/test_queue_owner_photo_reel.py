@@ -319,18 +319,30 @@ class OwnerPhotoReelTests(unittest.TestCase):
             ("still", "provider_error", job.AIError("Vision API unavailable"), "Vision API unavailable"),
             ("rendered_frame", "rejection", {"pass": False, "reasons": ["Bad overlay"]}, "Bad overlay"),
             ("rendered_frame", "provider_error", job.AIError("Frame API unavailable"), "Frame API unavailable"),
+            (
+                "rendered_frame",
+                "rejection",
+                (
+                    {"pass": False, "reasons": ["Visible reflection"]},
+                    job.AIError("Frame provider timeout"),
+                    {"pass": True, "reasons": []},
+                ),
+                "Visible reflection",
+            ),
         ]
         paths = {"data/instagram.sqlite3": self.bundle.parent / "test.sqlite3", "data/instagram/drafts": self.media}
         for stage, kind, verdict, reason in cases:
             with self.subTest(stage=stage, kind=kind):
+                replies = iter(verdict) if isinstance(verdict, tuple) else None
 
-                def reply(prompt, request, *, images=None, stage=stage, verdict=verdict):
+                def reply(prompt, request, *, images=None, stage=stage, verdict=verdict, replies=replies):
                     surface = None if images is None else json.loads(request)["surface"]
                     selected = {None: "text", "generated slide photo": "still", "reel frame": "rendered_frame"}
                     if selected[surface] == stage:
-                        if isinstance(verdict, Exception):
-                            raise verdict
-                        return verdict
+                        result = next(replies) if replies is not None else verdict
+                        if isinstance(result, Exception):
+                            raise result
+                        return result
                     return {"reviews": [{"score": 90}]} if images is None else {"pass": True, "reasons": []}
 
                 with (
@@ -365,6 +377,10 @@ class OwnerPhotoReelTests(unittest.TestCase):
                 self.assertEqual(result["review"]["stage"], stage)
                 self.assertEqual(result["review"]["failure"], kind)
                 self.assertIn(reason, result["review"]["reasons"])
+                if isinstance(verdict, tuple):
+                    error = result["review"]["frames"][1]
+                    self.assertEqual(error["failure"], "provider_error")
+                    self.assertEqual(error["reasons"], ["Frame provider timeout"])
                 if stage == "text":
                     self.assertEqual(result["review"]["score"], 27 if kind == "rejection" else None)
                 if stage == "still":

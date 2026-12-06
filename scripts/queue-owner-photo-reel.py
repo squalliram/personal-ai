@@ -189,16 +189,12 @@ def queue(conn, media, bundle, now, *, runtime, on_review_failure=None):
 
         def reject(stage, message, verdict, *, preview=None):
             if on_review_failure is not None:
+                frames = verdict.get("frames", [])
+                rejected = verdict["status"] == "failed" or any(frame["status"] == "failed" for frame in frames)
                 provider_error = verdict.get("failure") == "provider_error" or any(
-                    frame.get("failure") == "provider_error" for frame in verdict.get("frames", [])
+                    frame.get("failure") == "provider_error" for frame in frames
                 )
-                failure = (
-                    "provider_error"
-                    if provider_error
-                    else "rejection"
-                    if verdict["status"] == "failed"
-                    else "review_unavailable"
-                )
+                failure = "rejection" if rejected else "provider_error" if provider_error else "review_unavailable"
                 on_review_failure(
                     {
                         "draft_id": draft_id,
