@@ -4,7 +4,6 @@ import json
 import tarfile
 import tempfile
 import unittest
-from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
@@ -17,11 +16,24 @@ SPEC = importlib.util.spec_from_file_location("queue_owner_photo_reel", SCRIPT)
 job = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(job)
 NOW = datetime(2026, 12, 6, tzinfo=timezone.utc)
+REVIEW_STILL = job.image_review.check
+REVIEW_FRAMES = job.image_review.frames
 
 
 class OwnerPhotoReelTests(unittest.TestCase):
+    def temp_dir(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        return Path(directory.name)
+
+    def start_patch(self, target, name, **options):
+        replacement = patch.object(target, name, **options)
+        mock = replacement.start()
+        self.addCleanup(replacement.stop)
+        return mock
+
     def setUp(self):
-        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        root = self.temp_dir()
         self.media = root / "media"
         self.media.mkdir()
         self.bundle = root / "inputs"
@@ -36,13 +48,12 @@ class OwnerPhotoReelTests(unittest.TestCase):
         self.write_manifest()
         for i in range(1, 5):
             (self.bundle / f"slide-{i}.jpg").write_bytes(b"\xff\xd8\xff" + bytes([i]))
-        self.conn = self.enterContext(closing(storage.connect(root / "test.sqlite3")))
-        self.text = self.enterContext(patch.object(job.drafts, "review", side_effect=self.score))
-        self.slides = self.enterContext(patch.object(job.image_review, "check", return_value={"status": "passed"}))
-        self.frames = self.enterContext(
-            patch.object(job.image_review, "frames", return_value={"status": "passed", "frames": []})
-        )
-        self.encoder = self.enterContext(patch.object(job.render, "render", side_effect=self.encode))
+        self.conn = storage.connect(root / "test.sqlite3")
+        self.addCleanup(self.conn.close)
+        self.text = self.start_patch(job.drafts, "review", side_effect=self.score)
+        self.slides = self.start_patch(job.image_review, "check", return_value={"status": "passed"})
+        self.frames = self.start_patch(job.image_review, "frames", return_value={"status": "passed", "frames": []})
+        self.encoder = self.start_patch(job.render, "render", side_effect=self.encode)
 
     def write_manifest(self):
         (self.bundle / "draft.json").write_text(json.dumps(self.manifest), encoding="utf-8")
@@ -98,6 +109,30 @@ class OwnerPhotoReelTests(unittest.TestCase):
             self.queue()
         self.assert_not_queued()
 
+    def test_edited_stills_and_rendered_frames_use_the_no_people_policy(self):
+        self.add_track()
+        seen = []
+        test_case = self
+
+        class Reviewer:
+            def chat_json(self, prompt, request, *, images):
+                test_case.assertIn("Reject any person or body part", prompt)
+                surface = json.loads(request)["surface"]
+                seen.append(surface)
+                return (
+                    {"pass": False, "reasons": ["Visible hand"]}
+                    if surface == "reel frame"
+                    else {"pass": True, "reasons": []}
+                )
+
+        self.slides.side_effect = REVIEW_STILL
+        self.frames.side_effect = REVIEW_FRAMES
+        self.start_patch(job.render, "_run", side_effect=lambda args: Path(args[-1]).write_bytes(b"\xff\xd8\xff"))
+        with self.assertRaisesRegex(job.DraftBlocked, "Rendered frame review: failed"):
+            job.queue(self.conn, self.media, self.bundle, None, Reviewer(), {"ffmpeg": "ffmpeg"}, NOW)
+        self.assertEqual(seen, ["generated slide photo"] * 4 + ["reel frame"] * 3)
+        self.assert_not_queued()
+
     def test_failed_text_review_does_not_render_or_create_a_draft(self):
         self.add_track()
         self.text.side_effect = lambda ai, context, candidates, **kwargs: candidates[0].update(review_score=30)
@@ -145,7 +180,7 @@ class OwnerPhotoReelTests(unittest.TestCase):
     def test_private_bundle_rejects_an_extra_or_missing_photo(self):
         for slides in (range(1, 6), range(1, 4)):
             with self.subTest(slides=slides):
-                root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+                root = self.temp_dir()
                 wire = root / "input.zip"
                 unpacked = root / "unpacked"
                 unpacked.mkdir()

@@ -10,6 +10,7 @@ permissions:
 concurrency:
   group: owner-photo-reel-${{ github.event.action }}
   cancel-in-progress: false
+  queue: max
 
 jobs:
   prepare:
