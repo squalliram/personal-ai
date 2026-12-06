@@ -26,6 +26,7 @@ RULES = (
     "owner's exact opinions and a clear question. Do not expect home cooking or add unsupported claims."
 )
 LOCK = ".owner-photo-reel.lock"
+RENDER_STAGING_PREFIX = ".owner-photo-reel-"
 INTAKE_STATE = {"status": "pending", "scheduled_for": None, "hold": True}
 
 
@@ -144,6 +145,10 @@ def queue(conn, media, bundle, now, *, runtime):
     spec, photos, draft_id = load_bundle(bundle)
     with (media / LOCK).open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
+        for stage in media.glob(f"{RENDER_STAGING_PREFIX}*"):
+            suffix = stage.name.removeprefix(RENDER_STAGING_PREFIX)
+            if re.fullmatch(r"[a-z0-9_]{8}", suffix) and not stage.is_symlink() and stage.is_dir():
+                shutil.rmtree(stage)
         existing = receipt(conn, media, draft_id)
         if existing:
             return existing
@@ -173,7 +178,7 @@ def queue(conn, media, bundle, now, *, runtime):
         if draft["review_score"] < drafts.PASS_SCORE:
             raise DraftBlocked(f"Text review did not pass ({draft['review_score']}).")
 
-        with TemporaryDirectory(prefix=".owner-photo-reel-", dir=media) as working:
+        with TemporaryDirectory(prefix=RENDER_STAGING_PREFIX, dir=media) as working:
             scratch = Path(working)
             folder = scratch / draft_id
             folder.mkdir(mode=0o700)

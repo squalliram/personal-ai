@@ -48,12 +48,20 @@ async function encryptedInput(oid) {
 
 const remote = (app) => `set -eu
 umask 077
-stage=\$(mktemp -d)
-trap 'rm -r "\$stage"' EXIT
-tar -xf - -C "\$stage"
 cd '${app}'
+staging=\$PWD/data/.owner-photo-transfer
+test ! -L "\$staging"
+mkdir -p "\$staging"
+chmod 700 "\$staging"
+exec 9>"\$staging/lock"
+flock -x 9
+stage=\$staging/request
+rm -rf -- "\$stage"
+mkdir "\$stage"
+trap 'rm -rf -- "\$stage"' EXIT
+tar -xf - -C "\$stage"
 . ./scripts/find-python.sh
-PYTHONPATH="\$PWD\${PYTHONPATH:+:\$PYTHONPATH}" "\$PYTHON" "\$stage/queue-owner-photo-reel.py" --archive --artifact "\$stage/input.zip"`;
+TMPDIR="\$stage" PYTHONPATH="\$PWD\${PYTHONPATH:+:\$PYTHONPATH}" "\$PYTHON" "\$stage/queue-owner-photo-reel.py" --archive --artifact "\$stage/input.zip"`;
 
 async function main() {
   if (process.env.GITHUB_REPOSITORY !== repo || process.env.GITHUB_REF !== "refs/heads/main") {

@@ -1,4 +1,5 @@
 const assert = require("node:assert/strict");
+const { execFileSync } = require("node:child_process");
 const { createHash } = require("node:crypto");
 const fs = require("node:fs");
 const os = require("node:os");
@@ -15,7 +16,7 @@ function blobId(bytes) {
   return createHash("sha1").update(`blob ${bytes.length}\0`).update(bytes).digest("hex");
 }
 
-async function execute(t, event, { blob = encrypted, oid = blobId(blob), failSsh = false } = {}) {
+async function execute(t, event, { blob = encrypted, oid = blobId(blob), failSsh = false, app } = {}) {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), "owner-photo-test-"));
   t.after(() => fs.rmSync(temp, { recursive: true, force: true }));
   const eventPath = path.join(temp, "event.json");
@@ -31,7 +32,7 @@ async function execute(t, event, { blob = encrypted, oid = blobId(blob), failSsh
       "INPUT_SSH-USER": "fixture",
       "INPUT_SSH-PORT": "2222",
       "INPUT_SSH-KNOWN-HOSTS": "pinned host fixture",
-      "INPUT_APP-PATH": "/srv/application",
+      "INPUT_APP-PATH": app || "/srv/application",
       "INPUT_GITHUB-TOKEN": "test-token",
     },
     cwd: () => temp,
@@ -123,4 +124,28 @@ test("failed SSH does not log or upload child-process output", async (t) => {
   ]);
   assert.equal(run.calls.find(({ program }) => program === "ssh").options.stdio[2], "ignore");
   assert.equal(fs.existsSync(path.join(run.temp, "owner-photo-reel.tar.gz.age")), false);
+});
+
+test("remote command reaps abandoned plaintext while holding a staging lock", async (t) => {
+  const app = fs.mkdtempSync(path.join(os.tmpdir(), "owner-photo-app-"));
+  t.after(() => fs.rmSync(app, { recursive: true, force: true }));
+  const root = path.join(app, "data/.owner-photo-transfer");
+  const stage = path.join(root, "request");
+  fs.mkdirSync(stage, { recursive: true });
+  fs.writeFileSync(path.join(stage, "stale.zip"), "abandoned input");
+  fs.mkdirSync(path.join(app, "scripts"));
+  fs.writeFileSync(path.join(app, "scripts/find-python.sh"), "PYTHON=/bin/sh\n");
+  fs.writeFileSync(path.join(app, "queue-owner-photo-reel.py"), [
+    "set -eu",
+    'test ! -e "$TMPDIR/stale.zip"',
+    'test -f "$TMPDIR/input.zip"',
+    'if flock -nx "$TMPDIR/../lock" true; then exit 1; fi',
+  ].join("\n"));
+  fs.writeFileSync(path.join(app, "input.zip"), "synthetic input");
+
+  const run = await execute(t, queue, { app });
+  const remote = run.calls.find(({ program }) => program === "ssh").args.at(-1);
+  const archive = execFileSync("tar", ["-cf", "-", "-C", app, "queue-owner-photo-reel.py", "input.zip"]);
+  execFileSync("/bin/sh", ["-c", remote], { input: archive, timeout: 5000 });
+  assert.deepEqual(fs.readdirSync(root), ["lock"]);
 });

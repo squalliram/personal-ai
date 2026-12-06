@@ -135,6 +135,26 @@ class OwnerPhotoReelTests(unittest.TestCase):
         self.encoder.assert_called_once()
         self.text.assert_called_once()
 
+    def test_replay_reaps_only_abandoned_render_staging(self):
+        self.add_track()
+        queued = self.queue()
+        prefix = job.RENDER_STAGING_PREFIX
+        stale = self.media / f"{prefix}deadbeef"
+        stale.mkdir()
+        (stale / "slide-1.jpg").write_bytes(b"abandoned photo")
+        final = Path(queued["video"]).parent
+        link = self.media / f"{prefix}feedbeef"
+        link.symlink_to(final, target_is_directory=True)
+        unrelated = self.media / f"{prefix}keep"
+        unrelated.mkdir()
+
+        self.assertEqual(self.queue(), queued)
+        self.assertFalse(stale.exists())
+        self.assertTrue(link.is_symlink())
+        self.assertTrue(unrelated.is_dir())
+        self.assertTrue(Path(queued["video"]).is_file())
+        self.encoder.assert_called_once()
+
     def test_failed_frame_review_does_not_create_a_draft(self):
         self.add_track()
         self.frames.return_value = {"status": "failed"}
