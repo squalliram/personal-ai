@@ -89,6 +89,10 @@ def load_bundle(bundle):
         or any(not isinstance(beat, str) or not render.clean_text(beat) or len(beat) > 60 for beat in beats)
     ):
         raise DraftBlocked("Provide four to six short on-screen beats.")
+    expected = {f"slide-{i}.jpg" for i in range(1, len(beats) + 1)}
+    present = {path.name for path in bundle.glob("slide-*.jpg")}
+    if present != expected:
+        raise DraftBlocked("Provide exactly one sequential JPEG for each on-screen beat.")
     photos = []
     digest = hashlib.sha256(b"owner-photo-reel\0" + raw)
     for i in range(1, len(beats) + 1):

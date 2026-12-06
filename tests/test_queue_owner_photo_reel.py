@@ -142,6 +142,23 @@ class OwnerPhotoReelTests(unittest.TestCase):
             job.unpack_bundle(wire, unpacked)
         self.assertFalse((unpacked.parent / "escaped").exists())
 
+    def test_private_bundle_rejects_an_extra_or_missing_photo(self):
+        for slides in (range(1, 6), range(1, 4)):
+            with self.subTest(slides=slides):
+                root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+                wire = root / "input.zip"
+                unpacked = root / "unpacked"
+                unpacked.mkdir()
+                with ZipFile(wire, "w") as archive:
+                    archive.write(self.bundle / "draft.json", "draft.json")
+                    for i in slides:
+                        archive.writestr(f"slide-{i}.jpg", b"\xff\xd8\xff" + bytes([i]))
+                with self.assertRaisesRegex(job.DraftBlocked, "private bundle contents|exactly one sequential JPEG"):
+                    job.unpack_bundle(wire, unpacked)
+                    job.queue(self.conn, self.media, unpacked, None, None, {"ffmpeg": "ffmpeg"}, NOW)
+        self.text.assert_not_called()
+        self.assert_not_queued()
+
     def test_private_host_artifact_contains_readback_and_the_rendered_mp4(self):
         self.add_track()
         result = self.queue()
