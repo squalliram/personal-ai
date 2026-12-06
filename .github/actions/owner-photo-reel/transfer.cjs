@@ -6,6 +6,8 @@ const { join } = require("node:path");
 const INPUT_LIMIT = 12 * 1024 * 1024;
 const OUTPUT_RECIPIENT = "age1ry79v2lep9e8me0ppdmuhueaevehhrl3vaqfc0fqltrah44evawq6mzwrs";
 const repo = "squalliram/personal-ai";
+const HOST_PATHS = ["instagram_agent", "octopus_energy", "notifications", "scripts/find-python.sh"];
+const runtimeObjects = (ref) => HOST_PATHS.map((name) => `${ref}:${name}`);
 
 function input(name) {
   return process.env["INPUT_" + name.toUpperCase()] || "";
@@ -46,10 +48,11 @@ async function encryptedInput(oid) {
   return data;
 }
 
-const remote = (app, revision) => `set -eu
+const remote = (app, runtime) => `set -eu
 umask 077
 cd '${app}'
-git merge-base --is-ancestor '${revision}' HEAD
+test "\$(git rev-parse ${runtimeObjects("HEAD").join(" ")})" = '${runtime}'
+git diff --quiet HEAD -- ${HOST_PATHS.join(" ")}
 command -v timeout >/dev/null
 staging=\${HOME:?}/.owner-photo-transfer
 test ! -L "\$staging"
@@ -100,6 +103,12 @@ async function main() {
     const knownHostsFile = join(scratch, "known_hosts");
     writeFileSync(knownHostsFile, knownHosts.trimEnd() + "\n", { mode: 0o600 });
     const sealed = await encryptedInput(event.client_payload?.input_blob);
+    const runtime = run("git", ["rev-parse", ...runtimeObjects(revision)],
+      "Could not identify the trusted workflow's host modules.", { stdout: "pipe" }).toString().trim();
+    const objects = runtime.split("\n");
+    if (objects.length !== HOST_PATHS.length || objects.some((oid) => !/^[a-f0-9]{40}$/.test(oid))) {
+      throw new Error("Could not identify the trusted workflow's host modules.");
+    }
     const zip = join(scratch, "input.zip");
     run("age", ["-d", "-i", identity, "-o", zip], "Input decryption failed. Refresh the public recipient.", { input: sealed });
     const transfer = join(scratch, "request.tar");
@@ -111,7 +120,7 @@ async function main() {
     try {
       run("ssh", ["-i", identity, "-o", `UserKnownHostsFile=${knownHostsFile}`, "-o", "GlobalKnownHostsFile=/dev/null",
         "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=20",
-        "-p", port, `${user}@${host}`, remote(app, revision)],
+        "-p", port, `${user}@${host}`, remote(app, runtime)],
       "cPanel transfer or draft preparation failed. No preview artifact was produced; check the queue before retrying.",
       { stdin: requestFd, stdout: resultFd });
     } finally {

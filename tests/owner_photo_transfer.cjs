@@ -17,7 +17,7 @@ function blobId(bytes) {
 }
 
 async function execute(t, event, { blob = encrypted, oid = blobId(blob), failSsh = false, app,
-  revision = "1".repeat(40) } = {}) {
+  revision = "1".repeat(40), runtime = () => Array(4).fill("2".repeat(40)).join("\n") } = {}) {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), "owner-photo-test-"));
   t.after(() => fs.rmSync(temp, { recursive: true, force: true }));
   const eventPath = path.join(temp, "event.json");
@@ -45,6 +45,7 @@ async function execute(t, event, { blob = encrypted, oid = blobId(blob), failSsh
   let probe;
   function spawnSync(program, args, options) {
     calls.push({ program, args, options });
+    if (program === "git") return { status: 0, stdout: Buffer.from(runtime(args)) };
     if (program === "ssh-keygen") {
       assert.equal(fs.statSync(args[2]).mode & 0o777, 0o600);
       return { status: 0, stdout: Buffer.from("ssh-ed25519 dGVzdA== test-comment\n") };
@@ -145,16 +146,29 @@ test("remote command reaps abandoned plaintext while holding a staging lock", as
     'if flock -nx "$TMPDIR/../lock" true; then exit 1; fi',
   ].join("\n"));
   fs.writeFileSync(path.join(app, "input.zip"), "synthetic input");
+  for (const module of ["instagram_agent", "octopus_energy", "notifications"]) {
+    fs.mkdirSync(path.join(app, module));
+    fs.writeFileSync(path.join(app, module, "__init__.py"), "");
+  }
 
   const archive = execFileSync("tar", ["-cf", "-", "-C", app, "queue-owner-photo-reel.py", "input.zip"]);
   execFileSync("git", ["init", "--quiet", app]);
-  execFileSync("git", ["-C", app, "add", "--", "scripts/find-python.sh", "queue-owner-photo-reel.py", "input.zip"]);
-  execFileSync("git", ["-C", app, "commit", "--quiet", "-m", "Fixture"], {
+  const git = (...args) => execFileSync("git", ["-C", app, ...args], {
+    encoding: "utf8",
     env: { ...process.env, GIT_AUTHOR_NAME: "Fixture", GIT_AUTHOR_EMAIL: "fixture@example.invalid",
       GIT_COMMITTER_NAME: "Fixture", GIT_COMMITTER_EMAIL: "fixture@example.invalid" },
   });
-  const revision = execFileSync("git", ["-C", app, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
-  const status = () => execFileSync("git", ["-C", app, "status", "--porcelain", "--untracked-files=all"], { encoding: "utf8" });
+  git("add", "--", "scripts/find-python.sh", "queue-owner-photo-reel.py", "input.zip",
+    "instagram_agent", "octopus_energy", "notifications");
+  git("commit", "--quiet", "-m", "Host code");
+  const deployed = git("rev-parse", "HEAD").trim();
+  fs.writeFileSync(path.join(app, "findings.md"), "docs only");
+  git("add", "--", "findings.md");
+  git("commit", "--quiet", "-m", "Findings log");
+  const revision = git("rev-parse", "HEAD").trim();
+  git("switch", "--quiet", "--detach", deployed);
+  assert.notEqual(revision, deployed);
+  const status = () => git("status", "--porcelain", "--untracked-files=all");
   const before = status();
   const shell = { env: { ...process.env, HOME: home }, timeout: 5000 };
   const outdatedRun = await execute(t, queue, { app });
@@ -164,7 +178,7 @@ test("remote command reaps abandoned plaintext while holding a staging lock", as
   assert.notEqual(outdated.status, 0);
   assert.equal(fs.readFileSync(path.join(stage, "stale.zip"), "utf8"), "abandoned input");
 
-  const run = await execute(t, queue, { app, revision });
+  const run = await execute(t, queue, { app, revision, runtime: (args) => git(...args) });
   const remote = run.calls.find(({ program }) => program === "ssh").args.at(-1);
   execFileSync("/bin/sh", ["-c", remote], { ...shell, input: archive });
   assert.deepEqual(fs.readdirSync(root), ["lock"]);
