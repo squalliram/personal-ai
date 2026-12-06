@@ -17,10 +17,12 @@ function blobId(bytes) {
 }
 
 async function execute(t, event, { blob = encrypted, oid = blobId(blob), sshStatus = 0, app, fetchError,
+  sshOutput = childOutput, failOutputEncryption = false,
   revision = "1".repeat(40), runtime = () => Array(4).fill("2".repeat(40)).join("\n") } = {}) {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), "owner-photo-test-"));
   t.after(() => fs.rmSync(temp, { recursive: true, force: true }));
   const eventPath = path.join(temp, "event.json");
+  const outputPath = path.join(temp, "outputs");
   fs.writeFileSync(eventPath, JSON.stringify({ action: event, client_payload: { input_blob: oid } }));
   const proc = {
     env: {
@@ -28,6 +30,7 @@ async function execute(t, event, { blob = encrypted, oid = blobId(blob), sshStat
       GITHUB_REF: "refs/heads/main",
       GITHUB_SHA: revision,
       GITHUB_EVENT_PATH: eventPath,
+      GITHUB_OUTPUT: outputPath,
       RUNNER_TEMP: temp,
       "INPUT_SSH-KEY": "synthetic private identity",
       "INPUT_SSH-HOST": "test.invalid",
@@ -55,12 +58,16 @@ async function execute(t, event, { blob = encrypted, oid = blobId(blob), sshStat
       return { status: 0, stdout: args[0] === "-r" ? encrypted : probe };
     }
     if (program === "age" || program === "tar") {
+      if (program === "age" && args[0] === "-r" && args.at(-1).endsWith("result.tar.gz")) {
+        if (sshStatus === 87) assert.equal(fs.readFileSync(args.at(-1), "utf8"), sshOutput);
+        if (failOutputEncryption) return { status: 1 };
+      }
       fs.writeFileSync(args[args.indexOf(program === "age" ? "-o" : "-cf") + 1], encrypted);
       return { status: 0 };
     }
     assert.equal(program, "ssh");
     if (sshStatus) {
-      fs.writeSync(options.stdio[1], childOutput);
+      fs.writeSync(options.stdio[1], sshOutput);
       return { status: sshStatus, stdout: Buffer.from(childOutput), stderr: Buffer.from(childOutput) };
     }
     return { status: 0 };
@@ -80,7 +87,8 @@ async function execute(t, event, { blob = encrypted, oid = blobId(blob), sshStat
   });
   assert.deepEqual(fs.readdirSync(temp).filter((name) => name.startsWith("owner-photo-reel-")
     && fs.statSync(path.join(temp, name)).isDirectory()), []);
-  return { calls, errors, exitCode: proc.exitCode, fetches, temp, oid };
+  const outputs = fs.existsSync(outputPath) ? fs.readFileSync(outputPath, "utf8") : "";
+  return { calls, errors, exitCode: proc.exitCode, fetches, outputs, temp, oid };
 }
 
 test("key probe publishes only the public recipient after a round trip", async (t) => {
@@ -119,6 +127,7 @@ test("queue pins SSH identity and host verification and writes only encrypted ou
   assert.equal(ssh.options.env["INPUT_SSH-KEY"], undefined);
   assert.equal(ssh.options.env["INPUT_GITHUB-TOKEN"], undefined);
   assert.deepEqual(fs.readFileSync(path.join(run.temp, "owner-photo-reel.tar.gz.age")), encrypted);
+  assert.equal(run.outputs, "artifact-ready=true\n");
 });
 
 test("failed SSH does not log or upload child-process output", async (t) => {
@@ -139,6 +148,26 @@ test("classifies known SSH failures without logging child output", async (t) => 
   ]);
   assert.equal(run.calls.find(({ program }) => program === "ssh").options.stdio[2], "ignore");
   assert.equal(fs.existsSync(path.join(run.temp, "owner-photo-reel.tar.gz.age")), false);
+});
+
+test("review failure still marks the encrypted receipt ready for upload", async (t) => {
+  const run = await execute(t, queue, { sshStatus: 87 });
+  assert.equal(run.exitCode, 1);
+  assert.deepEqual(run.errors, ["The text or visual review did not pass."]);
+  assert.equal(run.calls.find(({ program }) => program === "ssh").options.stdio[2], "ignore");
+  assert.equal(run.outputs, "artifact-ready=true\n");
+  assert.deepEqual(fs.readFileSync(path.join(run.temp, "owner-photo-reel.tar.gz.age")), encrypted);
+});
+
+test("missing or unencrypted review receipts are never marked ready", async (t) => {
+  for (const fault of [{ sshStatus: 82 }, { sshStatus: 87, sshOutput: "" },
+    { sshStatus: 87, failOutputEncryption: true }]) {
+    const run = await execute(t, queue, fault);
+    assert.equal(run.exitCode, 1);
+    assert.ok(run.errors.every((error) => !error.includes(childOutput)));
+    assert.equal(run.outputs, "");
+    assert.equal(fs.existsSync(path.join(run.temp, "owner-photo-reel.tar.gz.age")), false);
+  }
 });
 
 test("unexpected runner errors cannot provide a public message", async (t) => {

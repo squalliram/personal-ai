@@ -58,14 +58,26 @@ def unpack_bundle(source, folder):
         raise DraftBlocked("Unreadable private ZIP bundle.") from None
 
 
-def write_artifact(result, stream):
+def write_artifact(result, stream, *, preview=None):
     payload = json.dumps(result, indent=2).encode()
+    video = preview or result.get("video")
     with tarfile.open(fileobj=stream, mode="w|gz") as archive:
         receipt_info = tarfile.TarInfo("results.json")
         receipt_info.size = len(payload)
         receipt_info.mode = 0o600
         archive.addfile(receipt_info, io.BytesIO(payload))
-        archive.add(result["video"], arcname="reel.mp4", recursive=False)
+        if video:
+            archive.add(video, arcname="reel.mp4", recursive=False)
+
+
+def send_artifact(result, *, preview=None):
+    try:
+        if preview is None:
+            write_artifact(result, sys.stdout.buffer)
+        else:
+            write_artifact(result, sys.stdout.buffer, preview=preview)
+    except (OSError, tarfile.TarError) as exc:
+        raise DraftBlocked("Could not write the private preview.", status=84) from exc
 
 
 def load_bundle(bundle):
@@ -147,7 +159,7 @@ def receipt(conn, media, draft_id):
     }
 
 
-def queue(conn, media, bundle, now, *, runtime):
+def queue(conn, media, bundle, now, *, runtime, on_review_failure=None):
     spec, photos, draft_id = load_bundle(bundle)
     with (media / LOCK).open("a") as lock:
         try:
@@ -173,6 +185,31 @@ def queue(conn, media, bundle, now, *, runtime):
         source = music.usable_file(conn, media, track["track_id"])
         if source is None:
             raise DraftBlocked("Chosen licensed track no longer available.", status=81)
+        track_info = {k: track[k] for k in ("track_id", "title", "licence")}
+
+        def reject(stage, message, verdict, *, preview=None):
+            if on_review_failure is not None:
+                frames = verdict.get("frames", [])
+                rejected = verdict["status"] == "failed" or any(frame["status"] == "failed" for frame in frames)
+                provider_error = verdict.get("failure") == "provider_error" or any(
+                    frame.get("failure") == "provider_error" for frame in frames
+                )
+                failure = "rejection" if rejected else "provider_error" if provider_error else "review_unavailable"
+                on_review_failure(
+                    {
+                        "draft_id": draft_id,
+                        "status": "review_failed",
+                        "inserted": False,
+                        "scheduled_for": None,
+                        "review": {"stage": stage, **verdict, "failure": failure},
+                        "music": track_info,
+                        "video": "reel.mp4" if preview else None,
+                    },
+                    preview=preview,
+                )
+                raise DraftBlocked(message, status=87)
+            raise DraftBlocked(message, status=82)
+
         name = lambda i: f"slide-{i}.jpg"  # noqa: E731
         draft = {
             "draft_id": draft_id,
@@ -184,9 +221,32 @@ def queue(conn, media, bundle, now, *, runtime):
             "slides": [{"text": text, "file": name(i)} for i, text in enumerate(spec["beats"], 1)],
             "scheduled_for": None,
         }
-        drafts.review(ai, {**drafts.context(conn, now), "owner_note": spec["owner_note"]}, [draft], rules=RULES)
+        review_context = {**drafts.context(conn, now), "owner_note": spec["owner_note"]}
+        try:
+            drafts.review(ai, review_context, [draft], rules=RULES, strict_response=True)
+        except (AIError, OSError, ValueError, TypeError) as exc:
+            reason = str(exc)[:300] if isinstance(exc, AIError) else ""
+            reject(
+                "text",
+                "Text review provider failed.",
+                {
+                    "status": "unavailable",
+                    "failure": "provider_error",
+                    "score": None,
+                    "reasons": [reason or "Text review provider returned no valid verdict."],
+                },
+            )
         if draft["review_score"] < drafts.PASS_SCORE:
-            raise DraftBlocked(f"Text review did not pass ({draft['review_score']}).", status=82)
+            reject(
+                "text",
+                f"Text review did not pass ({draft['review_score']}).",
+                {
+                    "status": "failed",
+                    "score": draft["review_score"],
+                    "minimum_score": drafts.PASS_SCORE,
+                    "reasons": [draft["review_notes"]] if draft.get("review_notes") else [],
+                },
+            )
 
         with TemporaryDirectory(prefix=RENDER_STAGING_PREFIX, dir=media) as working:
             scratch = Path(working)
@@ -197,9 +257,9 @@ def queue(conn, media, bundle, now, *, runtime):
             shutil.copyfile(source, copy)
             checks = []
             for i, photo in enumerate(photos, 1):
-                check = image_review.check(reviewer, photo)
+                check = image_review.check(reviewer, photo, diagnostics=True)
                 if check["status"] != "passed":
-                    raise DraftBlocked(f"Slide {i} image review: {check['status']}.", status=82)
+                    reject("still", f"Slide {i} image review: {check['status']}.", {"slide": i, **check})
                 checks.append({"slide": i, "attempts": [check]})
                 (folder / name(i)).write_bytes(photo)
             each = render.photo_seconds(len(photos))
@@ -217,20 +277,27 @@ def queue(conn, media, bundle, now, *, runtime):
                     "on_screen": [
                         {"start": i * each, "end": (i + 1) * each, "text": text} for i, text in enumerate(spec["beats"])
                     ],
-                    "music": {k: track[k] for k in ("track_id", "title", "licence")} | {"mix": "replace"},
+                    "music": track_info | {"mix": "replace"},
                 },
                 caps,
                 pass_fds=worker_fds,
             )
+            preview = folder / reel["file"]
             visual = image_review.frames(
-                folder / reel["file"],
+                preview,
                 reel["seconds"],
                 reviewer,
                 caps["ffmpeg"],
                 partial(render._run, pass_fds=worker_fds),
+                diagnostics=True,
             )
             if visual["status"] != "passed":
-                raise DraftBlocked(f"Rendered frame review: {visual['status']}.", status=82)
+                reject(
+                    "rendered_frame",
+                    f"Rendered frame review: {visual['status']}.",
+                    visual,
+                    preview=preview if preview.is_file() else None,
+                )
             draft["reel"] = {
                 **reel,
                 "image_review": {"slides": checks, **visual},
@@ -257,7 +324,7 @@ def creation_runtime():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--archive", action="store_true", help="Read a private ZIP instead of a directory.")
-    parser.add_argument("--artifact", action="store_true", help="Write a gzip tar of the receipt and MP4 to stdout.")
+    parser.add_argument("--artifact", action="store_true", help="Write a receipt and any MP4 as a gzip tar to stdout.")
     parser.add_argument("bundle", type=Path)
     args = parser.parse_args()
     os.umask(0o077)
@@ -274,12 +341,16 @@ def main():
             if args.archive:
                 bundle = Path(working)
                 unpack_bundle(args.bundle, bundle)
-            result = queue(conn, media, bundle, datetime.now(timezone.utc), runtime=creation_runtime)
+            result = queue(
+                conn,
+                media,
+                bundle,
+                datetime.now(timezone.utc),
+                runtime=creation_runtime,
+                on_review_failure=send_artifact if args.artifact else None,
+            )
         if args.artifact:
-            try:
-                write_artifact(result, sys.stdout.buffer)
-            except (OSError, tarfile.TarError) as exc:
-                raise DraftBlocked("Could not write the private preview.", status=84) from exc
+            send_artifact(result)
         else:
             print(json.dumps(result, indent=2))
     except (AIError, DraftBlocked, render.RenderError) as exc:

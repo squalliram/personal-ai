@@ -24,6 +24,7 @@ jobs:
       - name: Install age
         run: sudo apt-get install -y age
       - name: Prepare a public recipient or queue the encrypted draft
+        id: prepare
         uses: ./.github/actions/owner-photo-reel
         with:
           ssh-key: ${{ secrets.CPANEL_SSH_PRIVATE_KEY }}
@@ -41,7 +42,7 @@ jobs:
           if-no-files-found: error
           retention-days: 3
       - uses: actions/upload-artifact@v4
-        if: github.event.action == 'owner-photo-reel-queue'
+        if: ${{ !cancelled() && github.event.action == 'owner-photo-reel-queue' && steps.prepare.outputs.artifact-ready == 'true' }}
         with:
           name: owner-photo-reel-encrypted
           path: ${{ runner.temp }}/owner-photo-reel.tar.gz.age

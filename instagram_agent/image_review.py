@@ -51,8 +51,17 @@ def client(env: dict):
     return None
 
 
-def check(ai, data: bytes, *, frame: bool = False, owner_media: bool = False) -> dict:
+def check(ai, data: bytes, *, frame: bool = False, owner_media: bool = False, diagnostics: bool = False) -> dict:
     unavailable = {"status": "unavailable", "reasons": ["image review unavailable"]}
+    provider_error = (
+        {
+            "status": "unavailable",
+            "failure": "provider_error",
+            "reasons": ["Image review provider returned no valid verdict."],
+        }
+        if diagnostics
+        else unavailable
+    )
     if ai is None or image_extension(data) is None:
         return unavailable
     try:
@@ -62,22 +71,26 @@ def check(ai, data: bytes, *, frame: bool = False, owner_media: bool = False) ->
             images=[data],
         )
         if not isinstance(result, dict) or type(result.get("pass")) is not bool:
-            return unavailable
+            return provider_error
         reasons = result.get("reasons")
         if not isinstance(reasons, list) or any(not isinstance(r, str) or not r.strip() for r in reasons):
-            return unavailable
+            return provider_error
         if result["pass"] and reasons:
-            return unavailable
+            return provider_error
         return {
             "status": "passed" if result["pass"] else "failed",
             "reasons": [r[:300] for r in reasons[:10]] or ([] if result["pass"] else ["visual sanity check failed"]),
             "model": str(getattr(ai, "text_model", "unknown"))[:120],
         }
-    except (AIError, OSError, ValueError, TypeError):
-        return unavailable
+    except AIError as exc:
+        return {**provider_error, "reasons": [str(exc)[:300]]} if diagnostics and str(exc) else provider_error
+    except (OSError, ValueError, TypeError):
+        return provider_error
 
 
-def frames(path: Path, seconds: float, ai, ffmpeg: str | None, run, *, owner_media: bool = False) -> dict:
+def frames(
+    path: Path, seconds: float, ai, ffmpeg: str | None, run, *, owner_media: bool = False, diagnostics: bool = False
+) -> dict:
     verdicts = []
     if not ffmpeg or ai is None:
         return {"status": "unavailable", "frames": [], "reasons": ["image review unavailable"]}
@@ -87,7 +100,10 @@ def frames(path: Path, seconds: float, ai, ffmpeg: str | None, run, *, owner_med
                 output = Path(directory) / f"frame-{index}.jpg"
                 run([ffmpeg, "-v", "error", "-ss", str(second), "-i", str(path), "-frames:v", "1", str(output)])
                 verdicts.append(
-                    {"second": second, **check(ai, output.read_bytes(), frame=True, owner_media=owner_media)}
+                    {
+                        "second": second,
+                        **check(ai, output.read_bytes(), frame=True, owner_media=owner_media, diagnostics=diagnostics),
+                    }
                 )
     except (OSError, RuntimeError, ValueError):
         return {"status": "unavailable", "frames": verdicts, "reasons": ["image review unavailable"]}
