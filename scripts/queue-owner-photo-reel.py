@@ -1,0 +1,203 @@
+"""Queue privately transferred, edited owner photos without an Instagram call or a posting slot."""
+
+import argparse
+import fcntl
+import hashlib
+import json
+import os
+import shutil
+import sqlite3
+from contextlib import closing
+from datetime import datetime, timezone
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from instagram_agent import cli, drafts, image_review, music, render, storage
+from instagram_agent.openai_client import AIError
+from octopus_energy.cli import load_env
+
+RULES = (
+    "Review a UK restaurant Reel based on the owner's own photo review. Prioritise a first-frame hook, the "
+    "owner's exact opinions and a clear question. Do not expect home cooking or add unsupported claims."
+)
+LOCK = ".owner-photo-reel.lock"
+
+
+class DraftBlocked(RuntimeError):
+    pass
+
+
+def load_bundle(bundle):
+    raw = (bundle / "draft.json").read_bytes()
+    spec = json.loads(raw)
+    keys = {"topic", "owner_note", "caption", "hashtags", "beats"}
+    if not isinstance(spec, dict) or spec.keys() != keys:
+        raise DraftBlocked("Invalid draft manifest fields.")
+    for name in ("topic", "owner_note", "caption"):
+        if not isinstance(spec[name], str) or not spec[name].strip() or len(spec[name]) > 2200:
+            raise DraftBlocked("Invalid draft text.")
+    tags, beats = spec["hashtags"], spec["beats"]
+    if (
+        not isinstance(tags, list)
+        or not 1 <= len(tags) <= 5
+        or not all(isinstance(tag, str) and tag.startswith("#") and tag[1:].isalnum() for tag in tags)
+        or len(set(tag.lower() for tag in tags)) != len(tags)
+        or "#" in spec["caption"]
+    ):
+        raise DraftBlocked("Provide the Reel caption and up to five separate hashtags.")
+    if (
+        not isinstance(beats, list)
+        or not 4 <= len(beats) <= 6
+        or any(not isinstance(beat, str) or not render.clean_text(beat) or len(beat) > 60 for beat in beats)
+    ):
+        raise DraftBlocked("Provide four to six short on-screen beats.")
+    photos = []
+    digest = hashlib.sha256(b"owner-photo-reel\0" + raw)
+    for i in range(1, len(beats) + 1):
+        path = bundle / f"slide-{i}.jpg"
+        if path.is_symlink() or not path.is_file() or path.stat().st_size > 10_000_000:
+            raise DraftBlocked(f"Missing or invalid managed JPEG: slide {i}.")
+        photo = path.read_bytes()
+        if not photo.startswith(b"\xff\xd8\xff"):
+            raise DraftBlocked(f"Not a JPEG: slide {i}.")
+        digest.update(photo)
+        photos.append(photo)
+    return spec, photos, digest.hexdigest()[:16]
+
+
+def receipt(conn, media, draft_id):
+    row = conn.execute("SELECT * FROM drafts WHERE draft_id=?", (draft_id,)).fetchone()
+    if row is None:
+        return None
+    reel = json.loads(row["reel"] or "{}")
+    if (
+        row["kind"] != "reel"
+        or row["status"] != "pending"
+        or row["scheduled_for"] is not None
+        or row["decided_at"] is not None
+        or reel.get("hold") is not True
+        or reel.get("render") != "done"
+        or reel.get("image_review", {}).get("status") != "passed"
+        or (row["review_score"] or 0) < drafts.PASS_SCORE
+        or not reel.get("music", {}).get("licence")
+        or reel.get("file") != render.OUT
+        or not (media / draft_id / render.OUT).is_file()
+        or (media / draft_id).is_symlink()
+        or (media / draft_id / render.OUT).is_symlink()
+    ):
+        raise DraftBlocked("Existing draft is not a held, reviewed Reel with no slot; left untouched.")
+    return {
+        "draft_id": draft_id,
+        "status": row["status"],
+        "scheduled_for": row["scheduled_for"],
+        "hold": reel["hold"],
+        "video": str(media / draft_id / render.OUT),
+        "music": reel["music"],
+        "text_review_score": row["review_score"],
+        "image_review": reel["image_review"]["status"],
+        "story": "same video after owner-approved Reel is published",
+    }
+
+
+def queue(conn, media, bundle, ai, reviewer, caps, now):
+    spec, photos, draft_id = load_bundle(bundle)
+    with (media / LOCK).open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        existing = receipt(conn, media, draft_id)
+        if existing:
+            return existing
+        final = media / draft_id
+        if final.exists() or final.is_symlink():
+            raise DraftBlocked("Draft media already exists without a matching row; left untouched.")
+        choices = music.for_reel(conn, media)
+        if not choices:
+            raise DraftBlocked("No existing licensed track with a usable media file.")
+        track = next((t for t in choices if t["title"] == "Morning Lap"), choices[0])
+        source = music.usable_file(conn, media, track["track_id"])
+        if source is None:
+            raise DraftBlocked("Chosen licensed track no longer available.")
+        name = lambda i: f"slide-{i}.jpg"  # noqa: E731
+        draft = {
+            "draft_id": draft_id,
+            "category": "restaurant",
+            "topic": spec["topic"],
+            "kind": "reel",
+            "caption": spec["caption"],
+            "hashtags": spec["hashtags"],
+            "slides": [{"text": text, "file": name(i)} for i, text in enumerate(spec["beats"], 1)],
+            "scheduled_for": None,
+        }
+        drafts.review(ai, {**drafts.context(conn, now), "owner_note": spec["owner_note"]}, [draft], rules=RULES)
+        if draft["review_score"] < drafts.PASS_SCORE:
+            raise DraftBlocked(f"Text review did not pass ({draft['review_score']}).")
+
+        with TemporaryDirectory(prefix=".owner-photo-reel-", dir=media) as working:
+            scratch = Path(working)
+            folder = scratch / draft_id
+            folder.mkdir(mode=0o700)
+            copy = scratch / source.relative_to(media)
+            copy.parent.mkdir(parents=True, mode=0o700)
+            shutil.copyfile(source, copy)
+            checks = []
+            for i, photo in enumerate(photos, 1):
+                check = image_review.check(reviewer, photo)
+                if check["status"] != "passed":
+                    raise DraftBlocked(f"Slide {i} image review: {check['status']}.")
+                checks.append({"slide": i, "attempts": [check]})
+                (folder / name(i)).write_bytes(photo)
+            each = render.photo_seconds(len(photos))
+            reel = render.render(
+                conn,
+                scratch,
+                draft_id,
+                {
+                    "source": "photos",
+                    "framing": "cover",
+                    "hard_cuts": True,
+                    "photos": len(photos),
+                    "cover_ms": 0,
+                    "hook": spec["beats"][0],
+                    "on_screen": [
+                        {"start": i * each, "end": (i + 1) * each, "text": text} for i, text in enumerate(spec["beats"])
+                    ],
+                    "music": {k: track[k] for k in ("track_id", "title", "licence")} | {"mix": "replace"},
+                },
+                caps,
+            )
+            visual = image_review.frames(folder / reel["file"], reel["seconds"], reviewer, caps["ffmpeg"], render._run)
+            if visual["status"] != "passed":
+                raise DraftBlocked(f"Rendered frame review: {visual['status']}.")
+            draft["reel"] = {**reel, "image_review": {"slides": checks, **visual}}
+            folder.rename(final)
+            try:
+                with conn:
+                    storage.insert_draft(conn, draft, now.astimezone(drafts.LONDON).date().isoformat(), now.isoformat())
+            except Exception:
+                final.rename(folder)
+                raise
+        return receipt(conn, media, draft_id)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("bundle", type=Path)
+    args = parser.parse_args()
+    os.umask(0o077)
+    db, media = Path("data/instagram.sqlite3"), Path("data/instagram/drafts")
+    if not db.is_file() or db.is_symlink() or not media.is_dir() or media.is_symlink():
+        raise SystemExit("Existing Instagram database and media directory required.")
+    env = {**load_env(Path(".env")), **os.environ}
+    ai, reviewer, caps = cli.model_client(env), image_review.client(env), render.capabilities()
+    if not ai or not reviewer or not render.can_render("photos", caps) or not caps.get("loudnorm"):
+        raise SystemExit("Text review, vision review and licensed-audio rendering must all be configured.")
+    try:
+        with closing(sqlite3.connect(db.resolve().as_uri() + "?mode=rw", uri=True, timeout=5)) as conn:
+            conn.row_factory = sqlite3.Row
+            result = queue(conn, media, args.bundle, ai, reviewer, caps, datetime.now(timezone.utc))
+    except (AIError, DraftBlocked, render.RenderError) as exc:
+        raise SystemExit(str(exc)) from None
+    print(json.dumps(result, indent=2))
+
+
+if __name__ == "__main__":
+    main()
