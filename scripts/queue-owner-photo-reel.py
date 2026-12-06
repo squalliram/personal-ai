@@ -26,6 +26,7 @@ RULES = (
     "owner's exact opinions and a clear question. Do not expect home cooking or add unsupported claims."
 )
 LOCK = ".owner-photo-reel.lock"
+INTAKE_STATE = {"status": "pending", "scheduled_for": None, "hold": True}
 
 
 class DraftBlocked(RuntimeError):
@@ -114,10 +115,7 @@ def receipt(conn, media, draft_id):
     reel = json.loads(row["reel"] or "{}")
     if (
         row["kind"] != "reel"
-        or row["status"] != "pending"
-        or row["scheduled_for"] is not None
-        or row["decided_at"] is not None
-        or reel.get("hold") is not True
+        or reel.get("owner_photo_intake") != INTAKE_STATE
         or reel.get("render") != "done"
         or reel.get("image_review", {}).get("status") != "passed"
         or (row["review_score"] or 0) < drafts.PASS_SCORE
@@ -127,12 +125,13 @@ def receipt(conn, media, draft_id):
         or (media / draft_id).is_symlink()
         or (media / draft_id / render.OUT).is_symlink()
     ):
-        raise DraftBlocked("Existing draft is not a held, reviewed Reel with no slot; left untouched.")
+        raise DraftBlocked("Existing draft is not a verified owner-photo intake with a retained Reel; left untouched.")
     return {
         "draft_id": draft_id,
         "status": row["status"],
         "scheduled_for": row["scheduled_for"],
         "hold": reel["hold"],
+        "intake": reel["owner_photo_intake"],
         "video": str(media / draft_id / render.OUT),
         "music": reel["music"],
         "text_review_score": row["review_score"],
@@ -209,7 +208,11 @@ def queue(conn, media, bundle, ai, reviewer, caps, now):
             visual = image_review.frames(folder / reel["file"], reel["seconds"], reviewer, caps["ffmpeg"], render._run)
             if visual["status"] != "passed":
                 raise DraftBlocked(f"Rendered frame review: {visual['status']}.")
-            draft["reel"] = {**reel, "image_review": {"slides": checks, **visual}}
+            draft["reel"] = {
+                **reel,
+                "image_review": {"slides": checks, **visual},
+                "owner_photo_intake": INTAKE_STATE,
+            }
             folder.rename(final)
             try:
                 with conn:

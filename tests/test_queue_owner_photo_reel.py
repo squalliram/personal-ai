@@ -102,6 +102,30 @@ class OwnerPhotoReelTests(unittest.TestCase):
         self.assert_not_queued()
         self.text.assert_not_called()
 
+    def test_retry_preserves_the_intake_receipt_and_current_owner_decisions(self):
+        self.add_track()
+        queued = self.queue()
+        draft_id = queued["draft_id"]
+        held = {"status": "pending", "scheduled_for": None, "hold": True}
+        self.assertEqual(queued["intake"], held)
+
+        storage.hold_reel(self.conn, draft_id, False)
+        released = self.queue()
+        self.assertFalse(released["hold"])
+        self.assertEqual(released["intake"], held)
+
+        stamp = NOW.isoformat()
+        for decision in ("approved", "rejected"):
+            self.assertTrue(storage.decide_draft(self.conn, draft_id, decision, stamp))
+            replay = self.queue()
+            self.assertEqual(replay["status"], decision)
+            self.assertEqual(replay["scheduled_for"], stamp)
+            self.assertFalse(replay["hold"])
+            self.assertEqual(replay["intake"], held)
+            self.assertEqual(replay["video"], queued["video"])
+        self.encoder.assert_called_once()
+        self.text.assert_called_once()
+
     def test_failed_frame_review_does_not_create_a_draft(self):
         self.add_track()
         self.frames.return_value = {"status": "failed"}
