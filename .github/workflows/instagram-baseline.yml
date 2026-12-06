@@ -2,6 +2,11 @@ name: Instagram baseline
 
 on:
   workflow_dispatch:
+    inputs:
+      hashtag_research:
+        description: Sample public Reels instead of exporting account insights
+        type: boolean
+        default: false
   repository_dispatch:
     types: [instagram-baseline]
   pull_request:
@@ -32,9 +37,14 @@ jobs:
         env:
           INSTAGRAM_ACCESS_TOKEN: ${{ secrets.INSTAGRAM_ACCESS_TOKEN }}
           INSTAGRAM_USER_ID: ${{ secrets.INSTAGRAM_USER_ID }}
+          HASHTAG_RESEARCH: ${{ github.event_name == 'workflow_dispatch' && inputs.hashtag_research }}
         run: |
           umask 077
-          python scripts/instagram-baseline.py --output "$RUNNER_TEMP/instagram-baseline"
+          mode=()
+          if [[ "$HASHTAG_RESEARCH" == true ]]; then
+            mode=(--hashtag-research)
+          fi
+          python scripts/instagram-baseline.py --output "$RUNNER_TEMP/instagram-baseline" "${mode[@]}"
       - name: Encrypt baseline
         run: |
           set -euo pipefail

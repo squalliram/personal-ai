@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from instagram_agent.graph import GraphAPIError
 
@@ -49,6 +49,42 @@ class ConfigurationTests(unittest.TestCase):
         for token, user in [("", "123"), ("test", "invalid")]:
             with self.assertRaises(ValueError):
                 BASELINE.graph_client({"INSTAGRAM_ACCESS_TOKEN": token, "INSTAGRAM_USER_ID": user})
+
+
+class HashtagResearchTests(unittest.TestCase):
+    def test_get_only_probe_filters_deduplicates_and_ranks_reels(self):
+        now = datetime(2026, 7, 3, tzinfo=timezone.utc)
+        client = Mock(user_id="123", base_url="https://graph.facebook.com/v27.0/")
+        reel = media(media_type="VIDEO", permalink="https://www.instagram.com/reel/soup/", like_count=10)
+        popular = dict(reel, permalink="https://www.instagram.com/reel/traybake/", like_count=13, comments_count=2)
+        client.get.side_effect = [
+            {"data": [{"id": "42"}]},
+            {"data": [reel, popular, dict(reel, permalink="https://www.instagram.com/p/video/")]},
+            {
+                "data": [
+                    reel,
+                    dict(reel, permalink="https://www.instagram.com/reel/old/", timestamp="2026-06-01T00:00Z"),
+                ]
+            },
+        ]
+        with patch.object(BASELINE, "HASHTAGS", ("soupseason",)):
+            result = BASELINE.hashtag_research(client, now)
+        self.assertEqual(
+            [call.args[0] for call in client.get.call_args_list],
+            ["ig_hashtag_search", "42/top_media", "42/recent_media"],
+        )
+        client.post.assert_not_called()
+        self.assertEqual(result["tags_attempted"], 1)
+        self.assertEqual([post["visible_interactions"] for post in result["reels"]], [15, None])
+        self.assertEqual(len(result["reels"][1]["sources"]), 2)
+
+    def test_lookup_failure_stops_the_probe_without_spending_additional_tags(self):
+        client = Mock(user_id="123", base_url="https://graph.instagram.com/v27.0/")
+        client.get.side_effect = GraphAPIError("Graph API request failed (HTTP 400, code 100)")
+        result = BASELINE.hashtag_research(client, datetime(2026, 7, 3, tzinfo=timezone.utc))
+        client.get.assert_called_once()
+        self.assertEqual(result["errors"][0]["edge"], "lookup")
+        self.assertEqual(result["reels"], [])
 
 
 class SummaryTests(unittest.TestCase):

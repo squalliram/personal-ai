@@ -31,6 +31,21 @@ from instagram_agent.graph import (  # noqa: E402
 LONDON = ZoneInfo("Europe/London")
 COMMON_METRICS = ("reach", "views", "likes", "comments", "saved", "shares", "total_interactions")
 REEL_METRICS = ("ig_reels_avg_watch_time", "ig_reels_video_view_total_time")
+HASHTAGS = (
+    "cosyrecipes",
+    "ukhomecooking",
+    "weeknightdinners",
+    "onepotmeals",
+    "soupseason",
+    "homemadesoup",
+    "budgetmealsuk",
+    "budgetrecipes",
+    "winterbaking",
+    "easybakes",
+    "eastlondonfood",
+    "eastlondoncafes",
+)
+HASHTAG_FIELDS = "id,media_type,caption,like_count,comments_count,permalink,timestamp"
 POST_COLUMNS = (
     "id",
     "date",
@@ -364,12 +379,94 @@ def export(client, output, token, now=None):
         raise ValueError("Incomplete media history; partial export saved")
 
 
+def hashtag_research(client, now):
+    search = {"user_id": client.user_id}
+    since = now - timedelta(days=30)
+    posts, errors = {}, []
+    attempted = 0
+    for tag in HASHTAGS:
+        attempted += 1
+        try:
+            hits = client.get("ig_hashtag_search", search | {"q": tag}).get("data") or []
+        except GraphAPIError as exc:
+            errors.append({"tag": tag, "edge": "lookup", "error": str(exc)})
+            break
+        node_id = str(hits[0].get("id", "")) if hits else ""
+        if not re.fullmatch(r"[0-9]+", node_id):
+            continue
+        for edge in ("top_media", "recent_media"):
+            try:
+                page = client.get(f"{node_id}/{edge}", search | {"fields": HASHTAG_FIELDS, "limit": "50"})
+            except GraphAPIError as exc:
+                errors.append({"tag": tag, "edge": edge, "error": str(exc)})
+                continue
+            for row in page.get("data", []):
+                permalink = row.get("permalink") or ""
+                if row.get("media_type") != "VIDEO" or not re.fullmatch(
+                    r"https://(?:www\.)?instagram\.com/reels?/[A-Za-z0-9_-]+/?", permalink
+                ):
+                    continue
+                try:
+                    stamp = row["timestamp"]
+                    posted = (
+                        datetime.fromtimestamp(int(stamp), tz=timezone.utc)
+                        if str(stamp).isdigit()
+                        else datetime.fromisoformat(stamp)
+                    )
+                    if not since <= posted <= now:
+                        continue
+                except (KeyError, OSError, OverflowError, TypeError, ValueError):
+                    continue
+                shortcode = permalink.rstrip("/").rsplit("/", 1)[-1]
+                post = posts.setdefault(
+                    shortcode,
+                    {
+                        "permalink": f"https://www.instagram.com/reel/{shortcode}/",
+                        "timestamp": posted.isoformat(),
+                        "caption": row.get("caption"),
+                        "like_count": row.get("like_count"),
+                        "comments_count": row.get("comments_count"),
+                        "sources": [],
+                    },
+                )
+                post["sources"].append({"tag": tag, "edge": edge})
+    for post in posts.values():
+        counts = [post[key] for key in ("like_count", "comments_count")]
+        post["visible_interactions"] = sum(counts) if all(type(count) is int for count in counts) else None
+    return {
+        "captured_at": now.isoformat(),
+        "since": since.isoformat(),
+        "lookup_host": urlsplit(client.base_url).hostname,
+        "tags_attempted": attempted,
+        "errors": errors,
+        "reels": sorted(
+            posts.values(),
+            key=lambda post: (
+                post["visible_interactions"] if post["visible_interactions"] is not None else -1,
+                datetime.fromisoformat(post["timestamp"]),
+            ),
+            reverse=True,
+        ),
+    }
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--hashtag-research", action="store_true")
     args = parser.parse_args()
     try:
-        export(graph_client(os.environ), args.output, os.environ.get("INSTAGRAM_ACCESS_TOKEN", ""))
+        client = graph_client(os.environ)
+        token = os.environ["INSTAGRAM_ACCESS_TOKEN"]
+        if args.hashtag_research:
+            args.output.mkdir(parents=True)
+            result = hashtag_research(client, datetime.now(timezone.utc))
+            (args.output / "hashtags.json").write_text(
+                json.dumps(redact(result, token), indent=2) + "\n", encoding="utf-8"
+            )
+            print("Hashtag probe finished; see encrypted hashtags.json for coverage.")
+            return 0
+        export(client, args.output, token)
     except FileExistsError:
         print("Output directory must be empty; choose a new output directory.", file=sys.stderr)
         return 1
