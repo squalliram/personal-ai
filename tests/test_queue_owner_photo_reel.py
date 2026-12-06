@@ -1,6 +1,8 @@
+import fcntl
 import importlib.util
 import io
 import json
+import sys
 import tarfile
 import tempfile
 import unittest
@@ -62,7 +64,7 @@ class OwnerPhotoReelTests(unittest.TestCase):
     def score(ai, context, candidates, *, rules):
         candidates[0].update(review_score=84, review_notes="Accurate review")
 
-    def encode(self, conn, scratch, draft_id, reel, caps):
+    def encode(self, conn, scratch, draft_id, reel, caps, *, pass_fds):
         path = music.usable_file(conn, scratch, reel["music"]["track_id"])
         self.assertIsNotNone(path)
         (scratch / draft_id / "reel.mp4").write_bytes(b"test-video")
@@ -155,6 +157,28 @@ class OwnerPhotoReelTests(unittest.TestCase):
         self.assertTrue(Path(queued["video"]).is_file())
         self.encoder.assert_called_once()
 
+    def test_media_worker_inherits_the_queue_lock(self):
+        self.add_track()
+
+        def encode(*args, pass_fds):
+            self.assertEqual(len(pass_fds), 1)
+            job.render._run(
+                [
+                    sys.executable,
+                    "-c",
+                    "import os, sys; os.fstat(int(sys.argv[1]))",
+                    str(pass_fds[0]),
+                ],
+                pass_fds=pass_fds,
+            )
+            with (self.media / job.LOCK).open("r") as competing:
+                with self.assertRaises(BlockingIOError):
+                    fcntl.flock(competing, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return self.encode(*args, pass_fds=pass_fds)
+
+        self.encoder.side_effect = encode
+        self.assertEqual(self.queue()["status"], "pending")
+
     def test_failed_frame_review_does_not_create_a_draft(self):
         self.add_track()
         self.frames.return_value = {"status": "failed"}
@@ -180,7 +204,9 @@ class OwnerPhotoReelTests(unittest.TestCase):
 
         self.slides.side_effect = REVIEW_STILL
         self.frames.side_effect = REVIEW_FRAMES
-        self.start_patch(job.render, "_run", side_effect=lambda args: Path(args[-1]).write_bytes(b"\xff\xd8\xff"))
+        self.start_patch(
+            job.render, "_run", side_effect=lambda args, *, pass_fds: Path(args[-1]).write_bytes(b"\xff\xd8\xff")
+        )
         with self.assertRaisesRegex(job.DraftBlocked, "Rendered frame review: failed"):
             self.queue(reviewer=Reviewer())
         self.assertEqual(seen, ["generated slide photo"] * 4 + ["reel frame"] * 3)

@@ -312,7 +312,7 @@ def _beats(reel: dict) -> list[dict]:
     return beats
 
 
-def _run(argv: list[str]) -> None:
+def _run(argv: list[str], *, pass_fds: tuple[int, ...] = ()) -> None:
     try:
         result = subprocess.run(
             ["nice", "-n", str(NICE), *argv] if shutil.which("nice") else argv,
@@ -321,6 +321,7 @@ def _run(argv: list[str]) -> None:
             text=True,
             timeout=TIMEOUT,
             check=False,
+            pass_fds=pass_fds,
         )
     except subprocess.TimeoutExpired:
         raise RenderError(f"ffmpeg took over {TIMEOUT // 60} minutes") from None
@@ -330,7 +331,9 @@ def _run(argv: list[str]) -> None:
         raise RenderError(f"ffmpeg failed (exit {result.returncode})")
 
 
-def render(conn, media_dir: Path, draft_id: str, reel: dict, caps: dict | None = None) -> dict:
+def render(
+    conn, media_dir: Path, draft_id: str, reel: dict, caps: dict | None = None, *, pass_fds: tuple[int, ...] = ()
+) -> dict:
     """Render one draft's reel to <draft>/reel.mp4 and return the updated reel facts."""
     caps = caps or capabilities()
     if not can_render(reel.get("source", "clip"), caps):
@@ -348,8 +351,8 @@ def render(conn, media_dir: Path, draft_id: str, reel: dict, caps: dict | None =
     work.mkdir(mode=0o700)
     try:
         argv, seconds = command(draft_dir, reel, work, caps, track)
-        _run(argv)
-        facts, problems = video.check(work / OUT)
+        _run(argv, pass_fds=pass_fds)
+        facts, problems = video.check(work / OUT, pass_fds=pass_fds)
         if problems:
             raise RenderError("the rendered reel broke Instagram's rules: " + "; ".join(problems))
         os.replace(work / OUT, draft_dir / OUT)

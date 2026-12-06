@@ -13,6 +13,7 @@ import sys
 import tarfile
 from contextlib import closing
 from datetime import datetime, timezone
+from functools import partial
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from zipfile import BadZipFile, ZipFile
@@ -145,6 +146,7 @@ def queue(conn, media, bundle, now, *, runtime):
     spec, photos, draft_id = load_bundle(bundle)
     with (media / LOCK).open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
+        worker_fds = (lock.fileno(),)
         for stage in media.glob(f"{RENDER_STAGING_PREFIX}*"):
             suffix = stage.name.removeprefix(RENDER_STAGING_PREFIX)
             if re.fullmatch(r"[a-z0-9_]{8}", suffix) and not stage.is_symlink() and stage.is_dir():
@@ -210,8 +212,15 @@ def queue(conn, media, bundle, now, *, runtime):
                     "music": {k: track[k] for k in ("track_id", "title", "licence")} | {"mix": "replace"},
                 },
                 caps,
+                pass_fds=worker_fds,
             )
-            visual = image_review.frames(folder / reel["file"], reel["seconds"], reviewer, caps["ffmpeg"], render._run)
+            visual = image_review.frames(
+                folder / reel["file"],
+                reel["seconds"],
+                reviewer,
+                caps["ffmpeg"],
+                partial(render._run, pass_fds=worker_fds),
+            )
             if visual["status"] != "passed":
                 raise DraftBlocked(f"Rendered frame review: {visual['status']}.")
             draft["reel"] = {
