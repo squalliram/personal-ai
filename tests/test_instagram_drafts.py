@@ -14,7 +14,7 @@ from urllib.error import HTTPError
 
 from instagram_agent import cli, cron_install, drafts, image_review, storage
 from instagram_agent.cloudflare_client import CloudflareAI, CloudflareError
-from instagram_agent.openai_client import OpenAIClient, OpenAIError
+from instagram_agent.openai_client import AIJSONReplyError, OpenAIClient, OpenAIError
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 32
 MORNING = datetime(2026, 11, 12, 10, 0, tzinfo=timezone.utc)  # 10:00 London (GMT)
@@ -247,6 +247,19 @@ class DraftTests(unittest.TestCase):
         self.assertEqual((reel["source"], reel["photos"], reel["music"]["mix"]), ("photos", 4, "replace"))
         self.assertEqual(reel["music"]["track_id"], track["track_id"])
         self.assertIn("music_tracks", json.loads(pick.call_args.args[1]))
+        self.assertEqual(pick.call_args.kwargs["max_tokens"], 2048)
+        self.assertEqual(
+            json.loads(pick.call_args.args[1])["music_tracks"],
+            [{"track_id": track["track_id"], "title": "Cafe", "performance": {}}],
+        )
+
+    def test_prompt_json_is_compact_without_dropping_data(self):
+        payload = {"examples": [{"caption": "Café, São Paulo: lovely."}], "recent_topics": ["Flat white"]}
+        encoded = drafts._prompt_json(payload)
+        self.assertEqual(
+            encoded, '{"examples":[{"caption":"Café, São Paulo: lovely."}],"recent_topics":["Flat white"]}'
+        )
+        self.assertEqual(json.loads(encoded), payload)
 
     def test_textless_image_provider_gets_one_timed_beat_per_slide(self):
         ai = FakeAI([], [])
@@ -269,6 +282,29 @@ class DraftTests(unittest.TestCase):
                 drafts.render_and_store(self.conn, ai, [drafts.normalise(raw_draft("coffee"))], media, MORNING)
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM drafts").fetchone()[0], 0)
         self.assertEqual(list(media.iterdir()), [])
+
+    def test_truncated_music_reply_keeps_the_reviewed_draft_with_performance_based_music(self):
+        media = self.root / "drafts"
+        tracks = [
+            {"track_id": "a" * 16, "title": "One", "licence": "CC0", "performance": {}},
+            {"track_id": "b" * 16, "title": "Two", "licence": "CC0", "performance": {"24h": {"mean_views": 80}}},
+        ]
+        ai = FakeAI([], [])
+        client = OpenAIClient("sk-test-secret")
+        reply = {"choices": [{"finish_reason": "length", "message": {"content": '{"music_track":'}}]}
+        with (
+            patch.object(drafts.music, "for_reel", return_value=tracks),
+            patch.object(ai, "chat_json", side_effect=client.chat_json) as picker,
+            patch.object(client, "_post", return_value=reply),
+        ):
+            self.assertEqual(
+                drafts.render_and_store(self.conn, ai, [drafts.normalise(raw_draft("coffee"))], media, MORNING),
+                1,
+            )
+        picker.assert_called_once()
+        row = self.conn.execute("SELECT status, reel FROM drafts").fetchone()
+        self.assertEqual(row["status"], "pending")
+        self.assertEqual(json.loads(row["reel"])["music"]["track_id"], tracks[1]["track_id"])
 
     def test_decisions_remember_withdrawn_approval(self):
         draft = {**drafts.normalise(raw_draft("flat white")), "draft_id": "a" * 16, "hashtags": ["#coffee"]}
@@ -631,6 +667,41 @@ class OpenAIClientTests(unittest.TestCase):
         self.assertEqual(payload["output_format"], "jpeg")
         self.assertEqual((payload["size"], payload["quality"]), ("1024x1280", "medium"))
 
+    def test_json_cap_is_optional_for_openai(self):
+        client = OpenAIClient("sk-test-secret")
+        reply = {"choices": [{"message": {"content": '{"music_track":"123"}'}}]}
+        with patch.object(client, "_post", return_value=reply) as post:
+            self.assertEqual(client.chat_json("s", "u", max_tokens=2048), {"music_track": "123"})
+            self.assertEqual(post.call_args.args[1]["max_completion_tokens"], 2048)
+            client.chat_json("s", "u")
+            self.assertNotIn("max_completion_tokens", post.call_args.args[1])
+
+    def test_logs_openai_usage_and_cached_tokens_without_content(self):
+        reply = {
+            "choices": [{"message": {"content": "private answer"}}],
+            "usage": {
+                "prompt_tokens": 2000,
+                "completion_tokens": 10,
+                "prompt_tokens_details": {"cached_tokens": 1024, "extra": "private detail"},
+            },
+        }
+        with (
+            patch("instagram_agent.openai_client.urlopen", return_value=io.BytesIO(json.dumps(reply).encode())),
+            patch.dict("os.environ", {"JARVIS_AI_USAGE_LOG": "1"}),
+            patch("sys.stderr", new_callable=io.StringIO) as output,
+        ):
+            self.assertEqual(OpenAIClient("sk-test-secret").chat_text("s", "private question"), "private answer")
+        self.assertEqual(
+            json.loads(output.getvalue().removeprefix("jarvis_ai_usage ")),
+            {
+                "provider": "openai",
+                "operation": "chat",
+                "prompt_tokens": 2000,
+                "completion_tokens": 10,
+                "cached_prompt_tokens": 1024,
+            },
+        )
+
     def test_images_reject_png_instead_of_passing_it_to_publisher(self):
         client = OpenAIClient("sk-test-secret")
         png = b"\x89PNG\r\n\x1a\n" + b"0" * 16
@@ -663,8 +734,32 @@ class CloudflareClientTests(unittest.TestCase):
         with patch(
             "instagram_agent.cloudflare_client.urlopen", return_value=self.reply({"result": {"response": "no"}})
         ):
-            with self.assertRaises(CloudflareError):
+            with self.assertRaises(CloudflareError) as caught:
                 self.client().chat_json("s", "u")
+            self.assertIsInstance(caught.exception, AIJSONReplyError)
+
+    def test_logs_only_numeric_workers_usage_when_enabled_and_sends_the_json_cap(self):
+        body = {
+            "result": {
+                "response": {"music_track": "123"},
+                "usage": {"prompt_tokens": 50, "completion_tokens": "private text", "total_tokens": True},
+            }
+        }
+        for enabled in ("0", "1"):
+            with (
+                patch("instagram_agent.cloudflare_client.urlopen", return_value=self.reply(body)) as call,
+                patch.dict("os.environ", {"JARVIS_AI_USAGE_LOG": enabled}),
+                patch("sys.stderr", new_callable=io.StringIO) as output,
+            ):
+                self.assertEqual(self.client().chat_json("s", "u", max_tokens=2048), {"music_track": "123"})
+            self.assertEqual(json.loads(call.call_args.args[0].data)["max_tokens"], 2048)
+            if enabled == "1":
+                self.assertEqual(
+                    json.loads(output.getvalue().removeprefix("jarvis_ai_usage ")),
+                    {"provider": "cloudflare", "operation": "chat", "prompt_tokens": 50},
+                )
+            else:
+                self.assertEqual(output.getvalue(), "")
 
     def test_flux_2_images_use_multipart_and_keep_their_format(self):
         jpeg = b"\xff\xd8\xff" + b"0" * 16

@@ -17,7 +17,7 @@ from pathlib import Path
 
 from . import analysis, clips, image_review, learnings, music, render, storage, uploads, video
 from .analysis import LONDON
-from .openai_client import AIError, image_extension
+from .openai_client import AIError, AIJSONReplyError, image_extension
 from .pillar_config import PILLARS
 
 CATEGORIES = ("food", "coffee", "restaurant")
@@ -26,6 +26,7 @@ MAX_HASHTAGS = 20
 MAX_CAPTION = 2200
 PASS_SCORE = 70
 MAX_ROUNDS = 3
+MUSIC_REPLY_TOKENS = 2048
 READY_BY = time(12, 0)
 RECENT_DAYS = 14
 TOPIC_STOPWORDS = frozenset("a an and at by for from how in is it its my of on or the this to vs with your".split())
@@ -59,7 +60,7 @@ DISH_TYPES = frozenset(
 E_WORDS = frozenset("brioche brownie cookie ganache pie quiche smoothie veggie".split())
 FALLBACK_HOURS = (18, 12, 20)
 DRAFT_ID_RE = re.compile(r"[0-9a-f]{16}")
-AI = typing.Any  # OpenAIClient or CloudflareAI: chat_json(system, user, images=...) -> dict, image(prompt) -> bytes
+AI = typing.Any  # OpenAIClient or CloudflareAI
 PHOTOS_SHOWN = 4  # thumbnails the Create agent sees per upload
 RULE_SKILLS = ("ig-carousel", "ig-caption", "ig-human")
 NO_PEOPLE = "Only food, drinks, venues, interiors or table settings. Absolutely no people or body parts of any kind: no faces, hands, arms, bodies, silhouettes or reflections of people."
@@ -356,9 +357,17 @@ def _prompt(system: str, rules: str, voice: str) -> str:
     return "\n\n".join(sections)
 
 
+def _prompt_json(payload: dict) -> str:
+    return json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+
+
+def _music_candidates(tracks: list[dict]) -> list[dict]:
+    return [{k: track[k] for k in ("track_id", "title", "performance") if k in track} for track in tracks]
+
+
 def create(ai: AI, ctx: dict, count: int, feedback: list[str], *, rules: str, voice: str) -> list[dict]:
     payload = {**ctx, "feedback_on_weak_drafts": feedback}
-    reply = ai.chat_json(_prompt(CREATE.format(count=count), rules, voice), json.dumps(payload, ensure_ascii=False))
+    reply = ai.chat_json(_prompt(CREATE.format(count=count), rules, voice), _prompt_json(payload))
     found = [normalise(raw) for raw in reply.get("drafts", [])] if isinstance(reply.get("drafts"), list) else []
     return [d for d in found if d][:count]
 
@@ -377,7 +386,7 @@ def tag(ai: AI, ctx: dict, drafts: list[dict]) -> None:
             {k: draft[k] for k in ("topic", "category", "caption")} | {"format": fmt, "growth_findings": findings}
         )
     payload = {"trending_hashtags": ctx["trending_hashtags"], "drafts": tagged}
-    reply = ai.chat_json(_prompt(TAGS, "", ""), json.dumps(payload, ensure_ascii=False))
+    reply = ai.chat_json(_prompt(TAGS, "", ""), _prompt_json(payload))
     lists = reply.get("hashtags") if isinstance(reply.get("hashtags"), list) else []
     for draft, tags in zip(drafts, lists + [[]] * len(drafts), strict=False):
         draft["hashtags"] = clean_hashtags(tags, draft["caption"])
@@ -396,7 +405,7 @@ def review(ai: AI, ctx: dict, drafts: list[dict], *, rules: str) -> None:
             for d in drafts
         ],
     }
-    reply = ai.chat_json(_prompt(REVIEW, rules, ""), json.dumps(payload, ensure_ascii=False))
+    reply = ai.chat_json(_prompt(REVIEW, rules, ""), _prompt_json(payload))
     reviews = reply.get("reviews") if isinstance(reply.get("reviews"), list) else []
     for draft, result in zip(drafts, reviews + [{}] * len(drafts), strict=False):
         score = result.get("score") if isinstance(result, dict) else None
@@ -536,8 +545,8 @@ def generate_from_upload(
             "feedback_on_weak_drafts": feedback,
         }
         if picked and picked.get("pick") == "agents":
-            payload["music_tracks"] = [{k: t[k] for k in ("track_id", "title", "performance")} for t in tracks]
-        raw = _ask_with_photos(ai, system, json.dumps(payload, ensure_ascii=False), shown)
+            payload["music_tracks"] = _music_candidates(tracks)
+        raw = _ask_with_photos(ai, system, _prompt_json(payload), shown)
         draft = normalise_reel_draft(raw, seconds)
         if draft is None and isinstance(raw, dict) and isinstance(raw.get("photos"), list):
             draft = normalise_photo_draft(raw, upload["photos"])
@@ -642,8 +651,8 @@ def generate_from_clip(
             "feedback_on_weak_drafts": feedback,
         }
         if picked and picked.get("pick") == "agents":
-            payload["music_tracks"] = [{k: t[k] for k in ("track_id", "title", "performance")} for t in tracks]
-        raw = ai.chat_json(system, json.dumps(payload, ensure_ascii=False))
+            payload["music_tracks"] = _music_candidates(tracks)
+        raw = ai.chat_json(system, _prompt_json(payload))
         draft = normalise_reel_draft(raw, seconds)
         if draft and rendered:
             extra = {"source": "clip", "trim": _trim(raw, seconds), "audio": bool(facts.get("audio_codec"))}
@@ -899,10 +908,20 @@ def render_and_store(
             tracks = music.for_reel(conn, media_dir) if verdict["status"] == "passed" else []
             selected = {}
             if tracks:
-                selected = ai.chat_json(
-                    _prompt(PICK_MUSIC, "", ""),
-                    json.dumps({"topic": draft["topic"], "caption": draft["caption"], "music_tracks": tracks}),
-                )
+                try:
+                    selected = ai.chat_json(
+                        _prompt(PICK_MUSIC + ' Reply with JSON only: {"music_track":"<track_id>"}', "", ""),
+                        _prompt_json(
+                            {
+                                "topic": draft["topic"],
+                                "caption": draft["caption"],
+                                "music_tracks": _music_candidates(tracks),
+                            }
+                        ),
+                        max_tokens=MUSIC_REPLY_TOKENS,
+                    )
+                except AIJSONReplyError:
+                    pass
             draft = _with_render(
                 draft,
                 selected,

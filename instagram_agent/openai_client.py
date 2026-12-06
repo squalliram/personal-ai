@@ -9,6 +9,8 @@ from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+from . import ai_usage
+
 API_BASE = "https://api.openai.com/v1/"
 TEXT_MODEL = "gpt-5-mini"
 IMAGE_MODEL = "gpt-image-2.5-flare"
@@ -21,6 +23,14 @@ class AIError(RuntimeError):
 
 
 class OpenAIError(AIError):
+    pass
+
+
+class AIJSONReplyError(AIError):
+    """The provider returned a response, but its chat reply was not a JSON object."""
+
+
+class OpenAIJSONReplyError(OpenAIError, AIJSONReplyError):
     pass
 
 
@@ -80,7 +90,9 @@ class OpenAIClient:
         for attempt in range(self.retries + 1):
             try:
                 with urlopen(Request(API_BASE + path, body, headers), timeout=self.timeout) as response:
-                    return json.loads(response.read().decode("utf-8"))
+                    reply = json.loads(response.read().decode("utf-8"))
+                ai_usage.record("openai", "chat" if path == "chat/completions" else "image", reply)
+                return reply
             except HTTPError as exc:
                 code = _error_code(exc)
                 if code in NO_RETRY_CODES or not (exc.code == 429 or 500 <= exc.code < 600) or attempt == self.retries:
@@ -91,7 +103,9 @@ class OpenAIClient:
             time.sleep(min(30, 5 * 2**attempt))
         raise AssertionError("unreachable")
 
-    def chat_json(self, system: str, user: str, *, images: list[bytes] = ()) -> dict[str, Any]:
+    def chat_json(
+        self, system: str, user: str, *, images: list[bytes] = (), max_tokens: int | None = None
+    ) -> dict[str, Any]:
         """A JSON reply; `images` are JPEGs the model looks at alongside the user message."""
         content: Any = user
         if images:
@@ -104,14 +118,15 @@ class OpenAIClient:
                 "model": self.text_model,
                 "messages": [{"role": "system", "content": system}, {"role": "user", "content": content}],
                 "response_format": {"type": "json_object"},
+                **({"max_completion_tokens": max_tokens} if max_tokens is not None else {}),
             },
         )
         try:
             parsed = json.loads(reply["choices"][0]["message"]["content"])
         except (KeyError, IndexError, TypeError, json.JSONDecodeError):
-            raise OpenAIError("OpenAI returned no JSON reply") from None
+            raise OpenAIJSONReplyError("OpenAI returned no JSON reply") from None
         if not isinstance(parsed, dict):
-            raise OpenAIError("OpenAI returned no JSON reply")
+            raise OpenAIJSONReplyError("OpenAI returned no JSON reply")
         return parsed
 
     def chat_text(self, system: str, user: str, *, max_tokens: int = 2000) -> str:
