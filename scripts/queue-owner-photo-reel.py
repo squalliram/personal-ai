@@ -81,6 +81,8 @@ def load_bundle(bundle):
         or "#" in spec["caption"]
     ):
         raise DraftBlocked("Provide the Reel caption and up to five separate hashtags.")
+    if len(spec["caption"]) + 2 + len(" ".join(tags)) > drafts.MAX_CAPTION:
+        raise DraftBlocked(f"Caption and hashtags exceed {drafts.MAX_CAPTION} characters.")
     if (
         not isinstance(beats, list)
         or not 4 <= len(beats) <= 6

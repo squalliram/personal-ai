@@ -113,6 +113,19 @@ class OwnerPhotoReelTests(unittest.TestCase):
             self.queue()
         self.assert_not_queued()
 
+    def test_caption_limit_counts_separator_and_hashtags_before_review(self):
+        maximum_caption = job.drafts.MAX_CAPTION - len("\n\n" + " ".join(self.manifest["hashtags"]))
+        self.manifest["caption"] = "x" * maximum_caption
+        self.write_manifest()
+        self.assertEqual(job.load_bundle(self.bundle)[0]["caption"], self.manifest["caption"])
+
+        self.manifest["caption"] += "x"
+        self.write_manifest()
+        with self.assertRaisesRegex(job.DraftBlocked, "Caption and hashtags exceed 2200"):
+            self.queue()
+        self.text.assert_not_called()
+        self.assert_not_queued()
+
     def test_private_bundle_allows_only_named_draft_files(self):
         wire = self.bundle.parent / "input.zip"
         unpacked = self.bundle.parent / "unpacked"
