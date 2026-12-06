@@ -306,6 +306,7 @@ class OwnerPhotoReelTests(unittest.TestCase):
         private = "private provider response"
         cases = [
             (job.DraftBlocked(private), 85),
+            *((job.DraftBlocked(private, status=status), status) for status in (80, 81, 82, 84)),
             (job.AIError(private), 82),
             (job.render.RenderError(private), 83),
             (RuntimeError(private), 86),
@@ -329,4 +330,39 @@ class OwnerPhotoReelTests(unittest.TestCase):
                     job.main()
                 self.assertEqual(raised.exception.code, status)
             self.assertEqual(stdout.getvalue(), "")
+            self.assertEqual(stderr.getvalue(), "")
+
+    def test_artifact_setup_manifest_and_write_failures_are_silent(self):
+        root = self.temp_dir()
+        db = root / "data/instagram.sqlite3"
+        output = io.BytesIO()
+        with (
+            patch.object(sys, "argv", [str(SCRIPT), "--artifact", str(self.bundle)]),
+            patch.object(job, "Path", side_effect=lambda path: root / path),
+            patch.object(job.sqlite3, "connect"),
+            patch.object(job.os, "umask"),
+            patch.object(sys, "stdout", io.TextIOWrapper(output, encoding="utf-8")) as stdout,
+            patch.object(sys, "stderr", new_callable=io.StringIO) as stderr,
+        ):
+            with self.assertRaises(SystemExit) as setup:
+                job.main()
+            self.assertEqual(setup.exception.code, 80)
+
+            (root / "data/instagram/drafts").mkdir(parents=True)
+            db.touch()
+            (self.bundle / "draft.json").write_text('{"owner_note": "private incomplete JSON"', encoding="utf-8")
+            with self.assertRaises(SystemExit) as manifest:
+                job.main()
+            self.assertEqual(manifest.exception.code, 85)
+
+            with (
+                patch.object(job, "queue", return_value={}),
+                patch.object(job, "write_artifact", side_effect=OSError("private preview path")) as writer,
+                self.assertRaises(SystemExit) as artifact,
+            ):
+                job.main()
+            self.assertEqual(artifact.exception.code, 84)
+            writer.assert_called_once_with({}, output)
+            stdout.flush()
+            self.assertEqual(output.getvalue(), b"")
             self.assertEqual(stderr.getvalue(), "")

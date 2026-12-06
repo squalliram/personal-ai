@@ -157,7 +157,8 @@ test("remote command reaps abandoned plaintext while holding a staging lock", as
   fs.mkdirSync(stage, { recursive: true });
   fs.writeFileSync(path.join(stage, "stale.zip"), "abandoned input");
   fs.mkdirSync(path.join(app, "scripts"), { recursive: true });
-  fs.writeFileSync(path.join(app, "scripts/find-python.sh"), "PYTHON=/bin/sh\n");
+  fs.writeFileSync(path.join(app, "scripts/find-python.sh"),
+    'if [ "${FAIL_PYTHON_SETUP:-}" = "1" ]; then exit 1; fi\nPYTHON=/bin/sh\n');
   fs.writeFileSync(path.join(app, "queue-owner-photo-reel.py"), [
     "set -eu",
     'test ! -e "$TMPDIR/stale.zip"',
@@ -204,6 +205,15 @@ test("remote command reaps abandoned plaintext while holding a staging lock", as
   assert.equal(unavailable.error, undefined);
   assert.equal(unavailable.status, 71);
   fs.rmdirSync(path.join(root, "lock"));
+  const noPython = runLocal("/bin/sh", ["-c", remote], {
+    ...shell, env: { ...shell.env, FAIL_PYTHON_SETUP: "1" }, input: archive,
+  });
+  assert.equal(noPython.error, undefined);
+  assert.equal(noPython.status, 70);
+  assert.deepEqual(fs.readdirSync(root), ["lock"]);
+
+  fs.mkdirSync(stage);
+  fs.writeFileSync(path.join(stage, "stale.zip"), "abandoned input");
   execFileSync("/bin/sh", ["-c", remote], { ...shell, input: archive });
   assert.deepEqual(fs.readdirSync(root), ["lock"]);
   assert.equal(status(), before);

@@ -70,15 +70,16 @@ cd '${app}' || exit 70
 test "\$(git rev-parse ${runtimeObjects("HEAD").join(" ")})" = '${runtime}' || exit 70
 git diff --quiet HEAD -- ${HOST_PATHS.join(" ")} || exit 70
 command -v timeout >/dev/null && command -v flock >/dev/null || exit 70
-trap 'exit 70' EXIT
-. ./scripts/find-python.sh
-trap - EXIT
 staging=\${HOME:?}/.owner-photo-transfer
 test ! -L "\$staging" && mkdir -p "\$staging" && chmod 700 "\$staging" || exit 71
 { exec 9>&8; } 8>"\$staging/lock" || exit 71
 flock -x -w 30 9 || exit 71
 stage=\$staging/request
-rm -rf -- "\$stage" && mkdir "\$stage" || exit 71
+rm -rf -- "\$stage" || exit 71
+trap 'exit 70' EXIT
+. ./scripts/find-python.sh
+trap - EXIT
+mkdir "\$stage" || exit 71
 trap 'rm -rf -- "\$stage"' EXIT
 tar -xf - -C "\$stage" || exit 72
 TMPDIR="\$stage" PYTHONPATH="\$PWD\${PYTHONPATH:+:\$PYTHONPATH}" "\$PYTHON" "\$stage/queue-owner-photo-reel.py" --archive --artifact "\$stage/input.zip"`;
