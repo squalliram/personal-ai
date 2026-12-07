@@ -245,6 +245,72 @@ print(json.dumps(result))
     return result
 
 
+def owner_photo_publication(checkout):
+    path = checkout / "data/instagram.sqlite3"
+    if not path.is_file() or path.is_symlink():
+        return {"database": "missing"}
+    try:
+        with closing(sqlite3.connect(path.absolute().as_uri() + "?mode=ro", uri=True, timeout=1)) as conn:
+            conn.row_factory = sqlite3.Row
+            row = conn.execute(
+                "SELECT status, scheduled_for, decided_at, media_id, reel FROM drafts WHERE draft_id=?",
+                (OWNER_DRAFT,),
+            ).fetchone()
+            result = {
+                "database": "readable",
+                "draft_id": OWNER_DRAFT,
+                "publisher": [
+                    dict(row)
+                    for row in conn.execute("SELECT value, updated_at FROM publisher_state WHERE key='auto_publish'")
+                ],
+            }
+            if row is None:
+                return {**result, "present": False}
+            result.update(present=True, **{k: row[k] for k in ("status", "scheduled_for", "decided_at", "media_id")})
+            result["publish_runs"] = [
+                dict(item)
+                for item in conn.execute(
+                    "SELECT started_at, outcome, media_id, error FROM publish_runs "
+                    "WHERE draft_id=? ORDER BY id DESC LIMIT 10",
+                    (OWNER_DRAFT,),
+                )
+            ]
+            story = json.loads(row["reel"] or "{}").get("story") or {}
+            result["story"] = {
+                k: story.get(k) for k in ("state", "media_id", "permalink", "started_at", "reason", "error")
+            }
+            result["reel_post"] = [
+                dict(item)
+                for item in conn.execute("SELECT posted_at, permalink FROM posts WHERE media_id=?", (row["media_id"],))
+            ]
+            result["reel_metrics"] = [
+                dict(item)
+                for item in conn.execute(
+                    "SELECT captured_on, reach, views, likes, comments, saved, shares, avg_watch_ms "
+                    "FROM post_metrics WHERE media_id=? ORDER BY captured_on DESC LIMIT 1",
+                    (row["media_id"],),
+                )
+            ]
+            result["story_insights"] = [
+                dict(item)
+                for item in conn.execute(
+                    "SELECT posted_at, permalink, captured_at, metrics FROM story_insights WHERE media_id=?",
+                    (story.get("media_id"),),
+                )
+            ]
+            result["checkpoints"] = [
+                dict(item)
+                for item in conn.execute(
+                    "SELECT media_id, checkpoint, captured_at, reach, views, likes, comments, saved, shares, avg_watch_ms "
+                    "FROM post_reports WHERE media_id IN (?,?) ORDER BY captured_at",
+                    (row["media_id"], story.get("media_id")),
+                )
+            ]
+            return result
+    except sqlite3.Error as exc:
+        return {"database": "unavailable", "error": str(exc)}
+
+
 def main():
     checkout = Path(sys.argv[1])
     app = checkout.parent / "command-centre-app"
@@ -278,7 +344,7 @@ def main():
         "selector_command_centre_registered": None,
         "app_diagnostics": app_diagnostics(app),
         "ai_usage": ai_usage_summary(checkout / "data/jarvis_ai_usage.sqlite3"),
-        "instagram_state": owner_photo_state(checkout),
+        "instagram_state": owner_photo_publication(checkout),
     }
     uapi = shutil.which("uapi") or (
         "/usr/local/cpanel/bin/uapi" if Path("/usr/local/cpanel/bin/uapi").is_file() else None

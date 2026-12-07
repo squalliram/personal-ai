@@ -17,6 +17,8 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
+      - name: Install age
+        run: sudo apt-get install -y age
       - name: Inspect hosting without changing it
         env:
           CPANEL_SSH_HOST: ${{ secrets.CPANEL_SSH_HOST }}
@@ -38,4 +40,12 @@ jobs:
             -o BatchMode=yes -o StrictHostKeyChecking=yes \
             -o ConnectTimeout=20 -p "${CPANEL_SSH_PORT:-22}" \
             "$CPANEL_SSH_USERNAME@$CPANEL_SSH_HOST" \
-            "python3 - '$CPANEL_APP_PATH'" < deploy/command-centre/probe_host.py
+            "python3 - '$CPANEL_APP_PATH'" < deploy/command-centre/probe_host.py |
+            age -r age1ry79v2lep9e8me0ppdmuhueaevehhrl3vaqfc0fqltrah44evawq6mzwrs \
+              -o "$RUNNER_TEMP/los-mochis-publication.json.age"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: los-mochis-publication
+          path: ${{ runner.temp }}/los-mochis-publication.json.age
+          if-no-files-found: error
+          retention-days: 3
