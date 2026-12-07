@@ -311,6 +311,53 @@ def owner_photo_publication(checkout):
         return {"database": "unavailable", "error": str(exc)}
 
 
+def published_graph_readback(checkout, publication):
+    reel = publication.get("media_id")
+    if publication.get("status") != "published" or not isinstance(reel, str) or not reel.isdigit():
+        return None
+    story = publication["story"]
+    story_id = story.get("media_id")
+    story_id = story_id if story["state"] == "published" and isinstance(story_id, str) and story_id.isdigit() else ""
+    probe = """
+import json, os, sys
+from pathlib import Path
+from instagram_agent.cli import graph_client
+from instagram_agent.graph import GraphAPIError, REEL_METRICS
+from octopus_energy.cli import load_env
+
+result = {}
+try:
+    client = graph_client({**load_env(Path(".env")), **os.environ}, timeout=5, retries=0)
+    result["reel"] = client.get(sys.argv[1], {"fields": "id,media_product_type,timestamp,permalink,like_count,comments_count"})
+    result["reel_metrics"] = client.media_insights(sys.argv[1], REEL_METRICS)
+    if sys.argv[2]:
+        result["story_metrics"] = client.media_insights(sys.argv[2], "views,reach,replies,shares,total_interactions")
+except (GraphAPIError, KeyError, ValueError) as exc:
+    result["read_error"] = str(exc) if isinstance(exc, GraphAPIError) else "invalid_graph_configuration"
+print(json.dumps(result))
+"""
+    try:
+        check = subprocess.run(
+            [
+                "sh",
+                "-ec",
+                '. ./scripts/find-python.sh; PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$PWD" "$PYTHON" - "$@"',
+                "readback",
+                reel,
+                story_id,
+            ],
+            cwd=str(checkout),
+            input=probe,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            universal_newlines=True,
+            timeout=25,
+        )
+        return json.loads(check.stdout) if check.returncode == 0 else {"read_error": "graph_probe_failed"}
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        return {"read_error": "graph_probe_unavailable"}
+
+
 def main():
     checkout = Path(sys.argv[1])
     app = checkout.parent / "command-centre-app"
@@ -346,6 +393,7 @@ def main():
         "ai_usage": ai_usage_summary(checkout / "data/jarvis_ai_usage.sqlite3"),
         "instagram_state": owner_photo_publication(checkout),
     }
+    report["instagram_state"]["graph_readback"] = published_graph_readback(checkout, report["instagram_state"])
     uapi = shutil.which("uapi") or (
         "/usr/local/cpanel/bin/uapi" if Path("/usr/local/cpanel/bin/uapi").is_file() else None
     )
