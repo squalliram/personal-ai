@@ -787,11 +787,9 @@ def publish_slots(conn, now: datetime, count: int) -> list[str]:
     """The best London hours from analytics, from noon today (or now if later) onwards."""
     local = now.astimezone(LONDON)
     earliest = max(local, datetime.combine(local.date(), READY_BY, LONDON))
-    audience = [
-        hour
-        for hour in analysis.best_hours(conn, top=max(count, 3), now=now)
-        if storage.PEAK_FROM <= hour < storage.PEAK_UNTIL
-    ] or list(FALLBACK_HOURS)
+    ranked = analysis.best_hours(conn, top=24, now=now)
+    peak = [hour for hour in ranked if storage.PEAK_FROM <= hour < storage.PEAK_UNTIL]
+    audience = peak[: max(count, 3)] or list(FALLBACK_HOURS)
     measured = [hour for hour in learnings.growth_hours(conn, now) if time(hour) >= earliest.time()]
     hours = list(dict.fromkeys(measured + audience))
     slots = []

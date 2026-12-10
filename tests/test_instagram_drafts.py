@@ -199,6 +199,9 @@ class DraftTests(unittest.TestCase):
             ["2026-11-12T19:00+00:00", "2026-11-12T13:00+00:00", "2026-11-13T19:00+00:00"],
         )  # 08:00 is outside the UK peak window, so it is never a slot
         self.conn.execute("DELETE FROM audience_hours")
+        storage.replace_audience_hours(self.conn, {7: 900, 8: 800, 9: 700, 22: 600, 14: 100}, "now")
+        self.assertEqual(drafts.publish_slots(self.conn, MORNING, 1), ["2026-11-12T14:00+00:00"])  # ranked 5th
+        self.conn.execute("DELETE FROM audience_hours")
         storage.replace_audience_hours(self.conn, {19: 500}, "now")
         self.assertEqual(
             drafts.publish_slots(self.conn, MORNING, 3),
