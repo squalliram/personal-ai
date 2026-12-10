@@ -134,7 +134,9 @@ class PublishTests(PublishCase):
         self.assertEqual(self.tick(FakeGraph(), monday), "published 0, failed 0")
         storage.decide_draft(self.conn, reel, "approved", (monday + timedelta(hours=1)).isoformat())
         self.assertEqual(self.tick(FakeGraph(), monday + timedelta(hours=1)), "published 0, failed 0")
-        self.assertEqual(self.first_post(monday + timedelta(hours=2)).astimezone(LONDON).hour, 16)  # not 00:30
+        self.assertEqual(
+            self.first_post(monday + timedelta(hours=2)), datetime(2026, 11, 18, 16, tzinfo=LONDON)
+        )  # not 00:30
 
     def test_a_deferred_launch_with_a_publication_counts_as_series_day_one(self):
         monday = (DUE + timedelta(days=4)).replace(hour=20)
@@ -293,7 +295,9 @@ class PublishTests(PublishCase):
         self.assertEqual(self.tick(FakeGraph(), friday), "published 0, failed 0")
         storage.decide_draft(self.conn, reel, "approved", (friday + timedelta(hours=1)).isoformat())
         self.assertEqual(self.tick(FakeGraph(), friday + timedelta(hours=1)), "published 0, failed 0")
-        self.assertEqual(self.first_post(friday + timedelta(hours=2)).astimezone(LONDON).hour, 16)  # never overnight
+        self.assertEqual(
+            self.first_post(friday + timedelta(hours=2)), datetime(2026, 11, 16, 16, tzinfo=LONDON)
+        )  # never overnight
 
     def test_recipe_series_enforces_posting_days_and_one_reel_story_pair_per_day(self):
         self.add()
