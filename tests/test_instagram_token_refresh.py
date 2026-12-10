@@ -339,6 +339,7 @@ class DailyRefreshIntegrationTests(unittest.TestCase):
                 patch.object(cli, "daily", return_value="skipped") as draft,
                 patch.object(cli.render, "render_due"),
                 patch.object(cli.publish, "tick", return_value="publish_off") as publish,
+                patch.object(cli, "_watch_posts", return_value="watch off"),
                 patch.object(cli, "_post_reports", return_value="reports_off") as reports,
                 redirect_stdout(io.StringIO()),
             ):

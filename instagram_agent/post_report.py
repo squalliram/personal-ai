@@ -478,7 +478,8 @@ def discover(conn: sqlite3.Connection, client: GraphClient, now: datetime) -> st
             best = None  # the draft whose caption agrees with the post's for longest; the newest on a tie
             for draft in conn.execute(
                 "SELECT draft_id, caption, created_at FROM drafts WHERE kind='reel' AND status IN ('pending','approved') "
-                "AND media_id IS NULL AND NOT EXISTS (SELECT 1 FROM publish_runs r WHERE r.draft_id=drafts.draft_id) "
+                "AND media_id IS NULL AND NOT EXISTS (SELECT 1 FROM publish_runs r WHERE r.draft_id=drafts.draft_id "
+                "AND r.outcome IN ('started','published')) "
                 "ORDER BY created_at DESC"
             ).fetchall():
                 made, full = parse_time(draft["created_at"]), _caption_key(draft["caption"])
@@ -490,7 +491,7 @@ def discover(conn: sqlite3.Connection, client: GraphClient, now: datetime) -> st
                 conn.execute(
                     "UPDATE drafts SET status='published', media_id=?, decided_at=COALESCE(decided_at, ?) "
                     "WHERE draft_id=? AND status IN ('pending','approved') AND NOT EXISTS "
-                    "(SELECT 1 FROM publish_runs r WHERE r.draft_id=drafts.draft_id)",
+                    "(SELECT 1 FROM publish_runs r WHERE r.draft_id=drafts.draft_id AND r.outcome IN ('started','published'))",
                     (item["id"], stamp, best[1]),
                 )
     return f"app posts {found}"
@@ -517,6 +518,10 @@ def pulses(conn: sqlite3.Connection, client: GraphClient, env: dict, now: dateti
             rows = [dict(row) for row in earlier]
             text = _pulse_summary(post["topic"], name, at, values, rows)
             link = safe_link(media.get("permalink")) or command_centre_link(env, "instagram")
+            key = f"instagram-pulse:{post['media_id']}:{name}"
+            if notify("instagram", "info", text, link, key=key, env=env, now=now) is None:
+                continue  # not stored: taken again, and the note retried under the same key, on the next tick
+            sent += 1
             with conn:
                 conn.execute(
                     f"INSERT OR IGNORE INTO post_pulses(media_id,checkpoint,captured_at,{','.join(PULSE_METRICS)}) "
@@ -528,9 +533,6 @@ def pulses(conn: sqlite3.Connection, client: GraphClient, env: dict, now: dateti
                         *(values.get(m) for m in PULSE_METRICS),
                     ),
                 )
-            key = f"instagram-pulse:{post['media_id']}:{name}"
-            if notify("instagram", "info", text, link, key=key, env=env, now=now) is not None:
-                sent += 1
     return f"pulses {sent}"
 
 

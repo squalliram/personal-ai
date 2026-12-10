@@ -602,7 +602,10 @@ def main(argv: list[str] | None = None) -> int:
                     _notify_visual_review(conn, env, _now())
                     content_plan.notify_scripts(conn, env, _now())
                     watched = _watch_posts(conn, env, _now())  # first, so a reel posted from the app isn't posted again
-                    published = publish.tick(conn, env, args.media, _now())
+                    if watched.startswith("watch failed"):
+                        published = "publish skipped: couldn't check for reels posted from the app"
+                    else:
+                        published = publish.tick(conn, env, args.media, _now())
                     reports = _post_reports(conn, env, _now())
                     followers = _capture_followers(conn, env, _now())
                     weekly_performance.tick(conn, env, _now())

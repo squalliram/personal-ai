@@ -183,6 +183,17 @@ class AppPostTests(unittest.TestCase):
         )
         self.assertEqual(status, {"1" * 16: "published", "2" * 16: "pending"})
 
+    def test_a_draft_whose_api_attempt_failed_before_posting_still_links(self):
+        draft = self.conn.execute("SELECT draft_id FROM drafts WHERE kind='reel'").fetchone()[0]
+        with self.conn:
+            self.conn.execute(
+                "INSERT INTO publish_runs(draft_id,started_at,outcome,error) VALUES(?,?,'failed','upload')",
+                (draft, "2026-12-11T15:00:00+00:00"),
+            )
+        post_report.discover(self.conn, AppGraph([reel("100", "Cold night menu, sorted!\nThree bowls. #food")]), POSTED)
+        row = self.conn.execute("SELECT status, media_id FROM drafts WHERE draft_id=?", (draft,)).fetchone()
+        self.assertEqual(tuple(row), ("published", "100"))
+
     def test_pulses_report_each_new_reel_once_at_two_and_six_hours(self):
         graph = AppGraph([reel("100", "Cold night menu, sorted!\nThree bowls.")])
         post_report.discover(self.conn, graph, POSTED + timedelta(minutes=30))
@@ -227,7 +238,7 @@ class AppVideoRouteTests(unittest.TestCase):
             self.root, permission_ceiling=Permission.READ, instagram_db=self.root / "instagram.sqlite3",
             instagram_media=self.media,
         )  # fmt: skip
-        self.client = Client(make_app(settings, clock=Clock()))
+        self.client = Client(make_app(settings, clock=Clock(POSTED.timestamp())))
         self.client.login()
 
     def get(self, draft=DRAFT):
@@ -246,7 +257,9 @@ class AppVideoRouteTests(unittest.TestCase):
         self.assertIn(self.get("zz").status, (400, 404))
 
     def test_needs_a_session(self):
-        anonymous = Client(make_app(make_settings(self.root, instagram_media=self.media)))
+        anonymous = Client(
+            make_app(make_settings(self.root, instagram_media=self.media), clock=Clock(POSTED.timestamp()))
+        )
         self.assertEqual(anonymous.request("GET", "/api/v1/instagram/app-video", query=f"draft={DRAFT}").status, 401)
 
     def test_symlinked_video_is_not_served(self):
