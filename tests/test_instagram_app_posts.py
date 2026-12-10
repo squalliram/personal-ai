@@ -59,6 +59,11 @@ class ApprovedSlotTests(unittest.TestCase):
         late = storage.approved_slot("2026-12-10T19:00+00:00", "2026-12-10T22:30:00+00:00")
         self.assertEqual(late, "2026-12-11T19:00+00:00")  # the slot's own peak hour, the next day
         self.assertEqual(storage.approved_slot(None, "2026-12-11T11:15:00+00:00"), "2026-12-11T16:00+00:00")
+        self.assertEqual(storage.approved_slot(None, "2026-12-11T20:45:00+00:00"), "2026-12-12T16:00+00:00")
+        made = "2026-12-11T19:45:00+00:00"  # the veto hour runs to 20:45, too close to the 21:00 close
+        self.assertEqual(storage.approved_slot(None, "2026-12-11T20:00:00+00:00", made), "2026-12-12T16:00+00:00")
+        early = "2026-12-11T14:30:00+00:00"
+        self.assertEqual(storage.approved_slot(None, "2026-12-11T15:00:00+00:00", early), "2026-12-11T15:00:00+00:00")
         self.assertEqual(storage.approved_slot(None, "t1"), "t1")
 
 
