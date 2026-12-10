@@ -127,18 +127,20 @@ class AppPostTests(unittest.TestCase):
     def test_app_posted_reel_is_linked_to_its_draft_and_tracked(self):
         graph = AppGraph(
             [
-                reel("100", "Cold night menu, sorted!\nPosted from the app #food"),
+                reel("100", "Cold night menu, sorted!\nThree bowls. #food #cosy"),
                 reel("200", "Something else entirely"),
+                reel("250", "Cold night menu, sorted.\nThree bowls.", at=POSTED - timedelta(days=1)),  # before the draft
+                reel("260", "Cold night menu, sorted.\nA different reel."),  # same opening line only
                 reel("300", "Ours, posted by the API"),
                 reel("400", "Old reel", at=POSTED - timedelta(days=30)),
                 reel("500", "A photo", product="FEED"),
             ]
         )
-        self.assertEqual(post_report.discover(self.conn, graph, POSTED + timedelta(hours=1)), "app posts 2")
+        self.assertEqual(post_report.discover(self.conn, graph, POSTED + timedelta(hours=1)), "app posts 4")
         row = self.conn.execute("SELECT status, media_id FROM drafts WHERE draft_id=?", (DRAFT,)).fetchone()
         self.assertEqual(tuple(row), ("published", "100"))
         flagged = [r[0] for r in self.conn.execute("SELECT media_id FROM posts WHERE app_posted=1 ORDER BY 1")]
-        self.assertEqual(flagged, ["100", "200"])
+        self.assertEqual(flagged, ["100", "200", "250", "260"])
         tracked = {r["media_id"]: (r["draft_id"], r["topic"]) for r in post_report.published(self.conn)}
         self.assertEqual(tracked["100"], (DRAFT, "Cold night menu"))
         self.assertEqual(tracked["200"], (None, "Reel posted from the app"))
@@ -147,7 +149,7 @@ class AppPostTests(unittest.TestCase):
         self.assertEqual(post_report.discover(self.conn, graph, POSTED + timedelta(hours=2)), "app posts 0")
 
     def test_pulses_report_each_new_reel_once_at_two_and_six_hours(self):
-        graph = AppGraph([reel("100", "Cold night menu, sorted!")])
+        graph = AppGraph([reel("100", "Cold night menu, sorted!\nThree bowls.")])
         post_report.discover(self.conn, graph, POSTED + timedelta(minutes=30))
         self.assertEqual(post_report.pulses(self.conn, graph, self.env, POSTED + timedelta(hours=1)), "pulses 0")
         self.assertEqual(post_report.pulses(self.conn, graph, self.env, POSTED + timedelta(hours=2)), "pulses 1")

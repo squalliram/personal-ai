@@ -442,9 +442,9 @@ def tick(conn, env: dict, now: datetime | None = None, client: GraphClient | Non
 
 
 def _caption_key(caption) -> str:
-    """The caption's first line, lower-cased letters and digits only: how an app post is matched to its draft."""
-    first = str(caption or "").strip().split("\n")[0]
-    return re.sub(r"[^a-z0-9]+", "", first.lower())[:60]
+    """The caption without hashtags, lower-cased letters and digits only: how an app post is matched to its draft."""
+    text = re.sub(r"#\w+", "", str(caption or "").lower())
+    return re.sub(r"[^a-z0-9]+", "", text)[:400]
 
 
 def discover(conn: sqlite3.Connection, client: GraphClient, now: datetime) -> str:
@@ -473,11 +473,12 @@ def discover(conn: sqlite3.Connection, client: GraphClient, now: datetime) -> st
             if not key or conn.execute("SELECT 1 FROM drafts WHERE media_id=?", (item["id"],)).fetchone():
                 continue
             for draft in conn.execute(
-                "SELECT draft_id, caption FROM drafts WHERE kind='reel' AND status IN ('pending','approved') "
+                "SELECT draft_id, caption, created_at FROM drafts WHERE kind='reel' AND status IN ('pending','approved') "
                 "AND media_id IS NULL AND NOT EXISTS (SELECT 1 FROM publish_runs r WHERE r.draft_id=drafts.draft_id) "
                 "ORDER BY created_at DESC"
             ).fetchall():
-                if _caption_key(draft["caption"]) == key:
+                made = parse_time(draft["created_at"])
+                if made and made <= posted and _caption_key(draft["caption"]) == key:
                     conn.execute(
                         "UPDATE drafts SET status='published', media_id=?, decided_at=COALESCE(decided_at, ?) "
                         "WHERE draft_id=? AND status IN ('pending','approved') AND NOT EXISTS "
