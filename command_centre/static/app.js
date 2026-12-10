@@ -2010,7 +2010,9 @@
     } else if (draft.status === "pending") {
       children.push(muted("Approving or rejecting needs RECOMMEND permission."));
     } else if (draft.status === "approved" && !auto) {
-      children.push(muted(draft.kind === "reel" && draft.reel && draft.reel.source === "photos"
+      children.push(muted(draft.kind === "reel" && draft.reel && draft.reel.app_video
+        ? "Approved, but automatic posting is off. Post the made reel yourself with a trending sound below."
+        : draft.kind === "reel" && draft.reel && draft.reel.source === "photos"
         ? "Approved, but automatic posting is off. Download the slides to assemble a reel manually, or switch automatic posting on to publish the made reel and Story."
         : draft.kind === "reel"
         ? "Approved. Post it yourself: share your original clip as a reel, add the on-screen text above in Instagram's editor and copy the caption."
