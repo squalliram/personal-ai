@@ -7,10 +7,11 @@ import glob
 import json
 import re
 import shutil
+import sqlite3
 import stat
 import subprocess
 import sys
-from datetime import datetime, timezone
+from contextlib import closing
 from pathlib import Path
 
 
@@ -93,15 +94,56 @@ def app_diagnostics(app):
     return result
 
 
-def instagram_tick_started_at(checkout):
-    lock = checkout / "data" / "instagram" / "drafts" / ".daily.lock"
+def ai_usage_summary(path):
+    """Only fixed labels and aggregate counts are safe in public Actions logs."""
+    if path.is_symlink() or not path.is_file():
+        return {"status": "not_recorded"}
     try:
-        metadata = lock.lstat()
-    except OSError:
-        return None
-    if not stat.S_ISREG(metadata.st_mode):
-        return None
-    return datetime.fromtimestamp(metadata.st_mtime, timezone.utc).isoformat(timespec="seconds")
+        with closing(sqlite3.connect(path.absolute().as_uri() + "?mode=ro", uri=True, timeout=1)) as db:
+            db.row_factory = sqlite3.Row
+            summary = {}
+            for days in (7, 30):
+                rows = db.execute(
+                    "SELECT caller,provider,COUNT(*) AS calls_with_usage,SUM(prompt_tokens) AS prompt_tokens,"
+                    "SUM(completion_tokens) AS completion_tokens,SUM(total_tokens) AS total_tokens,"
+                    "COUNT(total_tokens) AS calls_with_total,SUM(cached_prompt_tokens) AS cached_prompt_tokens FROM usage "
+                    "WHERE recorded_at >= CAST(strftime('%s','now') AS INTEGER) - ? "
+                    "AND caller IN ('instagram','assistant') AND provider IN ('cloudflare','openai') "
+                    "GROUP BY caller,provider ORDER BY caller,provider",
+                    (days * 86400,),
+                ).fetchall()
+                summary[str(days)] = [dict(row) for row in rows]
+            return {"status": "available", "days": summary}
+    except sqlite3.Error:
+        return {"status": "unavailable"}
+
+
+def instagram_plan(checkout):
+    """Read-only: upcoming slots, draft states, audience hours and music library size. No captions or values."""
+    path = checkout / "data/instagram.sqlite3"
+    if path.is_symlink() or not path.is_file():
+        return {"database": "missing"}
+    try:
+        with closing(sqlite3.connect(path.absolute().as_uri() + "?mode=ro", uri=True, timeout=2)) as db:
+            db.row_factory = sqlite3.Row
+            q = lambda sql: [dict(r) for r in db.execute(sql).fetchall()]
+            out = {}
+            out["plan"] = q("SELECT id,week,pillar,slot,status FROM content_plan WHERE slot >= date('now','-3 day') ORDER BY slot")
+            out["drafts"] = q(
+                "SELECT substr(draft_id,1,4) AS d,created_on,created_at,scheduled_for,decided_at,status,kind,plan_id,"
+                "json_extract(reel,'$.source') AS source,json_extract(reel,'$.render') AS render,"
+                "json_extract(reel,'$.music.title') AS music,json_extract(reel,'$.hold') AS hold,"
+                "json_extract(reel,'$.image_review.status') AS review,media_id IS NOT NULL AS has_media "
+                "FROM drafts WHERE created_on >= date('now','-12 day') ORDER BY created_at"
+            )
+            out["audience_hours"] = q("SELECT * FROM audience_hours ORDER BY 1")
+            out["music"] = q("SELECT title,licence,source FROM music")
+            out["followers"] = q("SELECT captured_on,followers FROM account_followers ORDER BY captured_on DESC LIMIT 10")
+            out["reports"] = q("SELECT substr(media_id,-4) AS m,checkpoint,format,posted_at,reach,views,likes,shares,saved,follows FROM post_reports ORDER BY posted_at DESC LIMIT 12")
+            out["runs"] = q("SELECT substr(draft_id,1,4) AS d,started_at,outcome FROM publish_runs ORDER BY started_at DESC LIMIT 10")
+            return out
+    except sqlite3.Error as exc:
+        return {"database": "unavailable", "error": type(exc).__name__ + ": " + str(exc)[:200]}
 
 
 def main():
@@ -129,7 +171,6 @@ def main():
         "app_directory_exists": app.is_dir(),
         "entrypoint_exists": (app / "passenger_wsgi.py").is_file(),
         "energy_database_exists": (checkout / "data/octopus_energy.sqlite3").is_file(),
-        "instagram_tick_started_at": instagram_tick_started_at(checkout),
         "passenger_registry": "unavailable",
         "command_centre_registered": None,
         "selector_registry": "unavailable",
@@ -137,6 +178,8 @@ def main():
         "selector_python312_enabled": None,
         "selector_command_centre_registered": None,
         "app_diagnostics": app_diagnostics(app),
+        "ai_usage": ai_usage_summary(checkout / "data/jarvis_ai_usage.sqlite3"),
+        "instagram_plan": instagram_plan(checkout),
     }
     uapi = shutil.which("uapi") or (
         "/usr/local/cpanel/bin/uapi" if Path("/usr/local/cpanel/bin/uapi").is_file() else None
