@@ -321,6 +321,7 @@ class CommandCentreApp:
                 self.instagram_calendar_advance, Permission.RECOMMEND, csrf=True
             ),
             ("GET", "/api/v1/instagram/slide"): Route(self.instagram_slide, Permission.READ),
+            ("GET", "/api/v1/instagram/app-video"): Route(self.instagram_app_video, Permission.READ),
             ("POST", "/api/v1/instagram/decision"): Route(self.instagram_decision, Permission.RECOMMEND, csrf=True),
             ("POST", "/api/v1/instagram/hold"): Route(self.instagram_hold, Permission.RECOMMEND, csrf=True),
             ("POST", "/api/v1/instagram/uploads"): Route(self.instagram_upload, Permission.RECOMMEND, csrf=True),
@@ -1540,6 +1541,25 @@ class CommandCentreApp:
             with os.fdopen(fd, "rb") as stream:
                 if stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
                     return 200, (stream.read(), content_type), []
+        return _error(404, "not_found")
+
+    def instagram_app_video(self, request: Request) -> Result:
+        """A rendered reel without library music, for posting from the Instagram app with a trending sound."""
+        draft = request.query("draft") or ""
+        if not sources.DRAFT_ID.fullmatch(draft):
+            return _error(400, "invalid_parameters")
+        media = self.settings.instagram_media
+        if media is None or media.is_symlink() or (media / draft).is_symlink():
+            return _error(404, "not_found")
+        for name in ("app.mp4", "reel.mp4"):
+            try:
+                fd = os.open(media / draft / name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            except OSError:
+                continue
+            with os.fdopen(fd, "rb") as stream:
+                if stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+                    headers = [("Content-Disposition", f'inline; filename="instafoodielove-{draft}.mp4"')]
+                    return 200, (stream.read(), "video/mp4"), headers
         return _error(404, "not_found")
 
     def instagram_hold(self, request: Request) -> Result:

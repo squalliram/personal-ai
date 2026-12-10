@@ -22,6 +22,7 @@ from instagram_agent import learnings as instagram_learnings
 from instagram_agent import music as instagram_music
 from instagram_agent import publish as instagram_publish
 from instagram_agent import render as instagram_render
+from instagram_agent import trending_audio as instagram_trending_audio
 from octopus_energy.mcp_server import RefreshRequiredError, dispatch
 from octopus_energy.refresh import validate_status
 
@@ -678,7 +679,7 @@ def instagram_drafts(settings: Settings, limit: int = 30, now: datetime | None =
                 "hashtags": (row["hashtags"] or "").split(),
                 "posts_at": _posts_at(row),
                 "kind": draft_kind,
-                "reel": _reel(reel) if draft_kind == "reel" else None,
+                "reel": _reel(reel, now) if draft_kind == "reel" else None,
                 "will_post": instagram_publish.will_post(
                     row["status"], row["review_score"], instagram_publish.held(row)
                 )
@@ -703,7 +704,7 @@ def instagram_drafts(settings: Settings, limit: int = 30, now: datetime | None =
     return result
 
 
-def _reel(reel) -> dict:
+def _reel(reel, now: datetime) -> dict:
     """The reel's script for the draft card: hook, timed on-screen text and cover moment."""
     reel = reel if isinstance(reel, dict) else {}
     beats = reel.get("on_screen") if isinstance(reel.get("on_screen"), list) else []
@@ -726,7 +727,21 @@ def _reel(reel) -> dict:
         "image_review": reel.get("image_review") if isinstance(reel.get("image_review"), dict) else None,
         "trim": {"in": number(trim.get("in")), "out": number(trim.get("out"))} if isinstance(trim, dict) else None,
         "music": {k: str(song.get(k, "")) for k in ("title", "licence", "mix")} if isinstance(song, dict) else None,
+        "app_video": reel.get("render") == "done" and reel.get("app_file") in ("reel.mp4", "app.mp4"),
+        "app_sound": {k: str(sound.get(k, "")) for k in ("title", "artist", "trend", "source", "seen_on")}
+        if _fresh_sound(sound := reel.get("app_sound"), now)
+        else None,
     }
+
+
+def _fresh_sound(sound, now: datetime) -> bool:
+    """A suggested sound still within the trend list's age limit, so a draft left waiting stops suggesting it."""
+    try:
+        seen = datetime.strptime(str(sound["seen_on"]), "%Y-%m-%d").date()
+    except (TypeError, KeyError, ValueError):
+        return False
+    today = now.astimezone(LONDON).date()
+    return today - instagram_trending_audio.MAX_AGE <= seen <= today
 
 
 def _clips(conn) -> tuple[list[dict], dict[str, str]]:

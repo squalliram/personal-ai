@@ -113,22 +113,27 @@ class CommandTests(unittest.TestCase):
         self.assertNotIn("fade=t=in", graph)
         self.assertIn("alpha='max(0.15,min(1,(t-0)/0.25))'", graph)
 
-    def test_missing_xfade_dips_each_segment_to_black_without_shortening(self):
+    def test_missing_xfade_layers_crossfades_and_slides_without_black_or_shortening(self):
         for photos in (1, 2, 6):
             with self.subTest(photos=photos):
                 argv, seconds = render.command(self.dir, photo_reel(photos=photos), self.work, CAPS, None)
                 graph = argv[argv.index("-filter_complex") + 1]
                 count = render.photo_segments(photos)
                 self.assertEqual(seconds, count * 3)
-                self.assertEqual(graph.count("fade=t=in:st=0:d=0.2"), count - 1)
-                self.assertEqual(graph.count("fade=t=out:st=2.8:d=0.2"), count - 1)
-                segments = [part for part in graph.split(";") if "zoompan=" in part]
-                self.assertNotIn("fade=t=in", segments[0])
-                self.assertIn("fade=t=out", segments[0])
-                self.assertNotIn("fade=t=out", segments[-1])
-                self.assertIn("fade=t=in", segments[-1])
-                self.assertIn(f"concat=n={count}", graph)
+                self.assertIn(f"color=c=black:s=1080x1920:r=30:d={count * 3.0}", graph)
+                self.assertEqual(graph.count("eof_action=pass"), count)
+                self.assertNotIn("fade=t=out", graph)
                 self.assertNotIn("xfade=", graph)
+                self.assertNotIn("concat=", graph)
+                segments = [part for part in graph.split(";") if "zoompan=" in part]
+                self.assertNotIn("format=yuva420p", segments[0])
+                for n in range(1, count):
+                    self.assertIn(f"setpts=PTS-STARTPTS+{n * 3.0}/TB[v{n}]", graph)
+                    entry = render.TRANSITIONS[(n - 1) % 3]
+                    self.assertEqual("fade=t=in:st=0:d=0.35:alpha=1" in segments[n], entry == "fade")
+                if count >= 4:
+                    self.assertIn("overlay=x='main_w*pow(1-min(max((t-6.0)/0.35,0),1),3)':y=0", graph)
+                    self.assertIn("overlay=x=0:y='main_h*pow(1-min(max((t-9.0)/0.35,0),1),3)'", graph)
 
     def test_only_explicit_ai_cover_framing_crops_photos(self):
         for framing, cropped in ((None, False), ("cover", True)):
@@ -149,7 +154,7 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(seconds, 9.0)
         graph = argv[argv.index("-filter_complex") + 1]
         self.assertEqual(graph.count("zoompan="), 3)
-        self.assertIn("concat=n=3:v=1:a=0", graph)
+        self.assertIn("[canvas][v0]overlay=x=0:y=0", graph)
         self.assertIn("s=1080x1920", graph)
         self.assertEqual(graph.count("drawtext="), 3)  # the hook wraps to two lines
         self.assertIn("expansion=none", graph)
@@ -282,10 +287,7 @@ class RealRenderTests(Case):
                 ]
             )
             self.assertEqual(len(rgb), 3)
-            if hard_cuts:
-                self.assertGreater(max(rgb), 150)
-            else:
-                self.assertLess(max(rgb), 30)
+            self.assertGreater(max(rgb), 150)  # a photo, never a black frame, at the cut or transition
 
     def test_default_photo_music_is_baked_into_the_reusable_reel_file(self):
         audio = io.BytesIO()
@@ -305,6 +307,11 @@ class RealRenderTests(Case):
         facts, problems = video.check(self.media / draft_id / "reel.mp4")
         self.assertEqual(problems, [])
         self.assertEqual(facts["audio_codec"], "aac")
+        self.assertEqual(reel["app_file"], "app.mp4")
+        facts, problems = video.check(self.media / draft_id / "app.mp4")
+        self.assertEqual(problems, [])
+        self.assertIsNone(facts.get("audio_codec"))
+        self.assertEqual(facts["width"], 1080)
 
     def test_renders_a_reel_that_meets_meta_spec(self):
         folder = self.media / "d1"
@@ -314,6 +321,8 @@ class RealRenderTests(Case):
         for text_caps in (caps, {**caps, "drawtext": False}):
             reel = render.render(self.conn, self.media, "d1", photo_reel(photos=1, seconds=7.0), text_caps)
             self.assertEqual((reel["render"], reel["file"], reel["seconds"]), ("done", "reel.mp4", 9.0))
+            self.assertEqual(reel["app_file"], "reel.mp4")  # no library music, so the same file posts from the app
+            self.assertFalse((folder / "app.mp4").exists())
             facts, problems = video.check(folder / "reel.mp4")
             self.assertEqual(problems, [])
             self.assertEqual((facts["width"], facts["height"]), (1080, 1920))

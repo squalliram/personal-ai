@@ -21,14 +21,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from . import image_review, music, video
+from . import image_review, music, trending_audio, video
 from .host_probe import find_tool
 
 WIDTH, HEIGHT, FPS = 1080, 1920, 30
 PHOTO_SECONDS, MIN_TOTAL, MAX_TOTAL = 3.0, 7.0, 30.0
 ZOOM = 0.14
 TRANSITION = 0.35
-FADE = 0.2
 TRANSITIONS = ("fade", "slideleft", "smoothup")
 TIMEOUT = 600
 NICE = 10
@@ -38,6 +37,7 @@ FONT = Path(__file__).with_name("assets") / "Poppins-Bold.ttf"
 SAFE_PATH = re.compile(r"[A-Za-z0-9_./-]+")
 LOCK = ".render.lock"
 OUT = "reel.mp4"
+APP_OUT = "app.mp4"
 TEXT = re.compile(r"[^\x20-\x7e\u00a0-\u024f\u2010-\u2027\u20ac\u2122]")  # what the bundled font draws
 MUSIC_UNDER = 0.3
 LOUDNESS = "loudnorm=I=-14:TP=-1.5:LRA=11"
@@ -180,6 +180,23 @@ def _frame(label_in: str, label_out: str, *, cover: bool = False) -> str:
     )
 
 
+def _transition(index: int) -> str:
+    return TRANSITIONS[(index - 1) % len(TRANSITIONS)]
+
+
+def _slide_in(index: int, start: float) -> str:
+    """Where photo `index` sits as it enters over the previous one: a crossfade stays put, a slide eases in
+    from the right or from below (cubic ease-out), so the frame is never black between photos."""
+    if index == 0 or _transition(index) == "fade":
+        return "x=0:y=0"
+    rest = f"pow(1-min(max((t-{start})/{TRANSITION},0),1),3)"
+    return (
+        f"x='main_w*{rest}':y=0:eval=frame"
+        if _transition(index) == "slideleft"
+        else f"x=0:y='main_h*{rest}':eval=frame"
+    )
+
+
 def _ken_burns(index: int, seconds: float) -> str:
     """Slow zoom in on even photos and out on odd ones, drifting a little sideways, without zoompan's jitter."""
     frames = max(int(round(seconds * FPS)), 1)
@@ -224,6 +241,7 @@ def command(draft_dir: Path, reel: dict, work: Path, caps: dict, track: Path | N
         count = photo_segments(photos)
         each = photo_seconds(photos)
         transitions = not hard_cuts and bool(caps.get("xfade"))
+        layered = not hard_cuts and not transitions
         for n in range(count):
             number = n % photos + 1
             image = draft_dir / f"slide-{number}.jpg"
@@ -231,25 +249,31 @@ def command(draft_dir: Path, reel: dict, work: Path, caps: dict, track: Path | N
                 image = draft_dir / f"slide-{number}.png"
             _safe(image)
             inputs += ["-i", str(image)]
-            length = each + (TRANSITION if transitions and n < count - 1 else 0)
-            fade = ""
-            if not transitions and not hard_cuts:
-                if n > 0:
-                    fade += f",fade=t=in:st=0:d={FADE}"
-                if n < count - 1:
-                    fade += f",fade=t=out:st={each - FADE}:d={FADE}"
+            length = each + (TRANSITION if (transitions or layered) and n < count - 1 else 0)
+            enter = ""
+            if layered and n > 0:
+                enter = ",format=yuva420p" + (
+                    f",fade=t=in:st=0:d={TRANSITION}:alpha=1" if _transition(n) == "fade" else ""
+                )
             graph.append(
                 _frame(f"{n}:v", f"p{n}", cover=reel.get("framing") == "cover")
                 + _ken_burns(n, length)
-                + fade
-                + f",settb=AVTB,setpts=PTS-STARTPTS[v{n}]"
+                + enter
+                + f",settb=AVTB,setpts=PTS-STARTPTS{f'+{n * each}/TB' if layered and n else ''}[v{n}]"
             )
-        if transitions:
+        if layered:
+            graph.append(f"color=c=black:s={WIDTH}x{HEIGHT}:r={FPS}:d={round(each * count, 2)},settb=AVTB[canvas]")
+            previous = "canvas"
+            for n in range(count):
+                label = "base" if n == count - 1 else f"o{n}"
+                graph.append(f"[{previous}][v{n}]overlay={_slide_in(n, n * each)}:eof_action=pass[{label}]")
+                previous = label
+        elif transitions:
             previous = "v0"
             for n in range(1, count):
                 label = "base" if n == count - 1 else f"x{n}"
                 graph.append(
-                    f"[{previous}][v{n}]xfade=transition={TRANSITIONS[(n - 1) % len(TRANSITIONS)]}:duration={TRANSITION}:offset={n * each}[{label}]"
+                    f"[{previous}][v{n}]xfade=transition={_transition(n)}:duration={TRANSITION}:offset={n * each}[{label}]"
                 )
                 previous = label
         else:
@@ -361,11 +385,33 @@ def render(
         if problems:
             raise RenderError("the rendered reel broke Instagram's rules: " + "; ".join(problems))
         os.replace(work / OUT, draft_dir / OUT)
+        app_file = OUT
+        if track is not None:
+            _app_version(draft_dir, reel, work, caps, pass_fds=pass_fds)
+            app_file = APP_OUT
     finally:
         shutil.rmtree(work, ignore_errors=True)
     start = (reel.get("trim") or {}).get("in", 0) if reel.get("source") != "photos" else 0
     cover = min(max(int(reel.get("cover_ms", 0)) - int(start * 1000), 0), max(int(seconds * 1000) - 100, 0))
-    return {**reel, "file": OUT, "render": "done", "seconds": seconds, "cover_ms": cover, "bytes": facts["bytes"]}
+    done = {"file": OUT, "app_file": app_file, "render": "done", "seconds": seconds, "cover_ms": cover}
+    return {**reel, **done, "bytes": facts["bytes"]}
+
+
+def _app_version(draft_dir: Path, reel: dict, work: Path, caps: dict, *, pass_fds: tuple[int, ...] = ()) -> None:
+    """The same reel without the library music, for the owner to post from the Instagram app with an in-app
+    trending sound. Photo reels (and clips whose audio the music replaced) keep only the video stream; a clip
+    with music under its own audio is rendered again with just its own audio."""
+    if reel.get("source") == "photos" or (reel.get("music") or {}).get("mix") == "replace":
+        argv = [caps["ffmpeg"], "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i", str(draft_dir / OUT)]
+        argv += ["-map", "0:v:0", "-c:v", "copy", "-an", "-movflags", "+faststart", str(work / APP_OUT)]
+    else:
+        argv, _ = command(draft_dir, reel, work, caps, None)
+        argv[-1] = str(work / APP_OUT)
+    _run(argv, pass_fds=pass_fds)
+    _, problems = video.check(work / APP_OUT, pass_fds=pass_fds)
+    if problems:
+        raise RenderError("the music-free reel broke Instagram's rules: " + "; ".join(problems))
+    os.replace(work / APP_OUT, draft_dir / APP_OUT)
 
 
 def slot_after_render(row, now: datetime) -> str | None:
@@ -394,7 +440,7 @@ def render_due(
         except BlockingIOError:
             return "render busy"
         rows = conn.execute(
-            "SELECT draft_id, topic, reel, scheduled_for, created_at FROM drafts "
+            "SELECT draft_id, topic, category, caption, reel, scheduled_for, created_at FROM drafts "
             "WHERE kind='reel' AND status IN ('pending','approved') "
             "ORDER BY scheduled_for"
         ).fetchall()
@@ -409,6 +455,11 @@ def render_due(
             try:
                 if reel.get("render") == "pending":
                     reel = render(conn, media_dir, row["draft_id"], reel)
+                    sound = trending_audio.pick(
+                        " ".join(str(row[k] or "") for k in ("category", "topic", "caption")),
+                        now or datetime.now(timezone.utc),
+                    )
+                    reel["app_sound"] = sound
                 if needs_review:
                     path = media_dir / row["draft_id"] / reel["file"]
                     if reel["file"] not in ("reel.mp4", "reel.mov") or path.is_symlink() or path.parent.is_symlink():

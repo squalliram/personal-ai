@@ -11,6 +11,7 @@ from urllib.error import HTTPError
 
 import notifications
 from instagram_agent import cli, content_plan, env_install, publish, recipe_series, storage
+from instagram_agent.analysis import LONDON
 from instagram_agent.graph import GraphAPIError, GraphClient
 
 JPEG = b"\xff\xd8\xff" + b"1" * 32
@@ -90,6 +91,14 @@ class PublishCase(unittest.TestCase):
     def tick(self, graph, now=DUE):
         return publish.tick(self.conn, self.env, self.media, now, graph, check=self.check, sleep=lambda s: None)
 
+    def first_post(self, start):
+        """Tick every 15 minutes for up to four days; when the reel first published."""
+        for step in range(4 * 96):
+            now = start + timedelta(minutes=15 * step)
+            if self.tick(FakeGraph(), now) == "published 1, failed 0":
+                return now
+        self.fail("never published")
+
     def status(self, draft_id="a" * 16):
         return self.conn.execute("SELECT status, media_id FROM drafts WHERE draft_id=?", (draft_id,)).fetchone()
 
@@ -125,7 +134,9 @@ class PublishTests(PublishCase):
         self.assertEqual(self.tick(FakeGraph(), monday), "published 0, failed 0")
         storage.decide_draft(self.conn, reel, "approved", (monday + timedelta(hours=1)).isoformat())
         self.assertEqual(self.tick(FakeGraph(), monday + timedelta(hours=1)), "published 0, failed 0")
-        self.assertEqual(self.tick(FakeGraph(), monday + timedelta(days=1, hours=1)), "published 1, failed 0")
+        self.assertEqual(
+            self.first_post(monday + timedelta(hours=2)), datetime(2026, 11, 18, 16, tzinfo=LONDON)
+        )  # not 00:30
 
     def test_a_deferred_launch_with_a_publication_counts_as_series_day_one(self):
         monday = (DUE + timedelta(days=4)).replace(hour=20)
@@ -284,7 +295,9 @@ class PublishTests(PublishCase):
         self.assertEqual(self.tick(FakeGraph(), friday), "published 0, failed 0")
         storage.decide_draft(self.conn, reel, "approved", (friday + timedelta(hours=1)).isoformat())
         self.assertEqual(self.tick(FakeGraph(), friday + timedelta(hours=1)), "published 0, failed 0")
-        self.assertEqual(self.tick(FakeGraph(), friday + timedelta(days=2, hours=1)), "published 1, failed 0")
+        self.assertEqual(
+            self.first_post(friday + timedelta(hours=2)), datetime(2026, 11, 16, 16, tzinfo=LONDON)
+        )  # never overnight
 
     def test_recipe_series_enforces_posting_days_and_one_reel_story_pair_per_day(self):
         self.add()

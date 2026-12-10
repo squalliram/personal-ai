@@ -146,6 +146,19 @@ CREATE TABLE IF NOT EXISTS story_insights (
     navigation_breakdown TEXT NOT NULL DEFAULT '{}'
 );
 
+CREATE TABLE IF NOT EXISTS post_pulses (
+    media_id TEXT NOT NULL,
+    checkpoint TEXT NOT NULL CHECK (checkpoint IN ('2h', '6h')),
+    captured_at TEXT NOT NULL,
+    views INTEGER,
+    reach INTEGER,
+    likes INTEGER,
+    comments INTEGER,
+    shares INTEGER,
+    saved INTEGER,
+    PRIMARY KEY (media_id, checkpoint)
+);
+CREATE INDEX IF NOT EXISTS post_pulses_checkpoint ON post_pulses(checkpoint);
 CREATE TABLE IF NOT EXISTS post_reports (
     media_id TEXT NOT NULL,
     checkpoint TEXT NOT NULL CHECK (checkpoint IN ('24h', '72h')),
@@ -174,3 +187,4 @@ CREATE TABLE IF NOT EXISTS post_reports (
     notified_at TEXT,
     PRIMARY KEY (media_id, checkpoint)
 );
+CREATE INDEX IF NOT EXISTS post_pulses_checkpoint ON post_pulses(checkpoint);
