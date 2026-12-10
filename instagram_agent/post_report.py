@@ -9,6 +9,7 @@ found by `discover` and tracked the same way. Nothing here writes to Instagram.
 from __future__ import annotations
 
 import json
+import os
 import re
 import sqlite3
 import statistics
@@ -474,21 +475,24 @@ def discover(conn: sqlite3.Connection, client: GraphClient, now: datetime) -> st
             key = _caption_key(item.get("caption"))
             if not key or conn.execute("SELECT 1 FROM drafts WHERE media_id=?", (item["id"],)).fetchone():
                 continue
+            best = None  # the draft whose caption agrees with the post's for longest; the newest on a tie
             for draft in conn.execute(
                 "SELECT draft_id, caption, created_at FROM drafts WHERE kind='reel' AND status IN ('pending','approved') "
                 "AND media_id IS NULL AND NOT EXISTS (SELECT 1 FROM publish_runs r WHERE r.draft_id=drafts.draft_id) "
                 "ORDER BY created_at DESC"
             ).fetchall():
-                made = parse_time(draft["created_at"])
-                opening = _caption_key(draft["caption"])[:CAPTION_MATCH]
-                if made and made <= posted and opening and key.startswith(opening):
-                    conn.execute(
-                        "UPDATE drafts SET status='published', media_id=?, decided_at=COALESCE(decided_at, ?) "
-                        "WHERE draft_id=? AND status IN ('pending','approved') AND NOT EXISTS "
-                        "(SELECT 1 FROM publish_runs r WHERE r.draft_id=drafts.draft_id)",
-                        (item["id"], stamp, draft["draft_id"]),
-                    )
-                    break
+                made, full = parse_time(draft["created_at"]), _caption_key(draft["caption"])
+                if made and made <= posted and full and key.startswith(full[:CAPTION_MATCH]):
+                    agree = len(os.path.commonprefix([key, full]))
+                    if best is None or agree > best[0]:
+                        best = (agree, draft["draft_id"])
+            if best:
+                conn.execute(
+                    "UPDATE drafts SET status='published', media_id=?, decided_at=COALESCE(decided_at, ?) "
+                    "WHERE draft_id=? AND status IN ('pending','approved') AND NOT EXISTS "
+                    "(SELECT 1 FROM publish_runs r WHERE r.draft_id=drafts.draft_id)",
+                    (item["id"], stamp, best[1]),
+                )
     return f"app posts {found}"
 
 

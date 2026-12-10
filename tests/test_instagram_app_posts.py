@@ -156,6 +156,33 @@ class AppPostTests(unittest.TestCase):
         self.assertEqual(sum(media_id == "300" for media_id in tracked), 1)
         self.assertEqual(post_report.discover(self.conn, graph, POSTED + timedelta(hours=2)), "app posts 0")
 
+    def test_app_post_goes_to_the_draft_whose_whole_caption_matches(self):
+        opening = "Cold night menu, sorted. " * 4
+        with self.conn:
+            for draft_id, rest, made in (("1" * 16, "Older one.", "08:00"), ("2" * 16, "Newer one.", "08:30")):
+                storage.insert_draft(
+                    self.conn,
+                    {
+                        "draft_id": draft_id,
+                        "category": "food",
+                        "topic": "Shared opening",
+                        "slides": [{"text": "a"}, {"text": "b"}, {"text": "c"}],
+                        "caption": opening + rest,
+                        "hashtags": ["#food"],
+                        "review_score": 80,
+                        "scheduled_for": "2026-12-11T16:00+00:00",
+                        "kind": "reel",
+                        "reel": {"render": "done", "file": "reel.mp4"},
+                    },
+                    "2026-12-11",
+                    f"2026-12-11T{made}:00+00:00",
+                )
+        post_report.discover(self.conn, AppGraph([reel("100", opening + "Older one. #food")]), POSTED)
+        status = dict(
+            self.conn.execute("SELECT draft_id, status FROM drafts WHERE draft_id IN (?,?)", ("1" * 16, "2" * 16))
+        )
+        self.assertEqual(status, {"1" * 16: "published", "2" * 16: "pending"})
+
     def test_pulses_report_each_new_reel_once_at_two_and_six_hours(self):
         graph = AppGraph([reel("100", "Cold night menu, sorted!\nThree bowls.")])
         post_report.discover(self.conn, graph, POSTED + timedelta(minutes=30))
