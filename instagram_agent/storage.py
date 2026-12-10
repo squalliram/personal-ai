@@ -10,7 +10,6 @@ from . import clips, uploads
 
 LONDON = ZoneInfo("Europe/London")
 PEAK_FROM, PEAK_UNTIL, PEAK_DEFAULT = 12, 21, 16  # London hours UK feeds are busiest; 16:00 when nothing is learned
-APPROVAL_LEAD = timedelta(hours=1)
 
 SCHEMA_PATH = Path(__file__).with_name("schema.sql")
 DEFAULT_DATABASE = Path("data/instagram.sqlite3")
@@ -340,11 +339,10 @@ def replace_unscheduled_draft(conn, previous, draft, created_on: str, created_at
 
 
 def approved_slot(scheduled_for: str | None, decided_at: str) -> str:
-    """When a reel approved after (or without) its slot posts: an hour after approval if that is still in the
-    UK peak window, otherwise the next peak slot rather than overnight."""
+    """When a reel approved after (or without) its slot posts: straight away inside the UK peak window,
+    otherwise at the next peak slot rather than overnight or in the morning."""
     try:
-        decided = datetime.fromisoformat(decided_at.replace("Z", "+00:00"))
-        earliest = (decided + APPROVAL_LEAD).astimezone(LONDON)
+        earliest = datetime.fromisoformat(decided_at.replace("Z", "+00:00")).astimezone(LONDON)
     except (ValueError, TypeError):
         return decided_at
     if PEAK_FROM <= earliest.hour < PEAK_UNTIL:

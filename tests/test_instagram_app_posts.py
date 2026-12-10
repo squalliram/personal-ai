@@ -58,6 +58,7 @@ class ApprovedSlotTests(unittest.TestCase):
         self.assertEqual(storage.approved_slot(None, "2026-12-11T00:30:00+00:00"), "2026-12-11T16:00+00:00")
         late = storage.approved_slot("2026-12-10T19:00+00:00", "2026-12-10T22:30:00+00:00")
         self.assertEqual(late, "2026-12-11T19:00+00:00")  # the slot's own peak hour, the next day
+        self.assertEqual(storage.approved_slot(None, "2026-12-11T11:15:00+00:00"), "2026-12-11T16:00+00:00")
         self.assertEqual(storage.approved_slot(None, "t1"), "t1")
 
 
