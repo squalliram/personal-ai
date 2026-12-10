@@ -128,7 +128,7 @@ class AppPostTests(unittest.TestCase):
     def test_app_posted_reel_is_linked_to_its_draft_and_tracked(self):
         graph = AppGraph(
             [
-                reel("100", "Cold night menu, sorted!\nThree bowls. #food #cosy"),
+                reel("100", "Cold night menu, sorted!\nThree bowls. #food #cosy\nEdited further down in the app"),
                 reel("200", "Something else entirely"),
                 reel(
                     "250", "Cold night menu, sorted.\nThree bowls.", at=POSTED - timedelta(days=1)

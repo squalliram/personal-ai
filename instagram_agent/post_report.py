@@ -44,6 +44,7 @@ PULSES = (("2h", timedelta(hours=2), timedelta(hours=3)), ("6h", timedelta(hours
 PULSE_METRICS = ("views", "reach", "likes", "comments", "shares", "saved")
 DISCOVER_LIMIT = 10
 APP_POST_DAYS = 7
+CAPTION_MATCH = 80  # characters of the caption's opening that must match
 MAX_ATTEMPTS = 4
 PER_TICK = 6
 BASELINE_DAYS = 90
@@ -442,9 +443,10 @@ def tick(conn, env: dict, now: datetime | None = None, client: GraphClient | Non
 
 
 def _caption_key(caption) -> str:
-    """The caption without hashtags, lower-cased letters and digits only: how an app post is matched to its draft."""
+    """The caption's opening (hashtags dropped, lower-cased letters and digits only): how an app post is matched
+    to its draft, so edits further down the pasted caption still match."""
     text = re.sub(r"#\w+", "", str(caption or "").lower())
-    return re.sub(r"[^a-z0-9]+", "", text)[:400]
+    return re.sub(r"[^a-z0-9]+", "", text)[:CAPTION_MATCH]
 
 
 def discover(conn: sqlite3.Connection, client: GraphClient, now: datetime) -> str:
