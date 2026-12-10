@@ -130,7 +130,9 @@ class AppPostTests(unittest.TestCase):
             [
                 reel("100", "Cold night menu, sorted!\nThree bowls. #food #cosy"),
                 reel("200", "Something else entirely"),
-                reel("250", "Cold night menu, sorted.\nThree bowls.", at=POSTED - timedelta(days=1)),  # before the draft
+                reel(
+                    "250", "Cold night menu, sorted.\nThree bowls.", at=POSTED - timedelta(days=1)
+                ),  # before the draft
                 reel("260", "Cold night menu, sorted.\nA different reel."),  # same opening line only
                 reel("300", "Ours, posted by the API"),
                 reel("400", "Old reel", at=POSTED - timedelta(days=30)),
