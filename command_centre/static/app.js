@@ -1898,11 +1898,12 @@
         button.disabled = false;
         return;
       }
-      if (navigator.clipboard) navigator.clipboard.writeText(caption).catch(() => {});
+      const copied = navigator.clipboard ? navigator.clipboard.writeText(caption).then(() => true, () => false) : Promise.resolve(false);
+      const paste = async () => (await copied) ? "paste the caption" : "copy the caption from above (it couldn't be copied for you)";
       if (navigator.canShare && navigator.canShare({ files: [file] })) {
         try {
           await navigator.share({ files: [file] });
-          status.textContent = "In Instagram: choose Reel, tap Audio, add the sound below, paste the caption and share.";
+          status.textContent = `In Instagram: choose Reel, tap Audio, add the sound below, ${await paste()} and share.`;
         } catch (error) {
           if (error && error.name !== "AbortError") status.textContent = "Sharing didn't open. Tap again, or save the video and post it from Instagram.";
         }
@@ -1912,7 +1913,9 @@
       document.body.append(link);
       link.click();
       link.remove();
-      status.textContent = "Video saved and caption copied. Post it from Instagram with the sound below.";
+      status.textContent = (await copied)
+        ? "Video saved and caption copied. Post it from Instagram with the sound below."
+        : "Video saved. Copy the caption from above (it couldn't be copied for you), then post it from Instagram with the sound below.";
     });
     const pick = sound
       ? el("p", {}, el("strong", {}, "Trending sound to add: "), `"${sound.title}" by ${sound.artist}. `,
@@ -1988,7 +1991,8 @@
     ];
     const note = publishNote(draft, auto);
     if (note) children.push(note);
-    if (isReel && draft.reel.app_video && ["pending", "approved"].includes(draft.status) && !draft.publishing) children.push(appKit(draft));
+    const manual = draft.status === "pending" || (draft.status === "approved" && !auto);  // an approved reel with auto-posting on is the publisher's
+    if (isReel && draft.reel.app_video && manual && !draft.publishing) children.push(appKit(draft));
     if (draft.status === "approved" && !draft.publishing && canDecide) {
       const reject = el("button", { type: "button" }, "Reject");
       const status = el("p", { class: "muted", role: "status" });
