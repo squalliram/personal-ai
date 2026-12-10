@@ -726,6 +726,10 @@ def _reel(reel) -> dict:
         "image_review": reel.get("image_review") if isinstance(reel.get("image_review"), dict) else None,
         "trim": {"in": number(trim.get("in")), "out": number(trim.get("out"))} if isinstance(trim, dict) else None,
         "music": {k: str(song.get(k, "")) for k in ("title", "licence", "mix")} if isinstance(song, dict) else None,
+        "app_video": reel.get("render") == "done" and reel.get("app_file") in ("reel.mp4", "app.mp4"),
+        "app_sound": {k: str(sound.get(k, "")) for k in ("title", "artist", "trend", "source", "seen_on")}
+        if isinstance(sound := reel.get("app_sound"), dict)
+        else None,
     }
 
 

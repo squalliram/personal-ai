@@ -1,8 +1,9 @@
-"""Read-only reports on each auto-published post at about 24 and 72 hours, sent through `notifications.notify`.
+"""Read-only reports on each published reel at about 2, 6, 24 and 72 hours, sent through `notifications.notify`.
 
 Each checkpoint reads the post's insights (a stored live snapshot for Stories), compares them with the
 account's recent median for the same format and sends one Inbox + Telegram alert. A failed fetch is
-retried on later ticks and reported once if it keeps failing. Nothing here writes to Instagram.
+retried on later ticks and reported once if it keeps failing. Reels the owner posts from the Instagram app are
+found by `discover` and tracked the same way. Nothing here writes to Instagram.
 """
 
 from __future__ import annotations
@@ -38,6 +39,11 @@ METRICS = (
 SHOWN = (("reach", "reach"), ("views", "views"), ("likes", "likes"), ("comments", "comments"), ("saved", "saves"),
          ("shares", "shares"), ("avg_watch_ms", "avg watch"), ("follows", "follows"),
          ("profile_visits", "profile visits"))  # fmt: skip
+# Early checks on a new reel: name, age at which it is due, and how long after that it may still be taken.
+PULSES = (("2h", timedelta(hours=2), timedelta(hours=3)), ("6h", timedelta(hours=6), timedelta(hours=6)))
+PULSE_METRICS = ("views", "reach", "likes", "comments", "shares", "saved")
+DISCOVER_LIMIT = 10
+APP_POST_DAYS = 7
 MAX_ATTEMPTS = 4
 PER_TICK = 6
 BASELINE_DAYS = 90
@@ -138,7 +144,13 @@ def published(conn: sqlite3.Connection) -> list:
         "WHERE d.status='published' AND d.media_id IS NOT NULL GROUP BY d.draft_id "
         "UNION ALL SELECT s.draft_id, s.media_id, COALESCE(d.topic,'Instagram Story'), 'story', s.posted_at, "
         "s.captured_at, s.metrics, s.navigation_breakdown, s.earlier_metrics "
-        "FROM story_insights s LEFT JOIN drafts d USING(draft_id)"
+        "FROM story_insights s LEFT JOIN drafts d USING(draft_id) "
+        # Reels the owner posted from the Instagram app herself (found by `discover`), linked to their draft when
+        # she posted one of ours.
+        "UNION ALL SELECT d.draft_id, p.media_id, COALESCE(d.topic, 'Reel posted from the app'), 'reel', p.posted_at, "
+        "NULL, NULL, NULL, NULL FROM posts p LEFT JOIN drafts d ON d.media_id=p.media_id "
+        "WHERE p.media_product_type='REELS' AND p.app_posted=1 AND NOT EXISTS "
+        "(SELECT 1 FROM publish_runs r WHERE r.media_id=p.media_id AND r.outcome='published')"
     ).fetchall()
 
 
@@ -427,3 +439,116 @@ def tick(conn, env: dict, now: datetime | None = None, client: GraphClient | Non
         else:
             failed += 1
     return f"reports {sent}" + (f", report errors {failed}" if failed else "")
+
+
+def _caption_key(caption) -> str:
+    """The caption's first line, lower-cased letters and digits only: how an app post is matched to its draft."""
+    first = str(caption or "").strip().split("\n")[0]
+    return re.sub(r"[^a-z0-9]+", "", first.lower())[:60]
+
+
+def discover(conn: sqlite3.Connection, client: GraphClient, now: datetime) -> str:
+    """Read the newest posts so a reel the owner posted from the Instagram app is tracked like ours.
+
+    A reel matching a waiting draft's caption is that draft, marked published so it can never also be posted
+    by the API; any other new reel is tracked on its own. Read-only on Instagram."""
+    found = 0
+    since = now - timedelta(days=APP_POST_DAYS)
+    stamp = now.astimezone(timezone.utc).isoformat(timespec="seconds")
+    media = client.get(f"{client.user_id}/media", {"fields": MEDIA_FIELDS, "limit": str(DISCOVER_LIMIT)})
+    with conn:
+        for item in media.get("data", []) if isinstance(media, dict) else []:
+            posted = parse_time(item.get("timestamp")) if isinstance(item, dict) else None
+            if not posted or not str(item.get("id", "")).isdigit():
+                continue
+            storage.upsert_post(conn, item, stamp)
+            ours = conn.execute(
+                "SELECT 1 FROM publish_runs WHERE media_id=? AND outcome IN ('published','started')", (item["id"],)
+            ).fetchone()
+            if ours or item.get("media_product_type") != "REELS" or posted < since:
+                continue
+            if conn.execute("UPDATE posts SET app_posted=1 WHERE media_id=? AND app_posted=0", (item["id"],)).rowcount:
+                found += 1
+            key = _caption_key(item.get("caption"))
+            if not key or conn.execute("SELECT 1 FROM drafts WHERE media_id=?", (item["id"],)).fetchone():
+                continue
+            for draft in conn.execute(
+                "SELECT draft_id, caption FROM drafts WHERE kind='reel' AND status IN ('pending','approved') "
+                "AND media_id IS NULL AND NOT EXISTS (SELECT 1 FROM publish_runs r WHERE r.draft_id=drafts.draft_id) "
+                "ORDER BY created_at DESC"
+            ).fetchall():
+                if _caption_key(draft["caption"]) == key:
+                    conn.execute(
+                        "UPDATE drafts SET status='published', media_id=?, decided_at=COALESCE(decided_at, ?) "
+                        "WHERE draft_id=? AND status IN ('pending','approved') AND NOT EXISTS "
+                        "(SELECT 1 FROM publish_runs r WHERE r.draft_id=drafts.draft_id)",
+                        (item["id"], stamp, draft["draft_id"]),
+                    )
+                    break
+    return f"app posts {found}"
+
+
+def pulses(conn: sqlite3.Connection, client: GraphClient, env: dict, now: datetime) -> str:
+    """2- and 6-hour checks on each new reel: its numbers so far against earlier reels at the same age."""
+    taken = {(row[0], row[1]) for row in conn.execute("SELECT media_id, checkpoint FROM post_pulses")}
+    sent = 0
+    for post in published(conn):
+        at = parse_time(post["published_at"])
+        if post["kind"] == "story" or at is None:
+            continue
+        for name, after, grace in PULSES:
+            if (post["media_id"], name) in taken or not after <= now - at < after + grace:
+                continue
+            try:
+                media, values = fetch(client, post["media_id"])
+            except (GraphAPIError, ValueError, KeyError, TypeError, AttributeError):
+                continue  # retried on the next tick while the check is still open
+            earlier = conn.execute(
+                "SELECT * FROM post_pulses WHERE checkpoint=? AND media_id!=?", (name, post["media_id"])
+            )
+            rows = [dict(row) for row in earlier]
+            text = _pulse_summary(post["topic"], name, at, values, rows)
+            link = safe_link(media.get("permalink")) or command_centre_link(env, "instagram")
+            with conn:
+                conn.execute(
+                    f"INSERT OR IGNORE INTO post_pulses(media_id,checkpoint,captured_at,{','.join(PULSE_METRICS)}) "
+                    f"VALUES(?,?,?,{','.join('?' * len(PULSE_METRICS))})",
+                    (
+                        post["media_id"],
+                        name,
+                        now.isoformat(timespec="seconds"),
+                        *(values.get(m) for m in PULSE_METRICS),
+                    ),
+                )
+            key = f"instagram-pulse:{post['media_id']}:{name}"
+            if notify("instagram", "info", text, link, key=key, env=env, now=now) is not None:
+                sent += 1
+    return f"pulses {sent}"
+
+
+def _pulse_summary(topic: str, name: str, posted: datetime, values: dict, earlier: list[dict]) -> str:
+    labels = dict(SHOWN)
+    parts = [f"{_number(m, values[m])} {labels[m]}" for m in PULSE_METRICS if isinstance(values.get(m), int)]
+    short = topic if len(topic) <= 60 else topic[:59].rstrip() + "…"
+    head = f"{name} check: {short} (reel, posted {posted.astimezone(LONDON):%d %b %H:%M})"
+    views = [row["views"] for row in earlier if isinstance(row.get("views"), int)]
+    if len(views) >= 2 and isinstance(values.get("views"), int) and statistics.median(views):
+        ratio = values["views"] / statistics.median(views)
+        pace = "ahead of" if ratio >= WORKED else "behind" if ratio <= DID_NOT else "in line with"
+        verdict = f"{ratio:.1f}x your usual views at {name}: {pace} your recent reels."
+    else:
+        verdict = f"Early-check comparisons start once a few reels have a {name} check."
+    text = f"{head}: {', '.join(parts) or 'no numbers yet'}. {verdict}"
+    return text if len(text) <= TITLE_LIMIT else text[: TITLE_LIMIT - 1] + "…"
+
+
+def watch(conn: sqlite3.Connection, env: dict, now: datetime | None = None, client: GraphClient | None = None) -> str:
+    """Find app-posted reels, then take any early checks that have come due. Needs the Instagram token."""
+    now = now or datetime.now(timezone.utc)
+    if client is None:
+        if not (env.get("INSTAGRAM_ACCESS_TOKEN") and env.get("INSTAGRAM_USER_ID")):
+            return "watch off"
+        from .cli import graph_client
+
+        client = graph_client(env)
+    return f"{discover(conn, client, now)}, {pulses(conn, client, env, now)}"

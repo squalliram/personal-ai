@@ -89,6 +89,8 @@ CAPTION_ASK = (
 BRAND = (
     "Photorealistic, like a real phone or 35mm photo of a home kitchen: warm amber and brown tones, "
     "moody natural window light, rustic wooden surfaces, slight imperfections: crumbs, drips and linen. "
+    "Hero close-ups that fill the frame with texture people stop for: rising steam, glossy sauce, crisp golden "
+    "edges, melting butter, thick crema or latte art, shallow depth of field. "
     "Static still-life scenes only. No pouring, stirring, dipping or drizzling, no mid-motion action, "
     "floating tools, invisible supports or impossible objects. No text, words, letters, labels or logos. "
 )
@@ -101,7 +103,9 @@ CREATE = (
     "area), never generic like 'dining out'. "
     "Each has 3-4 slides (9-12 seconds at 3 seconds per slide). Use performance_learnings, including watch-time lift, reach, follows and "
     "reel duration findings when present, to choose the topic, hook and slide count within 3-4. "
-    "Slide 1 is the hook: a specific promise or surprise in at most 6 words. "
+    "Slide 1 is the hook: a specific promise or surprise in at most 6 words, in a style that stops the scroll "
+    "(a choice or poll, a mistake to fix, a price or time test, or a bold claim), favouring the hook styles and "
+    "topics the learnings show earning views, shares and follows. "
     "Slide 1's image_prompt must show the finished, plated dish or ready-to-drink drink (the payoff), "
     "so the result is visible in the first second. "
     "Every other slide's text is one concrete tip, fact or pick in at most 6 words, because it is drawn onto the "
@@ -783,7 +787,11 @@ def publish_slots(conn, now: datetime, count: int) -> list[str]:
     """The best London hours from analytics, from noon today (or now if later) onwards."""
     local = now.astimezone(LONDON)
     earliest = max(local, datetime.combine(local.date(), READY_BY, LONDON))
-    audience = analysis.best_hours(conn, top=max(count, 3), now=now) or list(FALLBACK_HOURS)
+    audience = [
+        hour
+        for hour in analysis.best_hours(conn, top=max(count, 3), now=now)
+        if storage.PEAK_FROM <= hour < storage.PEAK_UNTIL
+    ] or list(FALLBACK_HOURS)
     measured = [hour for hour in learnings.growth_hours(conn, now) if time(hour) >= earliest.time()]
     hours = list(dict.fromkeys(measured + audience))
     slots = []

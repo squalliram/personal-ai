@@ -205,6 +205,16 @@ def _notify_visual_review(conn, env: dict, now: datetime) -> None:
             )
         elif row["status"] == "pending" and review.get("status") == "passed" and publish.rendered(row):
             title = f"Reel for {_short(row['topic'])} ready for your approval; nothing posts unless you approve it"
+            reel = json.loads(row["reel"] or "{}")
+            sound, slot = reel.get("app_sound"), row["scheduled_for"]
+            if reel.get("app_file") and slot:
+                at = publish.posts_at(slot, row["created_at"]).astimezone(LONDON).strftime("%a %H:%M")
+                pick = (
+                    f'add "{sound["title"]}" by {sound["artist"]}'
+                    if isinstance(sound, dict)
+                    else "add a trending sound"
+                )
+                title += f". Or post it from the app at {at}: tap Post with trending sound and {pick}"
             notify(
                 "instagram",
                 "ok",
@@ -501,6 +511,21 @@ def _capture_stories(conn, env: dict, now: datetime | None = None) -> str:
         return f"Story insights failed ({type(exc).__name__})"
 
 
+def _watch_posts(conn, env: dict, now: datetime | None = None) -> str:
+    """App-posted reels and 2h/6h early checks; a problem here never fails the tick."""
+    current = now or _now()
+    try:
+        return post_report.watch(conn, env, current)
+    except Exception as exc:  # noqa: BLE001
+        _notify_cron_failure(
+            env,
+            current,
+            f"post-watch-failed:{type(exc).__name__}",
+            f"Instagram early reel checks failed ({type(exc).__name__})",
+        )
+        return f"watch failed ({type(exc).__name__})"
+
+
 def _post_reports(conn, env: dict, now: datetime | None = None) -> str:
     """24h/72h post reports after publishing; a problem here never fails the tick."""
     current = now or _now()
@@ -577,6 +602,7 @@ def main(argv: list[str] | None = None) -> int:
                     _notify_visual_review(conn, env, _now())
                     content_plan.notify_scripts(conn, env, _now())
                     published = publish.tick(conn, env, args.media, _now())
+                    watched = _watch_posts(conn, env, _now())
                     reports = _post_reports(conn, env, _now())
                     followers = _capture_followers(conn, env, _now())
                     weekly_performance.tick(conn, env, _now())
@@ -596,7 +622,7 @@ def main(argv: list[str] | None = None) -> int:
             )
             print(f"Instagram cron crashed ({type(exc).__name__})", file=sys.stderr)
             return 1
-        print(outcome, refreshed, published, stories, reports, followers, sep="; ")
+        print(outcome, refreshed, published, stories, watched, reports, followers, sep="; ")
         return 0 if outcome in ("ok", "partial", "skipped", "gave_up") else 1
 
     conn = storage.connect(args.database)

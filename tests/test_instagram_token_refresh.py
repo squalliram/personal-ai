@@ -317,7 +317,8 @@ class DailyRefreshIntegrationTests(unittest.TestCase):
                 self.assertEqual(cli.main(args), 0)
         self.assertEqual(events, ["refresh", "draft", "publish", "reports", "followers", "stories"])
         self.assertEqual(
-            output.getvalue().strip(), "skipped; not_due; publish_off; stories_off; reports_off; followers_off"
+            output.getvalue().strip(),
+            "skipped; not_due; publish_off; stories_off; watch off; reports_off; followers_off",
         )
 
     def test_daily_reloads_config_after_concurrent_rotation(self):

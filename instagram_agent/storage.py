@@ -2,9 +2,15 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from datetime import datetime, time, timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from . import clips, uploads
+
+LONDON = ZoneInfo("Europe/London")
+PEAK_FROM, PEAK_UNTIL, PEAK_DEFAULT = 12, 21, 16  # London hours UK feeds are busiest; 16:00 when nothing is learned
+APPROVAL_LEAD = timedelta(hours=1)
 
 SCHEMA_PATH = Path(__file__).with_name("schema.sql")
 DEFAULT_DATABASE = Path("data/instagram.sqlite3")
@@ -31,7 +37,7 @@ def connect(path: Path = DEFAULT_DATABASE, *, read_only: bool = False) -> sqlite
 LATER_COLUMNS = {
     "content_weekly_reports": {"notified_at": "TEXT"},
     "token_state": {"token_fingerprint": "TEXT"},
-    "posts": {"media_product_type": "TEXT"},
+    "posts": {"media_product_type": "TEXT", "app_posted": "INTEGER NOT NULL DEFAULT 0"},
     "post_metrics": {"avg_watch_ms": "INTEGER", "total_watch_ms": "INTEGER"},
     "story_insights": {
         "refresh_complete": "INTEGER NOT NULL DEFAULT 1",
@@ -333,10 +339,34 @@ def replace_unscheduled_draft(conn, previous, draft, created_on: str, created_at
     return True
 
 
+def approved_slot(scheduled_for: str | None, decided_at: str) -> str:
+    """When a reel approved after (or without) its slot posts: an hour after approval if that is still in the
+    UK peak window, otherwise the next peak slot rather than overnight."""
+    try:
+        decided = datetime.fromisoformat(decided_at.replace("Z", "+00:00"))
+        earliest = (decided + APPROVAL_LEAD).astimezone(LONDON)
+    except (ValueError, TypeError):
+        return decided_at
+    if PEAK_FROM <= earliest.hour < PEAK_UNTIL:
+        return decided_at
+    clock = time(PEAK_DEFAULT)
+    if scheduled_for:
+        try:
+            slot = datetime.fromisoformat(scheduled_for.replace("Z", "+00:00")).astimezone(LONDON)
+        except (ValueError, TypeError):
+            slot = None
+        if slot and PEAK_FROM <= slot.hour < PEAK_UNTIL:
+            clock = slot.time()
+    target = datetime.combine(earliest.date(), clock, LONDON)
+    if target < earliest:
+        target = datetime.combine(earliest.date() + timedelta(days=1), clock, LONDON)
+    return target.isoformat(timespec="minutes")
+
+
 def _set_draft_decision(conn: sqlite3.Connection, draft_id: str, decision: str, decided_at: str) -> bool:
     if decision not in ("approved", "rejected"):
         raise ValueError("decision must be approved or rejected")
-    row = conn.execute("SELECT reel, kind FROM drafts WHERE draft_id=?", (draft_id,)).fetchone()
+    row = conn.execute("SELECT reel, kind, scheduled_for FROM drafts WHERE draft_id=?", (draft_id,)).fetchone()
     if decision == "approved":
         try:
             reel = json.loads(row[0] or "{}") if row else {}
@@ -350,13 +380,14 @@ def _set_draft_decision(conn: sqlite3.Connection, draft_id: str, decision: str, 
                 return False
         except (ValueError, AttributeError):
             return False
+    late = approved_slot(row[2] if row else None, decided_at) if decision == "approved" else decided_at
     changed = conn.execute(
         "UPDATE drafts SET status=?, decided_at=?, scheduled_for=CASE "
         "WHEN ?='approved' AND (scheduled_for IS NULL OR julianday(scheduled_for)<julianday(?)) THEN ? ELSE scheduled_for END "
         "WHERE draft_id=? AND (status='pending' OR (?='rejected' AND status='approved')) AND NOT EXISTS "
         "(SELECT 1 FROM publish_runs r WHERE r.draft_id=drafts.draft_id AND r.outcome='started' AND r.id="
         "(SELECT MAX(id) FROM publish_runs s WHERE s.draft_id=r.draft_id))",
-        (decision, decided_at, decision, decided_at, decided_at, draft_id, decision),
+        (decision, decided_at, decision, decided_at, late, draft_id, decision),
     ).rowcount
     return bool(changed)
 

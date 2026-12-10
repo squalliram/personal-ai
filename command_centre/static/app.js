@@ -1872,6 +1872,57 @@
     return el("div", { class: "ig-actions" }, copy, el("span", { class: "ig-downloads" }, "Download: ", downloads));
   }
 
+  // Meta's API can't add Instagram's in-app music, so the owner can post a made reel from the app herself:
+  // the first tap fetches the music-free video, the second copies the caption and opens the share sheet
+  // (Instagram on an iPhone), where she adds the suggested trending sound and pastes the caption.
+  function appKit(draft) {
+    const sound = draft.reel.app_sound;
+    const status = el("p", { class: "muted", role: "status" });
+    const button = el("button", { type: "button", class: "primary" }, "Post with trending sound");
+    const caption = draft.hashtags.length ? `${draft.caption}\n\n${draft.hashtags.join(" ")}` : draft.caption;
+    const name = `instafoodielove-${draft.created_on}.mp4`;
+    let file = null;
+    button.addEventListener("click", async () => {
+      if (!file) {
+        button.disabled = true;
+        status.textContent = "Getting the video ready…";
+        try {
+          const response = await fetch(`api/v1/instagram/app-video?draft=${encodeURIComponent(draft.draft_id)}`, { credentials: "same-origin", cache: "no-store" });
+          if (!response.ok) throw new Error(String(response.status));
+          file = new File([await response.blob()], name, { type: "video/mp4" });
+          button.textContent = "Open in Instagram";
+          status.textContent = "Ready. Tap Open in Instagram: the caption is copied as you go.";
+        } catch {
+          status.textContent = "Couldn't get the video. Try again in a moment.";
+        }
+        button.disabled = false;
+        return;
+      }
+      if (navigator.clipboard) navigator.clipboard.writeText(caption).catch(() => {});
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        try {
+          await navigator.share({ files: [file] });
+          status.textContent = "In Instagram: choose Reel, tap Audio, add the sound below, paste the caption and share.";
+        } catch (error) {
+          if (error && error.name !== "AbortError") status.textContent = "Sharing didn't open. Tap again, or save the video and post it from Instagram.";
+        }
+        return;
+      }
+      const link = el("a", { href: URL.createObjectURL(file), download: name });
+      document.body.append(link);
+      link.click();
+      link.remove();
+      status.textContent = "Video saved and caption copied. Post it from Instagram with the sound below.";
+    });
+    const pick = sound
+      ? el("p", {}, el("strong", {}, "Trending sound to add: "), `"${sound.title}" by ${sound.artist}. `,
+        el("span", { class: "muted" }, `Trending for: ${sound.trend} (`, el("a", { href: sound.source, target: "_blank", rel: "noopener" }, `seen ${sound.seen_on}`), ")."))
+      : el("p", {}, el("strong", {}, "Trending sound: "), "none fresh on file; in Instagram's Audio picker, choose an upbeat track marked Trending.");
+    return el("div", { class: "ig-app-kit" }, pick,
+      muted(`Best time to post: ${when(draft.scheduled_for)}. If you post it yourself, don't approve it here too: Jarvis spots the post on Instagram and tracks it.`),
+      el("div", { class: "ig-actions" }, button), status);
+  }
+
   function publishNote(draft, auto) {
     if (draft.publishing) return muted("Posting to Instagram now. It can no longer be approved or rejected.");
     if (draft.publish_error) return muted(`Last publish attempt failed: ${draft.publish_error}`);
@@ -1937,6 +1988,7 @@
     ];
     const note = publishNote(draft, auto);
     if (note) children.push(note);
+    if (isReel && draft.reel.app_video && ["pending", "approved"].includes(draft.status) && !draft.publishing) children.push(appKit(draft));
     if (draft.status === "approved" && !draft.publishing && canDecide) {
       const reject = el("button", { type: "button" }, "Reject");
       const status = el("p", { class: "muted", role: "status" });
