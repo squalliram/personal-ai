@@ -6,6 +6,7 @@ import argparse
 import fcntl
 import json
 import os
+import re
 import sqlite3
 import sys
 from contextlib import closing
@@ -515,7 +516,7 @@ def _watch_posts(conn, env: dict, now: datetime | None = None) -> str:
     """App-posted reels and 2h/6h early checks; a problem here never fails the tick."""
     current = now or _now()
     try:
-        return post_report.watch(conn, env, current)
+        watched = post_report.watch(conn, env, current)
     except Exception as exc:  # noqa: BLE001
         _notify_cron_failure(
             env,
@@ -524,6 +525,11 @@ def _watch_posts(conn, env: dict, now: datetime | None = None) -> str:
             f"Instagram early reel checks failed ({type(exc).__name__})",
         )
         return f"watch failed ({type(exc).__name__})"
+    if (failed := re.search(r"pulses failed \((\w+)\)", watched)) is not None:
+        _notify_cron_failure(
+            env, current, f"post-pulses-failed:{failed[1]}", f"Instagram early reel checks failed ({failed[1]})"
+        )
+    return watched
 
 
 def _post_reports(conn, env: dict, now: datetime | None = None) -> str:

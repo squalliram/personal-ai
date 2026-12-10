@@ -4,6 +4,7 @@ import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest.mock import patch
 
 from command_centre_fixtures import Client, Clock, make_app, make_settings
 
@@ -193,6 +194,13 @@ class AppPostTests(unittest.TestCase):
         post_report.discover(self.conn, AppGraph([reel("100", "Cold night menu, sorted!\nThree bowls. #food")]), POSTED)
         row = self.conn.execute("SELECT status, media_id FROM drafts WHERE draft_id=?", (draft,)).fetchone()
         self.assertEqual(tuple(row), ("published", "100"))
+
+    def test_a_failed_early_check_does_not_fail_the_app_post_check(self):
+        graph = AppGraph([reel("100", "Cold night menu, sorted!\nThree bowls.")])
+        with patch.object(post_report, "pulses", side_effect=sqlite3.OperationalError("locked")):
+            self.assertEqual(
+                post_report.watch(self.conn, self.env, POSTED, graph), "app posts 1, pulses failed (OperationalError)"
+            )
 
     def test_pulses_report_each_new_reel_once_at_two_and_six_hours(self):
         graph = AppGraph([reel("100", "Cold night menu, sorted!\nThree bowls.")])

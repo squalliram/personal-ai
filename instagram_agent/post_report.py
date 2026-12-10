@@ -561,4 +561,9 @@ def watch(conn: sqlite3.Connection, env: dict, now: datetime | None = None, clie
         from .cli import graph_client
 
         client = graph_client(env)
-    return f"{discover(conn, client, now)}, {pulses(conn, client, env, now)}"
+    found = discover(conn, client, now)  # a failure here propagates: the publisher must not run unchecked
+    try:
+        checks = pulses(conn, client, env, now)
+    except Exception as exc:  # noqa: BLE001
+        checks = f"pulses failed ({type(exc).__name__})"
+    return f"{found}, {checks}"
