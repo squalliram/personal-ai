@@ -446,7 +446,7 @@ def _caption_key(caption) -> str:
     """The caption's opening (hashtags dropped, lower-cased letters and digits only): how an app post is matched
     to its draft, so edits further down the pasted caption still match."""
     text = re.sub(r"#\w+", "", str(caption or "").lower())
-    return re.sub(r"[^a-z0-9]+", "", text)[:CAPTION_MATCH]
+    return re.sub(r"[^a-z0-9]+", "", text)
 
 
 def discover(conn: sqlite3.Connection, client: GraphClient, now: datetime) -> str:
@@ -480,7 +480,8 @@ def discover(conn: sqlite3.Connection, client: GraphClient, now: datetime) -> st
                 "ORDER BY created_at DESC"
             ).fetchall():
                 made = parse_time(draft["created_at"])
-                if made and made <= posted and _caption_key(draft["caption"]) == key:
+                opening = _caption_key(draft["caption"])[:CAPTION_MATCH]
+                if made and made <= posted and opening and key.startswith(opening):
                     conn.execute(
                         "UPDATE drafts SET status='published', media_id=?, decided_at=COALESCE(decided_at, ?) "
                         "WHERE draft_id=? AND status IN ('pending','approved') AND NOT EXISTS "
