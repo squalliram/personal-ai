@@ -68,6 +68,16 @@ PEOPLE = re.compile(
     r"\b(?:persons?|people|humans?|women|woman|men|man|hands?|arms?|bodies|body|silhouettes?|reflections?|chefs?|baristas?|customers?|friends?|faces?|girls?|boys?)\b",
     re.I,
 )
+NO_PROPS = "No money, coins, banknotes, receipts, calculators or price tags."
+MONEY_WORDS = (
+    r"(?:money|cash|coins?|banknotes?|bank\s+notes?|pound\s+(?:notes?|coins?)|fivers?|tenners?|quid|pence|"
+    r"penn(?:y|ies)|bills?|calculators?|receipts?|price\s+tags?|wallets?|purses?)"
+)
+MONEY = re.compile(rf"£|\b{MONEY_WORDS}\b", re.I)
+NEGATED_MONEY = re.compile(
+    rf"\b(?:no|without)\s+(?:any\s+)?{MONEY_WORDS}(?:\s*(?:,|\bor\b|\band\b|\bnor\b)\s*(?:(?!(?:but|yet|except|only|just|plus|instead)\b)[\w-]+\s+){{0,3}}?{MONEY_WORDS})*\b",
+    re.I,
+)
 NEGATED_PEOPLE = re.compile(
     r"\b(?:(?:no|without)\s+(?:any\s+)?(?:people|persons|humans|person|human)"
     r"(?:\s+in\s+(?:the\s+)?frame|\s+visible)?|(?:people|person)-free)\b",
@@ -111,6 +121,8 @@ CREATE = (
     "Every other slide's text is one concrete tip, fact or pick in at most 6 words, because it is drawn onto the "
     "photo. Each image prompt describes one appetising, well-lit photograph of food, drinks or a beautiful venue "
     "that matches that slide, with no text, logos, rubbish or anything unappetising. "
+    "Show a price or time test through the food itself: image prompts never include money, coins, banknotes, "
+    "receipts, calculators or price tags. "
     f"{NO_PEOPLE} "
     "The caption (80-180 words, no hashtags) opens with a hook line, then explains every slide in one short line "
     f"each. {CAPTION_ASK}"
@@ -826,6 +838,12 @@ def slide_prompt(slide: dict, *, draws_text: bool) -> str:
         image_prompt = "An appetising, well-lit, photorealistic close-up food or drink photograph"
         if not _mentions_people(slide["text"]):
             image_prompt += f" illustrating: {slide['text']}"
+    image_prompt = NEGATED_MONEY.sub("", image_prompt).strip(" ,;")
+    if MONEY.search(image_prompt):
+        logging.getLogger(__name__).warning("AI image prompt shows money; substituting a food photograph")
+        image_prompt = "A finished, plated dish or ready-to-drink drink resting on a rustic wooden table"
+        if not MONEY.search(slide["text"]) and not _mentions_people(slide["text"]):
+            image_prompt += f" illustrating: {slide['text']}"
     image_prompt = re.sub(
         r"\b(?:no|without)\s+(?:any\s+)?(?:pouring|stirring|dipping|drizzling|floating|levitating)\b[^,;.!?]*",
         "",
@@ -837,7 +855,7 @@ def slide_prompt(slide: dict, *, draws_text: bool) -> str:
     ):
         image_prompt = "A finished, plated dish or ready-to-drink drink resting on a rustic wooden table"
     base = f"{image_prompt}\n\nA 4:5 portrait Instagram carousel photo for a food, coffee and restaurant account."
-    return base + " " + BRAND + " No text, words, letters or logos anywhere in the image. " + NO_PEOPLE
+    return base + " " + BRAND + " No text, words, letters or logos anywhere in the image. " + NO_PROPS + " " + NO_PEOPLE
 
 
 def _private_dir(path: Path) -> None:

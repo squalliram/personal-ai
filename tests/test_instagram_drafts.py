@@ -616,6 +616,41 @@ class SlidePromptTests(unittest.TestCase):
             self.assertNotIn("pouring", logs.output[0])
         self.assertIsNone(drafts.PEOPLE.search("handcrafted mango coffee"))
 
+    def test_money_props_never_reach_the_image_model(self):
+        for scene in (
+            "a £5 note beside a bowl of pasta",
+            "a calculator next to a lasagne",
+            "coins and a receipt by a flat white",
+            "torn banknotes on a table",
+            "a ten pound note beside a lasagne",
+            "a penny next to a bowl of soup",
+            "a bowl of dal, no coins, but a receipt beside it",
+        ):
+            with self.subTest(scene=scene), self.assertLogs("instagram_agent.drafts", level="WARNING"):
+                prompt = drafts.slide_prompt({"text": "£5 dinner", "image_prompt": scene}, draws_text=False)
+                self.assertTrue(prompt.startswith("A finished, plated dish"))
+                self.assertNotIn(scene, prompt)
+                self.assertNotIn("£5", prompt)
+        for scene, expected in (
+            ("a bowl of dal, no coins or receipts", "a bowl of dal"),
+            ("without any money, a bowl of dal", "a bowl of dal"),
+            ("no coins beside a bowl of tomato soup", "beside a bowl of tomato soup"),
+            ("a bowl of dal, no coins or stacks of bills", "a bowl of dal"),
+            ("a bowl of dal, no coins or folded banknotes", "a bowl of dal"),
+        ):
+            prompt = drafts.slide_prompt({"text": "Cheap eats", "image_prompt": scene}, draws_text=False)
+            self.assertEqual(prompt.split("\n\n")[0], expected)
+        with self.assertLogs("instagram_agent.drafts", level="WARNING"):
+            prompt = drafts.slide_prompt(
+                {"text": "Dal in 20 minutes", "image_prompt": "dal by a calculator"}, draws_text=False
+            )
+        self.assertIn("illustrating: Dal in 20 minutes", prompt)
+        self.assertIsNone(drafts.MONEY.search("a slice of pound cake"))
+        prompt = drafts.slide_prompt({"text": "Cheap eats", "image_prompt": "a bowl of dal"}, draws_text=False)
+        self.assertTrue(prompt.startswith("a bowl of dal\n"))
+        self.assertIn(drafts.NO_PROPS, prompt)
+        self.assertIn("never include money", drafts.CREATE)
+
     def test_negated_motion_clauses_preserve_the_dish(self):
         for scene, expected in (
             ("A cherry crumble on a brown plate, no pouring", "A cherry crumble on a brown plate"),
