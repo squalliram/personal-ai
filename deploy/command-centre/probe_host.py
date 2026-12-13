@@ -118,6 +118,24 @@ def ai_usage_summary(path):
         return {"status": "unavailable"}
 
 
+def draft_run_summary(path):
+    if path.is_symlink() or not path.is_file():
+        return {"status": "not_recorded"}
+    try:
+        with closing(sqlite3.connect(path.absolute().as_uri() + "?mode=ro", uri=True, timeout=1)) as db:
+            db.row_factory = sqlite3.Row
+            runs = db.execute(
+                "SELECT strftime('%Y-%m-%dT%H:%M:%SZ',started_at) AS started_at_utc, "
+                "CASE WHEN outcome IN ('ok','partial','failed','not_configured','skipped','gave_up') "
+                "THEN outcome ELSE 'other' END AS outcome, drafts "
+                "FROM daily_runs WHERE julianday(started_at)>=julianday(?) ORDER BY julianday(started_at),id",
+                ("2026-12-09T00:00:00Z",),
+            )
+            return {"status": "available", "runs": [dict(row) for row in runs]}
+    except sqlite3.Error:
+        return {"status": "unavailable"}
+
+
 def main():
     checkout = Path(sys.argv[1])
     app = checkout.parent / "command-centre-app"
@@ -151,6 +169,7 @@ def main():
         "selector_command_centre_registered": None,
         "app_diagnostics": app_diagnostics(app),
         "ai_usage": ai_usage_summary(checkout / "data/jarvis_ai_usage.sqlite3"),
+        "instagram_draft_runs_since_dec_9": draft_run_summary(checkout / "data/instagram.sqlite3"),
     }
     uapi = shutil.which("uapi") or (
         "/usr/local/cpanel/bin/uapi" if Path("/usr/local/cpanel/bin/uapi").is_file() else None
