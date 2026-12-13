@@ -616,6 +616,23 @@ class SlidePromptTests(unittest.TestCase):
             self.assertNotIn("pouring", logs.output[0])
         self.assertIsNone(drafts.PEOPLE.search("handcrafted mango coffee"))
 
+    def test_money_props_never_reach_the_image_model(self):
+        for scene in (
+            "a £5 note beside a bowl of pasta",
+            "a calculator next to a lasagne",
+            "coins and a receipt by a flat white",
+            "torn banknotes on a table",
+        ):
+            with self.subTest(scene=scene), self.assertLogs("instagram_agent.drafts", level="WARNING"):
+                prompt = drafts.slide_prompt({"text": "£5 dinner", "image_prompt": scene}, draws_text=False)
+                self.assertTrue(prompt.startswith("A finished, plated dish"))
+                self.assertNotIn(scene, prompt)
+                self.assertNotIn("£5", prompt)
+        prompt = drafts.slide_prompt({"text": "Cheap eats", "image_prompt": "a bowl of dal"}, draws_text=False)
+        self.assertTrue(prompt.startswith("a bowl of dal\n"))
+        self.assertIn(drafts.NO_PROPS, prompt)
+        self.assertIn("never include money", drafts.CREATE)
+
     def test_negated_motion_clauses_preserve_the_dish(self):
         for scene, expected in (
             ("A cherry crumble on a brown plate, no pouring", "A cherry crumble on a brown plate"),
