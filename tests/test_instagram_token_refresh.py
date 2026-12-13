@@ -371,6 +371,7 @@ class DailyRefreshIntegrationTests(unittest.TestCase):
                 root = Path(directory)
                 with (
                     patch.dict(cli.os.environ, {}, clear=True),
+                    patch.object(cli, "_now", return_value=NOW),
                     patch.object(cli.token_refresh, "tick", return_value="not_due"),
                     patch.object(cli, "daily", return_value="skipped"),
                     patch.object(cli.render, "render_due"),
