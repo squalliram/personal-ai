@@ -634,6 +634,8 @@ class SlidePromptTests(unittest.TestCase):
             ("a bowl of dal, no coins or receipts", "a bowl of dal"),
             ("without any money, a bowl of dal", "a bowl of dal"),
             ("no coins beside a bowl of tomato soup", "beside a bowl of tomato soup"),
+            ("a bowl of dal, no coins or stacks of bills", "a bowl of dal"),
+            ("a bowl of dal, no coins or folded banknotes", "a bowl of dal"),
         ):
             prompt = drafts.slide_prompt({"text": "Cheap eats", "image_prompt": scene}, draws_text=False)
             self.assertEqual(prompt.split("\n\n")[0], expected)

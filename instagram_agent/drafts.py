@@ -71,11 +71,11 @@ PEOPLE = re.compile(
 NO_PROPS = "No money, coins, banknotes, receipts, calculators or price tags."
 MONEY_WORDS = (
     r"(?:money|cash|coins?|banknotes?|bank\s+notes?|pound\s+(?:notes?|coins?)|fivers?|tenners?|quid|pence|"
-    r"penn(?:y|ies)|calculators?|receipts?|price\s+tags?|wallets?|purses?)"
+    r"penn(?:y|ies)|bills?|calculators?|receipts?|price\s+tags?|wallets?|purses?)"
 )
 MONEY = re.compile(rf"£|\b{MONEY_WORDS}\b", re.I)
 NEGATED_MONEY = re.compile(
-    rf"\b(?:no|without)\s+(?:any\s+)?{MONEY_WORDS}(?:\s*(?:,|\bor\b|\band\b|\bnor\b)\s*(?:any\s+)?{MONEY_WORDS})*\b",
+    rf"\b(?:no|without)\s+(?:any\s+)?{MONEY_WORDS}(?:\s*(?:,|\bor\b|\band\b|\bnor\b)\s*(?:[\w-]+\s+){{0,3}}?{MONEY_WORDS})*\b",
     re.I,
 )
 NEGATED_PEOPLE = re.compile(
