@@ -1549,6 +1549,8 @@ class CommandCentreApp:
         draft = request.query("draft") or ""
         if not sources.DRAFT_ID.fullmatch(draft):
             return _error(400, "invalid_parameters")
+        if not self._reviewed_reel(draft):
+            return _error(404, "not_found")
         media = self.settings.instagram_media
         if media is None or media.is_symlink() or (media / draft).is_symlink():
             return _error(404, "not_found")
@@ -1562,6 +1564,25 @@ class CommandCentreApp:
                     headers = [("Content-Disposition", f'inline; filename="instafoodielove-{draft}.mp4"')]
                     return 200, (stream.read(), "video/mp4"), headers
         return _error(404, "not_found")
+
+    def _reviewed_reel(self, draft_id: str) -> bool:
+        """A reel draft whose frames passed the image review, so its video may leave Command Centre."""
+        path = self.settings.instagram_db
+        if path is None or path.is_symlink() or not path.is_file():
+            return False
+        conn = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True, timeout=5)
+        try:
+            row = conn.execute("SELECT kind, reel FROM drafts WHERE draft_id=?", (draft_id,)).fetchone()
+        except sqlite3.Error:
+            return False
+        finally:
+            conn.close()
+        if row is None or row[0] != "reel":
+            return False
+        try:
+            return instagram_storage.image_review_passed(json.loads(row[1] or "{}"))
+        except ValueError:
+            return False
 
     def instagram_hold(self, request: Request) -> Result:
         """Hold a pending reel for the owner's approval, or let it post automatically if it passes review."""
@@ -1629,6 +1650,8 @@ class CommandCentreApp:
             return _error(404, "not_found")
         if outcome == "not_open":
             return _error(409, "already_decided")
+        if outcome == "not_reviewed":
+            return _error(409, "not_reviewed")
         if outcome == "ok":
             with self._collect_lock:
                 self._collected = None

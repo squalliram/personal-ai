@@ -22,6 +22,7 @@ from instagram_agent import learnings as instagram_learnings
 from instagram_agent import music as instagram_music
 from instagram_agent import publish as instagram_publish
 from instagram_agent import render as instagram_render
+from instagram_agent import storage as instagram_storage
 from instagram_agent import trending_audio as instagram_trending_audio
 from octopus_energy.mcp_server import RefreshRequiredError, dispatch
 from octopus_energy.refresh import validate_status
@@ -726,7 +727,9 @@ def _reel(reel, now: datetime) -> dict:
         "image_review": reel.get("image_review") if isinstance(reel.get("image_review"), dict) else None,
         "trim": {"in": number(trim.get("in")), "out": number(trim.get("out"))} if isinstance(trim, dict) else None,
         "music": {k: str(song.get(k, "")) for k in ("title", "licence", "mix")} if isinstance(song, dict) else None,
-        "app_video": reel.get("render") == "done" and reel.get("app_file") in ("reel.mp4", "app.mp4"),
+        "app_video": reel.get("render") == "done"
+        and reel.get("app_file") in ("reel.mp4", "app.mp4")
+        and instagram_storage.image_review_passed(reel),
         "manual": bool(reel.get("manual_at")),
         "app_sound": {k: str(sound.get(k, "")) for k in ("title", "artist", "trend", "source", "seen_on")}
         if _fresh_sound(sound := reel.get("app_sound"), now)

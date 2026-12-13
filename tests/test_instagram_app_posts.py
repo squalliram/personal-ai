@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 from command_centre_fixtures import Client, Clock, make_app, make_settings
 
+from command_centre import sources
 from command_centre.security import Permission
 from instagram_agent import post_report, storage, trending_audio
 from instagram_agent.graph import GraphClient
@@ -258,13 +259,35 @@ class AppVideoRouteTests(unittest.TestCase):
         self.root = Path(self.tmp.name)
         self.media = self.root / "drafts"
         (self.media / DRAFT).mkdir(parents=True)
-        storage.connect(self.root / "instagram.sqlite3").close()
+        self.add_draft(DRAFT)
         settings = make_settings(
             self.root, permission_ceiling=Permission.READ, instagram_db=self.root / "instagram.sqlite3",
             instagram_media=self.media,
         )  # fmt: skip
         self.client = Client(make_app(settings, clock=Clock(POSTED.timestamp())))
         self.client.login()
+
+    def add_draft(self, draft_id, review="passed"):
+        with closing(storage.connect(self.root / "instagram.sqlite3")) as conn, conn:
+            storage.insert_draft(
+                conn,
+                {
+                    "draft_id": draft_id,
+                    "category": "food",
+                    "topic": "Take",
+                    "slides": [{"text": "a"}, {"text": "b"}, {"text": "c"}],
+                    "caption": "Cosy.",
+                    "hashtags": [],
+                    "review_score": 80,
+                    "kind": "reel",
+                    "reel": {
+                        "render": "done", "file": "reel.mp4", "app_file": "app.mp4",
+                        "image_review": {"status": review},
+                    },
+                },
+                "2026-12-11",
+                "2026-12-11T08:00:00+00:00",
+            )  # fmt: skip
 
     def get(self, draft=DRAFT):
         return self.client.request("GET", "/api/v1/instagram/app-video", query=f"draft={draft}")
@@ -281,24 +304,22 @@ class AppVideoRouteTests(unittest.TestCase):
         self.assertIn(self.get("../../etc").status, (400, 404))
         self.assertIn(self.get("zz").status, (400, 404))
 
+    def test_the_kit_is_offered_only_for_a_reviewed_render(self):
+        reel = {"render": "done", "file": "reel.mp4", "app_file": "app.mp4", "image_review": {"status": "pending"}}
+        self.assertFalse(sources._reel(reel, POSTED)["app_video"])
+        reel["image_review"]["status"] = "passed"
+        self.assertTrue(sources._reel(reel, POSTED)["app_video"])
+
+    def test_an_unreviewed_reel_is_never_handed_out(self):
+        unreviewed = "fedcba9876543210"
+        self.add_draft(unreviewed, review="pending")
+        (self.media / unreviewed).mkdir()
+        (self.media / unreviewed / "app.mp4").write_bytes(b"unreviewed")
+        self.assertEqual(self.get(unreviewed).status, 404)
+        with closing(storage.connect(self.root / "instagram.sqlite3")) as conn:
+            self.assertEqual(storage.take_for_app(conn, unreviewed, POSTED.isoformat()), "not_reviewed")
+
     def test_taking_a_reel_for_the_app_marks_it_so_the_publisher_skips_it(self):
-        with closing(storage.connect(self.root / "instagram.sqlite3")) as conn, conn:
-            storage.insert_draft(
-                conn,
-                {
-                    "draft_id": DRAFT,
-                    "category": "food",
-                    "topic": "Take",
-                    "slides": [{"text": "a"}, {"text": "b"}, {"text": "c"}],
-                    "caption": "Cosy.",
-                    "hashtags": [],
-                    "review_score": 80,
-                    "kind": "reel",
-                    "reel": {"render": "done", "file": "reel.mp4", "app_file": "app.mp4"},
-                },
-                "2026-12-11",
-                "2026-12-11T08:00:00+00:00",
-            )
         settings = make_settings(
             self.root, permission_ceiling=Permission.RECOMMEND, instagram_db=self.root / "instagram.sqlite3",
             instagram_media=self.media,

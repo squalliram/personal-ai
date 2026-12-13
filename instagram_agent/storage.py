@@ -316,9 +316,15 @@ def hold_reel(conn: sqlite3.Connection, draft_id: str, hold: bool, version: int 
     return "ok"
 
 
+def image_review_passed(reel) -> bool:
+    """True once the rendered reel's frames passed the image review (no people, hands or bodies)."""
+    review = reel.get("image_review") if isinstance(reel, dict) else None
+    return isinstance(review, dict) and review.get("status") == "passed"
+
+
 def take_for_app(conn: sqlite3.Connection, draft_id: str, taken_at: str) -> str:
     """Mark a waiting reel as the owner's to post from the Instagram app, before its video is handed out, so the
-    publisher never posts it too: ok, unchanged, not_found or not_open."""
+    publisher never posts it too: ok, unchanged, not_found, not_open or not_reviewed."""
     with conn:
         conn.execute("BEGIN IMMEDIATE")
         row = conn.execute("SELECT kind, status, reel FROM drafts WHERE draft_id=?", (draft_id,)).fetchone()
@@ -331,6 +337,8 @@ def take_for_app(conn: sqlite3.Connection, draft_id: str, taken_at: str) -> str:
         except ValueError:
             reel = {}
         reel = reel if isinstance(reel, dict) else {}
+        if not image_review_passed(reel):
+            return "not_reviewed"
         if reel.get("manual_at"):
             return "unchanged"
         reel["manual_at"] = taken_at

@@ -1891,7 +1891,9 @@
         if (!taken.ok) {
           status.textContent = (taken.data && taken.data.error) === "already_decided"
             ? "It's already being posted, posted or rejected. Refresh to see its status."
-            : "Couldn't get the video. Try again in a moment.";
+            : (taken.data && taken.data.error) === "not_reviewed"
+              ? "Its pictures haven't passed the image check yet, so it can't be posted."
+              : "Couldn't get the video. Try again in a moment.";
           button.disabled = false;
           return;
         }
