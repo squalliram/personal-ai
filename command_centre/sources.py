@@ -680,9 +680,8 @@ def instagram_drafts(settings: Settings, limit: int = 30, now: datetime | None =
                 "posts_at": _posts_at(row),
                 "kind": draft_kind,
                 "reel": _reel(reel, now) if draft_kind == "reel" else None,
-                "will_post": instagram_publish.will_post(
-                    row["status"], row["review_score"], instagram_publish.held(row)
-                )
+                "will_post": not instagram_publish.manual(row)
+                and instagram_publish.will_post(row["status"], row["review_score"], instagram_publish.held(row))
                 and bool(row["decided_at"])
                 and instagram_publish.rendered(row),
                 "publish_error": publishing["errors"].get(row["draft_id"]),
@@ -728,6 +727,7 @@ def _reel(reel, now: datetime) -> dict:
         "trim": {"in": number(trim.get("in")), "out": number(trim.get("out"))} if isinstance(trim, dict) else None,
         "music": {k: str(song.get(k, "")) for k in ("title", "licence", "mix")} if isinstance(song, dict) else None,
         "app_video": reel.get("render") == "done" and reel.get("app_file") in ("reel.mp4", "app.mp4"),
+        "manual": bool(reel.get("manual_at")),
         "app_sound": {k: str(sound.get(k, "")) for k in ("title", "artist", "trend", "source", "seen_on")}
         if _fresh_sound(sound := reel.get("app_sound"), now)
         else None,

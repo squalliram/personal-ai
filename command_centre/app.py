@@ -324,6 +324,7 @@ class CommandCentreApp:
             ("GET", "/api/v1/instagram/app-video"): Route(self.instagram_app_video, Permission.READ),
             ("POST", "/api/v1/instagram/decision"): Route(self.instagram_decision, Permission.RECOMMEND, csrf=True),
             ("POST", "/api/v1/instagram/hold"): Route(self.instagram_hold, Permission.RECOMMEND, csrf=True),
+            ("POST", "/api/v1/instagram/app-take"): Route(self.instagram_app_take, Permission.RECOMMEND, csrf=True),
             ("POST", "/api/v1/instagram/uploads"): Route(self.instagram_upload, Permission.RECOMMEND, csrf=True),
             ("POST", "/api/v1/instagram/uploads/delete"): Route(
                 self.instagram_upload_delete, Permission.RECOMMEND, csrf=True
@@ -1600,6 +1601,39 @@ class CommandCentreApp:
         state = "held" if body["hold"] else "released"
         self.audit.record("instagram_hold", state, actor="owner", draft=draft_id, client=request.client)
         return 200, {"draft_id": draft_id, "hold": body["hold"]}, []
+
+    def instagram_app_take(self, request: Request) -> Result:
+        """The owner takes a reel to post from the Instagram app: recorded before the video is handed out, so the
+        publisher never posts it too."""
+        body, error = _json_body(request.environ)
+        if error:
+            return error
+        if (
+            not isinstance(body, dict)
+            or set(body) != {"draft_id"}
+            or not isinstance(body["draft_id"], str)
+            or not sources.DRAFT_ID.fullmatch(body["draft_id"])
+        ):
+            return _error(400, "invalid_request")
+        path = self.settings.instagram_db
+        if path is None or path.is_symlink() or not path.is_file():
+            return _error(404, "not_found")
+        draft_id = body["draft_id"]
+        conn = sqlite3.connect(path, timeout=5)
+        try:
+            taken_at = datetime.fromtimestamp(self.clock(), timezone.utc).isoformat(timespec="seconds")
+            outcome = instagram_storage.take_for_app(conn, draft_id, taken_at)
+        finally:
+            conn.close()
+        if outcome == "not_found":
+            return _error(404, "not_found")
+        if outcome == "not_open":
+            return _error(409, "already_decided")
+        if outcome == "ok":
+            with self._collect_lock:
+                self._collected = None
+            self.audit.record("instagram_app_take", "taken", actor="owner", draft=draft_id, client=request.client)
+        return 200, {"draft_id": draft_id, "manual": True}, []
 
     def instagram_decision(self, request: Request) -> Result:
         """Approve or reject a pending draft. Reject stops it posting; Approve lets a weaker draft post at its slot."""

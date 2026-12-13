@@ -2,6 +2,7 @@ import json
 import sqlite3
 import tempfile
 import unittest
+from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
@@ -279,6 +280,51 @@ class AppVideoRouteTests(unittest.TestCase):
         )
         self.assertIn(self.get("../../etc").status, (400, 404))
         self.assertIn(self.get("zz").status, (400, 404))
+
+    def test_taking_a_reel_for_the_app_marks_it_so_the_publisher_skips_it(self):
+        with closing(storage.connect(self.root / "instagram.sqlite3")) as conn, conn:
+            storage.insert_draft(
+                conn,
+                {
+                    "draft_id": DRAFT,
+                    "category": "food",
+                    "topic": "Take",
+                    "slides": [{"text": "a"}, {"text": "b"}, {"text": "c"}],
+                    "caption": "Cosy.",
+                    "hashtags": [],
+                    "review_score": 80,
+                    "kind": "reel",
+                    "reel": {"render": "done", "file": "reel.mp4", "app_file": "app.mp4"},
+                },
+                "2026-12-11",
+                "2026-12-11T08:00:00+00:00",
+            )
+        settings = make_settings(
+            self.root, permission_ceiling=Permission.RECOMMEND, instagram_db=self.root / "instagram.sqlite3",
+            instagram_media=self.media,
+        )  # fmt: skip
+        client = Client(make_app(settings, clock=Clock(POSTED.timestamp())))
+        client.login()
+        take = lambda draft: client.request(  # noqa: E731
+            "POST", "/api/v1/instagram/app-take", body={"draft_id": draft}, headers={"X-CSRF-Token": client.csrf}
+        )
+        first = take(DRAFT)
+        self.assertEqual((first.status, first.json()), (200, {"draft_id": DRAFT, "manual": True}))
+        self.assertEqual(take(DRAFT).status, 200)
+        self.assertEqual(take("f" * 16).status, 404)
+        self.assertEqual(take("../x").status, 400)
+        with closing(sqlite3.connect(self.root / "instagram.sqlite3")) as conn:
+            reel = json.loads(conn.execute("SELECT reel FROM drafts WHERE draft_id=?", (DRAFT,)).fetchone()[0])
+        self.assertEqual(reel["manual_at"], "2026-12-11T16:00:00+00:00")
+        self.assertEqual(
+            self.client.request(
+                "POST",
+                "/api/v1/instagram/app-take",
+                body={"draft_id": DRAFT},
+                headers={"X-CSRF-Token": self.client.csrf},
+            ).status,
+            403,
+        )
 
     def test_needs_a_session(self):
         anonymous = Client(

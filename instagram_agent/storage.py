@@ -316,6 +316,28 @@ def hold_reel(conn: sqlite3.Connection, draft_id: str, hold: bool, version: int 
     return "ok"
 
 
+def take_for_app(conn: sqlite3.Connection, draft_id: str, taken_at: str) -> str:
+    """Mark a waiting reel as the owner's to post from the Instagram app, before its video is handed out, so the
+    publisher never posts it too: ok, unchanged, not_found or not_open."""
+    with conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("SELECT kind, status, reel FROM drafts WHERE draft_id=?", (draft_id,)).fetchone()
+        if row is None or row[0] != "reel":
+            return "not_found"
+        if row[1] not in ("pending", "approved") or publishing_started(conn, draft_id):
+            return "not_open"
+        try:
+            reel = json.loads(row[2] or "{}")
+        except ValueError:
+            reel = {}
+        reel = reel if isinstance(reel, dict) else {}
+        if reel.get("manual_at"):
+            return "unchanged"
+        reel["manual_at"] = taken_at
+        conn.execute("UPDATE drafts SET reel=? WHERE draft_id=?", (json.dumps(reel), draft_id))
+    return "ok"
+
+
 def decide_draft(conn: sqlite3.Connection, draft_id: str, decision: str, decided_at: str) -> bool:
     """Approve a pending draft or reject a pending/approved draft before publishing starts."""
     with conn:

@@ -72,6 +72,16 @@ def held(row) -> bool:
         return False
 
 
+def manual(row) -> bool:
+    """True for a reel the owner took from Command Centre to post from the Instagram app: never posted by the API."""
+    if "reel" not in row.keys():
+        return False
+    try:
+        return bool(json.loads(row["reel"] or "{}").get("manual_at"))
+    except (TypeError, ValueError, AttributeError):
+        return False
+
+
 def will_post(status: str, review_score: int | None, is_held: bool = False) -> bool:
     return status == "approved"
 
@@ -138,6 +148,7 @@ def _eligible(row) -> bool:
         and rendered(row)
         and row["fails"] < MAX_ATTEMPTS
         and will_post(row["status"], row["review_score"], held(row))
+        and not manual(row)
     )
 
 
@@ -464,8 +475,9 @@ def tick(conn, env: dict, media_dir: Path, now: datetime, client: GraphClient | 
                     or not now_row["decided_at"]
                     or not rendered(now_row)
                     or not will_post(now_row["status"], now_row["review_score"], held(now_row))
+                    or manual(now_row)
                 ):
-                    raise Withdrawn("rejected or held before posting")
+                    raise Withdrawn("rejected, held or taken to post from the app before posting")
                 publish_at = now + timedelta(seconds=time.monotonic() - checked_at)
                 send_day = calendar.day(publish_at)
                 if series and (send_day.date != current.date or not send_day.posting_day):
