@@ -624,6 +624,7 @@ class SlidePromptTests(unittest.TestCase):
             "torn banknotes on a table",
             "a ten pound note beside a lasagne",
             "a penny next to a bowl of soup",
+            "a bowl of dal, no coins, but a receipt beside it",
         ):
             with self.subTest(scene=scene), self.assertLogs("instagram_agent.drafts", level="WARNING"):
                 prompt = drafts.slide_prompt({"text": "£5 dinner", "image_prompt": scene}, draws_text=False)

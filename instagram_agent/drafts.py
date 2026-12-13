@@ -75,7 +75,7 @@ MONEY_WORDS = (
 )
 MONEY = re.compile(rf"£|\b{MONEY_WORDS}\b", re.I)
 NEGATED_MONEY = re.compile(
-    rf"\b(?:no|without)\s+(?:any\s+)?{MONEY_WORDS}(?:\s*(?:,|\bor\b|\band\b|\bnor\b)\s*(?:[\w-]+\s+){{0,3}}?{MONEY_WORDS})*\b",
+    rf"\b(?:no|without)\s+(?:any\s+)?{MONEY_WORDS}(?:\s*(?:,|\bor\b|\band\b|\bnor\b)\s*(?:(?!(?:but|yet|except|only|just|plus|instead)\b)[\w-]+\s+){{0,3}}?{MONEY_WORDS})*\b",
     re.I,
 )
 NEGATED_PEOPLE = re.compile(
