@@ -69,10 +69,9 @@ PEOPLE = re.compile(
     re.I,
 )
 NO_PROPS = "No money, coins, banknotes, receipts, calculators or price tags."
-MONEY = re.compile(
-    r"£|\b(?:money|cash|coins?|banknotes?|bank\s+notes?|calculators?|receipts?|price\s+tags?|wallets?|purses?)\b",
-    re.I,
-)
+MONEY_WORDS = r"(?:money|cash|coins?|banknotes?|bank\s+notes?|calculators?|receipts?|price\s+tags?|wallets?|purses?)"
+MONEY = re.compile(rf"£|\b{MONEY_WORDS}\b", re.I)
+NEGATED_MONEY = re.compile(rf"\b(?:no|without)\s+(?:any\s+)?{MONEY_WORDS}\b[^,;.!?]*", re.I)
 NEGATED_PEOPLE = re.compile(
     r"\b(?:(?:no|without)\s+(?:any\s+)?(?:people|persons|humans|person|human)"
     r"(?:\s+in\s+(?:the\s+)?frame|\s+visible)?|(?:people|person)-free)\b",
@@ -833,6 +832,7 @@ def slide_prompt(slide: dict, *, draws_text: bool) -> str:
         image_prompt = "An appetising, well-lit, photorealistic close-up food or drink photograph"
         if not _mentions_people(slide["text"]):
             image_prompt += f" illustrating: {slide['text']}"
+    image_prompt = NEGATED_MONEY.sub("", image_prompt).strip(" ,;")
     if MONEY.search(image_prompt):
         logging.getLogger(__name__).warning("AI image prompt shows money; substituting a food photograph")
         image_prompt = "A finished, plated dish or ready-to-drink drink resting on a rustic wooden table"

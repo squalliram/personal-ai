@@ -628,6 +628,9 @@ class SlidePromptTests(unittest.TestCase):
                 self.assertTrue(prompt.startswith("A finished, plated dish"))
                 self.assertNotIn(scene, prompt)
                 self.assertNotIn("£5", prompt)
+        for scene in ("a bowl of dal, no coins or receipts", "without any money, a bowl of dal"):
+            prompt = drafts.slide_prompt({"text": "Cheap eats", "image_prompt": scene}, draws_text=False)
+            self.assertEqual(prompt.split("\n\n")[0], "a bowl of dal")
         prompt = drafts.slide_prompt({"text": "Cheap eats", "image_prompt": "a bowl of dal"}, draws_text=False)
         self.assertTrue(prompt.startswith("a bowl of dal\n"))
         self.assertIn(drafts.NO_PROPS, prompt)
