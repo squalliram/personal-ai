@@ -1941,7 +1941,9 @@
     if (draft.publish_error) return muted(`Last publish attempt failed: ${draft.publish_error}`);
     if (draft.kind === "reel" && draft.reel && draft.reel.render === "pending") return muted("The reel is being made on the next daily run; it can't post until then.");
     if (draft.kind === "reel" && draft.reel && draft.reel.render === "failed") return muted(`The reel couldn't be made (${draft.reel.render_error || "unknown error"}), so it won't post. Delete it or send the media again.`);
-    if (draft.kind === "reel" && draft.reel && draft.reel.manual) return muted("You're posting this one from the Instagram app, so Jarvis won't post it.");
+    if (draft.kind === "reel" && draft.reel && draft.reel.manual) return muted(draft.status === "pending"
+      ? "You're posting this one from the Instagram app, so Jarvis won't post it. Approve it instead if you'd rather Jarvis posts it."
+      : "You're posting this one from the Instagram app, so Jarvis won't post it.");
     if (!auto) return null;
     if (draft.will_post && draft.posts_at) return muted(`Posts to Instagram automatically at ${when(draft.posts_at)} unless you reject it before then.`);
     if (draft.kind === "reel" && draft.reel && draft.reel.hold && draft.status === "pending") return muted("Held for your approval: it only posts once you approve it.");
@@ -2004,7 +2006,7 @@
     if (note) children.push(note);
     // an approved reel with auto-posting on is the publisher's, unless the owner already took it
     const manual = draft.reel && (draft.reel.manual || draft.status === "pending" || (draft.status === "approved" && !auto));
-    if (isReel && draft.reel.app_video && manual && !draft.publishing) children.push(appKit(draft));
+    if (isReel && draft.reel.app_video && manual && !draft.publishing && canDecide) children.push(appKit(draft));
     if (draft.status === "approved" && !draft.publishing && canDecide) {
       const reject = el("button", { type: "button" }, "Reject");
       const status = el("p", { class: "muted", role: "status" });
