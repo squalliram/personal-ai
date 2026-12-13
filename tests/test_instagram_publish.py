@@ -111,6 +111,15 @@ class PublishTests(PublishCase):
         self.assertEqual(self.tick(FakeGraph()), "published 0, failed 0")
         self.assertEqual(tuple(self.status(draft)), ("approved", None))
 
+    def test_approving_a_reel_taken_for_the_app_hands_it_back_to_the_publisher(self):
+        draft = self.add(approved=False)
+        self.assertEqual(storage.take_for_app(self.conn, draft, MADE.isoformat()), "ok")
+        with self.conn:
+            self.assertTrue(storage.decide_draft(self.conn, draft, "approved", MADE.isoformat()))
+        row = self.conn.execute("SELECT reel FROM drafts WHERE draft_id=?", (draft,)).fetchone()
+        self.assertFalse(publish.manual(row))
+        self.assertEqual(json.loads(row["reel"])["file"], "reel.mp4")
+
     def test_preparation_cancelled_at_midnight_of_deferred_launch_is_carried_forward(self):
         monday = (DUE + timedelta(days=4)).replace(hour=23, minute=59, second=30)
         self.add(slot=monday.isoformat())

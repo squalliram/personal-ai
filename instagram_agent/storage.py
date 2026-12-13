@@ -410,6 +410,10 @@ def _set_draft_decision(conn: sqlite3.Connection, draft_id: str, decision: str, 
         except (ValueError, AttributeError):
             return False
     late = approved_slot(row[2], decided_at, row[3]) if row and decision == "approved" else decided_at
+    # approving a reel the owner took for the app hands it back to the publisher
+    released = None
+    if decision == "approved" and row and isinstance(reel, dict) and reel.get("manual_at"):
+        released = json.dumps({k: v for k, v in reel.items() if k != "manual_at"})
     changed = conn.execute(
         "UPDATE drafts SET status=?, decided_at=?, scheduled_for=CASE "
         "WHEN ?='approved' AND (scheduled_for IS NULL OR julianday(scheduled_for)<julianday(?)) THEN ? ELSE scheduled_for END "
@@ -418,6 +422,8 @@ def _set_draft_decision(conn: sqlite3.Connection, draft_id: str, decision: str, 
         "(SELECT MAX(id) FROM publish_runs s WHERE s.draft_id=r.draft_id))",
         (decision, decided_at, decision, decided_at, late, draft_id, decision),
     ).rowcount
+    if changed and released is not None:
+        conn.execute("UPDATE drafts SET reel=? WHERE draft_id=?", (released, draft_id))
     return bool(changed)
 
 
