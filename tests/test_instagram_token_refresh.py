@@ -362,6 +362,30 @@ class DailyRefreshIntegrationTests(unittest.TestCase):
                 self.assertEqual(env[TOKEN_KEY], ROTATED_TOKEN)
                 self.assertEqual(env["INSTAGRAM_AUTO_PUBLISH"], "0")
 
+    def test_publishing_waits_for_a_working_app_post_check(self):
+        for watched, publishes in (
+            ("watch failed (GraphAPIError)", False),
+            ("app posts 0, pulses failed (OperationalError)", True),
+        ):
+            with self.subTest(watched=watched), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                with (
+                    patch.dict(cli.os.environ, {}, clear=True),
+                    patch.object(cli.token_refresh, "tick", return_value="not_due"),
+                    patch.object(cli, "daily", return_value="skipped"),
+                    patch.object(cli.render, "render_due"),
+                    patch.object(cli, "_watch_posts", return_value=watched),
+                    patch.object(cli.publish, "tick", return_value="publish_off") as publish,
+                    patch.object(cli, "_post_reports", return_value="reports_off") as reports,
+                    patch.object(cli, "_capture_followers", return_value="followers_off"),
+                    patch.object(cli, "_capture_stories", return_value="stories_off"),
+                    redirect_stdout(io.StringIO()),
+                ):
+                    args = ["--env-file", str(root / ".env"), "--database", str(root / "db"), "daily"]
+                    self.assertEqual(cli.main(args + ["--media", str(root / "media")]), 0)
+                self.assertEqual(publish.called, publishes)
+                reports.assert_called_once()
+
 
 if __name__ == "__main__":
     unittest.main()
