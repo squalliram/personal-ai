@@ -127,13 +127,38 @@ def draft_run_summary(path):
             runs = db.execute(
                 "SELECT strftime('%Y-%m-%dT%H:%M:%SZ',started_at) AS started_at_utc, "
                 "CASE WHEN outcome IN ('ok','partial','failed','not_configured','skipped','gave_up') "
-                "THEN outcome ELSE 'other' END AS outcome, drafts "
+                "THEN outcome ELSE 'other' END AS outcome, drafts, substr(error,1,300) AS error "
                 "FROM daily_runs WHERE julianday(started_at)>=julianday(?) ORDER BY julianday(started_at),id",
                 ("2026-12-09T00:00:00Z",),
             )
-            return {"status": "available", "runs": [dict(row) for row in runs]}
+            runs = [dict(row) for row in runs]
+            drafts = db.execute(
+                "SELECT draft_id, kind, status, created_at, json_extract(reel,'$.render') AS render, "
+                "json_extract(reel,'$.image_review.status') AS review, json_extract(reel,'$.app_file') AS app_file "
+                "FROM drafts WHERE julianday(created_at)>=julianday(?) ORDER BY created_at",
+                ("2026-12-09T00:00:00Z",),
+            ).fetchall()
+            return {"status": "available", "runs": runs, "drafts": [dict(row) for row in drafts]}
     except sqlite3.Error:
         return {"status": "unavailable"}
+
+
+def cron_schedule():
+    import re
+    import subprocess
+
+    try:
+        lines = subprocess.run(["crontab", "-l"], capture_output=True, text=True, timeout=10).stdout.splitlines()
+    except Exception as exc:
+        return {"status": type(exc).__name__}
+    out = []
+    for line in lines:
+        if line.strip().startswith("#") or "instagram" not in line:
+            continue
+        fields = line.split()
+        module = re.search(r"-m\s+(instagram_agent\S*)(\s+\w+)?", line)
+        out.append(" ".join(fields[:5]) + " " + (module.group(0) if module else "?"))
+    return {"status": "available", "entries": out}
 
 
 def main():
@@ -170,6 +195,7 @@ def main():
         "app_diagnostics": app_diagnostics(app),
         "ai_usage": ai_usage_summary(checkout / "data/jarvis_ai_usage.sqlite3"),
         "instagram_draft_runs_since_dec_9": draft_run_summary(checkout / "data/instagram.sqlite3"),
+        "instagram_cron": cron_schedule(),
     }
     uapi = shutil.which("uapi") or (
         "/usr/local/cpanel/bin/uapi" if Path("/usr/local/cpanel/bin/uapi").is_file() else None
