@@ -587,6 +587,23 @@ class ReelPublishTests(Case):
         self.assertTrue(publish.held(row))
         self.assertTrue(publish.rendered(row))
 
+    def test_a_take_for_the_app_while_rendering_survives_the_render(self):
+        with self.conn:
+            self.conn.execute("UPDATE drafts SET reel=json_set(reel, '$.render', 'pending')")
+
+        def taken_meanwhile(conn, media_dir, draft_id, reel):
+            self.assertEqual(storage.take_for_app(self.conn, draft_id, MADE.isoformat()), "ok")
+            return {**reel, "render": "done"}
+
+        with (
+            patch.object(render, "render", taken_meanwhile),
+            patch.object(render.image_review, "frames", return_value={"status": "passed", "frames": [], "reasons": []}),
+        ):
+            render.render_due(self.conn, self.media, now=MADE)
+        [row] = self.conn.execute("SELECT * FROM drafts").fetchall()
+        self.assertTrue(publish.manual(row))
+        self.assertTrue(publish.rendered(row))
+
     def test_a_passing_approved_reel_posts_once_and_notifies(self):
         storage.decide_draft(self.conn, "b" * 16, "approved", MADE.isoformat())
         graph = ReelGraph(statuses=("FINISHED",))

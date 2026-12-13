@@ -510,9 +510,13 @@ def render_due(
                     stored = json.loads(latest[0] or "{}") if latest else {}
                 except (TypeError, ValueError):
                     stored = {}
+                stored = stored if isinstance(stored, dict) else {}
                 for key in ("hold", "hold_version"):  # set by the owner while this rendered
-                    if isinstance(stored, dict) and key in stored:
+                    if key in stored:
                         reel[key] = stored[key]
+                reel.pop("manual_at", None)  # taken for the app, or handed back by approving, meanwhile
+                if stored.get("manual_at"):
+                    reel["manual_at"] = stored["manual_at"]
                 conn.execute(
                     "UPDATE drafts SET reel=? WHERE draft_id=? AND kind='reel'",
                     (json.dumps(reel, ensure_ascii=False), row["draft_id"]),
