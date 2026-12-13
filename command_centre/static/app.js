@@ -1872,11 +1872,80 @@
     return el("div", { class: "ig-actions" }, copy, el("span", { class: "ig-downloads" }, "Download: ", downloads));
   }
 
+  // Meta's API can't add Instagram's in-app music, so the owner can post a made reel from the app herself:
+  // the first tap fetches the music-free video, the second copies the caption and opens the share sheet
+  // (Instagram on an iPhone), where she adds the suggested trending sound and pastes the caption.
+  function appKit(draft) {
+    const sound = draft.reel.app_sound;
+    const status = el("p", { class: "muted", role: "status" });
+    const button = el("button", { type: "button", class: "primary" }, "Post with trending sound");
+    const caption = draft.hashtags.length ? `${draft.caption}\n\n${draft.hashtags.join(" ")}` : draft.caption;
+    const name = `instafoodielove-${draft.created_on}.mp4`;
+    let file = null;
+    button.addEventListener("click", async () => {
+      if (!file) {
+        button.disabled = true;
+        status.textContent = "Getting the video ready…";
+        const taken = await api("api/v1/instagram/app-take", { method: "POST", body: { draft_id: draft.draft_id } });
+        if (taken.status === 401) { showLogin("Your session has ended. Sign in again."); return; }
+        if (!taken.ok) {
+          status.textContent = (taken.data && taken.data.error) === "already_decided"
+            ? "It's already being posted, posted or rejected. Refresh to see its status."
+            : (taken.data && taken.data.error) === "not_reviewed"
+              ? "Its pictures haven't passed the image check yet, so it can't be posted."
+              : "Couldn't get the video. Try again in a moment.";
+          button.disabled = false;
+          return;
+        }
+        draft.reel.manual = true;
+        try {
+          const response = await fetch(`api/v1/instagram/app-video?draft=${encodeURIComponent(draft.draft_id)}`, { credentials: "same-origin", cache: "no-store" });
+          if (!response.ok) throw new Error(String(response.status));
+          file = new File([await response.blob()], name, { type: "video/mp4" });
+          button.textContent = "Open in Instagram";
+          status.textContent = "Ready. Tap Open in Instagram: the caption is copied as you go.";
+        } catch {
+          status.textContent = "Couldn't get the video. Try again in a moment.";
+        }
+        button.disabled = false;
+        return;
+      }
+      const copied = navigator.clipboard ? navigator.clipboard.writeText(caption).then(() => true, () => false) : Promise.resolve(false);
+      const paste = async () => (await copied) ? "paste the caption" : "copy the caption from above (it couldn't be copied for you)";
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        try {
+          await navigator.share({ files: [file] });
+          status.textContent = `In Instagram: choose Reel, tap Audio, add the sound below, ${await paste()} and share.`;
+        } catch (error) {
+          if (error && error.name !== "AbortError") status.textContent = "Sharing didn't open. Tap again, or save the video and post it from Instagram.";
+        }
+        return;
+      }
+      const link = el("a", { href: URL.createObjectURL(file), download: name });
+      document.body.append(link);
+      link.click();
+      link.remove();
+      status.textContent = (await copied)
+        ? "Video saved and caption copied. Post it from Instagram with the sound below."
+        : "Video saved. Copy the caption from above (it couldn't be copied for you), then post it from Instagram with the sound below.";
+    });
+    const pick = sound
+      ? el("p", {}, el("strong", {}, "Trending sound to add: "), `"${sound.title}" by ${sound.artist}. `,
+        el("span", { class: "muted" }, `Trending for: ${sound.trend} (`, el("a", { href: sound.source, target: "_blank", rel: "noopener" }, `seen ${sound.seen_on}`), ")."))
+      : el("p", {}, el("strong", {}, "Trending sound: "), "none fresh on file; in Instagram's Audio picker, choose an upbeat track marked Trending.");
+    return el("div", { class: "ig-app-kit" }, pick,
+      muted(`Best time to post: ${when(draft.scheduled_for)}. Tapping the button makes this reel yours to post, so Jarvis won't post it too; it spots your post on Instagram and tracks it.`),
+      el("div", { class: "ig-actions" }, button), status);
+  }
+
   function publishNote(draft, auto) {
     if (draft.publishing) return muted("Posting to Instagram now. It can no longer be approved or rejected.");
     if (draft.publish_error) return muted(`Last publish attempt failed: ${draft.publish_error}`);
     if (draft.kind === "reel" && draft.reel && draft.reel.render === "pending") return muted("The reel is being made on the next daily run; it can't post until then.");
     if (draft.kind === "reel" && draft.reel && draft.reel.render === "failed") return muted(`The reel couldn't be made (${draft.reel.render_error || "unknown error"}), so it won't post. Delete it or send the media again.`);
+    if (draft.kind === "reel" && draft.reel && draft.reel.manual) return muted(draft.status === "pending"
+      ? "You're posting this one from the Instagram app, so Jarvis won't post it. Approve it instead if you'd rather Jarvis posts it."
+      : "You're posting this one from the Instagram app, so Jarvis won't post it.");
     if (!auto) return null;
     if (draft.will_post && draft.posts_at) return muted(`Posts to Instagram automatically at ${when(draft.posts_at)} unless you reject it before then.`);
     if (draft.kind === "reel" && draft.reel && draft.reel.hold && draft.status === "pending") return muted("Held for your approval: it only posts once you approve it.");
@@ -1937,6 +2006,9 @@
     ];
     const note = publishNote(draft, auto);
     if (note) children.push(note);
+    // an approved reel with auto-posting on is the publisher's, unless the owner already took it
+    const manual = draft.reel && (draft.status === "pending" || (draft.status === "approved" && (draft.reel.manual || !auto)));
+    if (isReel && draft.reel.app_video && manual && !draft.publishing && canDecide) children.push(appKit(draft));
     if (draft.status === "approved" && !draft.publishing && canDecide) {
       const reject = el("button", { type: "button" }, "Reject");
       const status = el("p", { class: "muted", role: "status" });
@@ -1958,7 +2030,9 @@
     } else if (draft.status === "pending") {
       children.push(muted("Approving or rejecting needs RECOMMEND permission."));
     } else if (draft.status === "approved" && !auto) {
-      children.push(muted(draft.kind === "reel" && draft.reel && draft.reel.source === "photos"
+      children.push(muted(draft.kind === "reel" && draft.reel && draft.reel.app_video
+        ? "Approved, but automatic posting is off. Post the made reel yourself with a trending sound below."
+        : draft.kind === "reel" && draft.reel && draft.reel.source === "photos"
         ? "Approved, but automatic posting is off. Download the slides to assemble a reel manually, or switch automatic posting on to publish the made reel and Story."
         : draft.kind === "reel"
         ? "Approved. Post it yourself: share your original clip as a reel, add the on-screen text above in Instagram's editor and copy the caption."

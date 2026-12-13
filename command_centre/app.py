@@ -321,8 +321,10 @@ class CommandCentreApp:
                 self.instagram_calendar_advance, Permission.RECOMMEND, csrf=True
             ),
             ("GET", "/api/v1/instagram/slide"): Route(self.instagram_slide, Permission.READ),
+            ("GET", "/api/v1/instagram/app-video"): Route(self.instagram_app_video, Permission.READ),
             ("POST", "/api/v1/instagram/decision"): Route(self.instagram_decision, Permission.RECOMMEND, csrf=True),
             ("POST", "/api/v1/instagram/hold"): Route(self.instagram_hold, Permission.RECOMMEND, csrf=True),
+            ("POST", "/api/v1/instagram/app-take"): Route(self.instagram_app_take, Permission.RECOMMEND, csrf=True),
             ("POST", "/api/v1/instagram/uploads"): Route(self.instagram_upload, Permission.RECOMMEND, csrf=True),
             ("POST", "/api/v1/instagram/uploads/delete"): Route(
                 self.instagram_upload_delete, Permission.RECOMMEND, csrf=True
@@ -1542,6 +1544,46 @@ class CommandCentreApp:
                     return 200, (stream.read(), content_type), []
         return _error(404, "not_found")
 
+    def instagram_app_video(self, request: Request) -> Result:
+        """A rendered reel without library music, for posting from the Instagram app with a trending sound."""
+        draft = request.query("draft") or ""
+        if not sources.DRAFT_ID.fullmatch(draft):
+            return _error(400, "invalid_parameters")
+        if not self._reviewed_reel(draft):
+            return _error(404, "not_found")
+        media = self.settings.instagram_media
+        if media is None or media.is_symlink() or (media / draft).is_symlink():
+            return _error(404, "not_found")
+        for name in ("app.mp4", "reel.mp4"):
+            try:
+                fd = os.open(media / draft / name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            except OSError:
+                continue
+            with os.fdopen(fd, "rb") as stream:
+                if stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+                    headers = [("Content-Disposition", f'inline; filename="instafoodielove-{draft}.mp4"')]
+                    return 200, (stream.read(), "video/mp4"), headers
+        return _error(404, "not_found")
+
+    def _reviewed_reel(self, draft_id: str) -> bool:
+        """A reel draft whose frames passed the image review, so its video may leave Command Centre."""
+        path = self.settings.instagram_db
+        if path is None or path.is_symlink() or not path.is_file():
+            return False
+        conn = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True, timeout=5)
+        try:
+            row = conn.execute("SELECT kind, reel FROM drafts WHERE draft_id=?", (draft_id,)).fetchone()
+        except sqlite3.Error:
+            return False
+        finally:
+            conn.close()
+        if row is None or row[0] != "reel":
+            return False
+        try:
+            return instagram_storage.image_review_passed(json.loads(row[1] or "{}"))
+        except ValueError:
+            return False
+
     def instagram_hold(self, request: Request) -> Result:
         """Hold a pending reel for the owner's approval, or let it post automatically if it passes review."""
         body, error = _json_body(request.environ)
@@ -1580,6 +1622,41 @@ class CommandCentreApp:
         state = "held" if body["hold"] else "released"
         self.audit.record("instagram_hold", state, actor="owner", draft=draft_id, client=request.client)
         return 200, {"draft_id": draft_id, "hold": body["hold"]}, []
+
+    def instagram_app_take(self, request: Request) -> Result:
+        """The owner takes a reel to post from the Instagram app: recorded before the video is handed out, so the
+        publisher never posts it too."""
+        body, error = _json_body(request.environ)
+        if error:
+            return error
+        if (
+            not isinstance(body, dict)
+            or set(body) != {"draft_id"}
+            or not isinstance(body["draft_id"], str)
+            or not sources.DRAFT_ID.fullmatch(body["draft_id"])
+        ):
+            return _error(400, "invalid_request")
+        path = self.settings.instagram_db
+        if path is None or path.is_symlink() or not path.is_file():
+            return _error(404, "not_found")
+        draft_id = body["draft_id"]
+        conn = sqlite3.connect(path, timeout=5)
+        try:
+            taken_at = datetime.fromtimestamp(self.clock(), timezone.utc).isoformat(timespec="seconds")
+            outcome = instagram_storage.take_for_app(conn, draft_id, taken_at)
+        finally:
+            conn.close()
+        if outcome == "not_found":
+            return _error(404, "not_found")
+        if outcome == "not_open":
+            return _error(409, "already_decided")
+        if outcome == "not_reviewed":
+            return _error(409, "not_reviewed")
+        if outcome == "ok":
+            with self._collect_lock:
+                self._collected = None
+            self.audit.record("instagram_app_take", "taken", actor="owner", draft=draft_id, client=request.client)
+        return 200, {"draft_id": draft_id, "manual": True}, []
 
     def instagram_decision(self, request: Request) -> Result:
         """Approve or reject a pending draft. Reject stops it posting; Approve lets a weaker draft post at its slot."""

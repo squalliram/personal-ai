@@ -132,7 +132,7 @@ class OwnerPhotoReelTests(unittest.TestCase):
             self.assertTrue(storage.decide_draft(self.conn, draft_id, decision, stamp))
             replay = self.queue(runtime=unavailable)
             self.assertEqual(replay["status"], decision)
-            self.assertEqual(replay["scheduled_for"], stamp)
+            self.assertEqual(replay["scheduled_for"], storage.approved_slot(None, stamp))  # midnight: next peak
             self.assertFalse(replay["hold"])
             self.assertEqual(replay["intake"], held)
             self.assertEqual(replay["video"], queued["video"])
