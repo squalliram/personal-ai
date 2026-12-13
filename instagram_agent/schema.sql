@@ -156,6 +156,7 @@ CREATE TABLE IF NOT EXISTS post_pulses (
     comments INTEGER,
     shares INTEGER,
     saved INTEGER,
+    notified INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (media_id, checkpoint)
 );
 CREATE INDEX IF NOT EXISTS post_pulses_checkpoint ON post_pulses(checkpoint);

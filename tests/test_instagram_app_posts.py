@@ -202,6 +202,22 @@ class AppPostTests(unittest.TestCase):
                 post_report.watch(self.conn, self.env, POSTED, graph), "app posts 1, pulses failed (OperationalError)"
             )
 
+    def test_a_pulse_note_that_failed_to_store_is_sent_later_from_the_kept_check(self):
+        graph = AppGraph([reel("100", "Cold night menu, sorted!\nThree bowls.")])
+        post_report.discover(self.conn, graph, POSTED + timedelta(minutes=30))
+        with patch.object(post_report, "notify", return_value=None):
+            self.assertEqual(
+                post_report.pulses(self.conn, graph, self.env, POSTED + timedelta(hours=4, minutes=45)), "pulses 0"
+            )
+        self.assertEqual(
+            post_report.pulses(self.conn, graph, self.env, POSTED + timedelta(hours=5, minutes=15)), "pulses 1"
+        )
+        self.assertEqual(
+            post_report.pulses(self.conn, graph, self.env, POSTED + timedelta(hours=5, minutes=30)), "pulses 0"
+        )
+        rows = self.conn.execute("SELECT checkpoint, views, notified FROM post_pulses").fetchall()
+        self.assertEqual([tuple(r) for r in rows], [("2h", 120, 1)])
+
     def test_pulses_report_each_new_reel_once_at_two_and_six_hours(self):
         graph = AppGraph([reel("100", "Cold night menu, sorted!\nThree bowls.")])
         post_report.discover(self.conn, graph, POSTED + timedelta(minutes=30))

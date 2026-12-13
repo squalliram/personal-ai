@@ -41,6 +41,7 @@ SHOWN = (("reach", "reach"), ("views", "views"), ("likes", "likes"), ("comments"
          ("shares", "shares"), ("avg_watch_ms", "avg watch"), ("follows", "follows"),
          ("profile_visits", "profile visits"))  # fmt: skip
 # Early checks on a new reel: name, age at which it is due, and how long after that it may still be taken.
+PULSE_RETRY = timedelta(days=1)  # how long after a check its unsent note is still worth sending
 PULSES = (("2h", timedelta(hours=2), timedelta(hours=3)), ("6h", timedelta(hours=6), timedelta(hours=6)))
 PULSE_METRICS = ("views", "reach", "likes", "comments", "shares", "saved")
 DISCOVER_LIMIT = 10
@@ -499,39 +500,49 @@ def discover(conn: sqlite3.Connection, client: GraphClient, now: datetime) -> st
 
 def pulses(conn: sqlite3.Connection, client: GraphClient, env: dict, now: datetime) -> str:
     """2- and 6-hour checks on each new reel: its numbers so far against earlier reels at the same age."""
-    taken = {(row[0], row[1]) for row in conn.execute("SELECT media_id, checkpoint FROM post_pulses")}
+    taken = {(row["media_id"], row["checkpoint"]): dict(row) for row in conn.execute("SELECT * FROM post_pulses")}
     sent = 0
     for post in published(conn):
         at = parse_time(post["published_at"])
         if post["kind"] == "story" or at is None:
             continue
         for name, after, grace in PULSES:
-            if (post["media_id"], name) in taken or not after <= now - at < after + grace:
+            stored = taken.get((post["media_id"], name))
+            link = command_centre_link(env, "instagram")
+            if stored is None:
+                if not after <= now - at < after + grace:
+                    continue
+                try:
+                    media, values = fetch(client, post["media_id"])
+                except (GraphAPIError, ValueError, KeyError, TypeError, AttributeError):
+                    continue  # retried on the next tick while the check is still open
+                link = safe_link(media.get("permalink")) or link
+                with conn:  # kept before the note, so a note that fails to store is retried from it
+                    conn.execute(
+                        f"INSERT OR IGNORE INTO post_pulses(media_id,checkpoint,captured_at,{','.join(PULSE_METRICS)}) "
+                        f"VALUES(?,?,?,{','.join('?' * len(PULSE_METRICS))})",
+                        (
+                            post["media_id"],
+                            name,
+                            now.isoformat(timespec="seconds"),
+                            *(values.get(m) for m in PULSE_METRICS),
+                        ),
+                    )
+            elif stored["notified"] or now - at >= after + PULSE_RETRY:
                 continue
-            try:
-                media, values = fetch(client, post["media_id"])
-            except (GraphAPIError, ValueError, KeyError, TypeError, AttributeError):
-                continue  # retried on the next tick while the check is still open
+            else:
+                values = stored
             earlier = conn.execute(
                 "SELECT * FROM post_pulses WHERE checkpoint=? AND media_id!=?", (name, post["media_id"])
             )
-            rows = [dict(row) for row in earlier]
-            text = _pulse_summary(post["topic"], name, at, values, rows)
-            link = safe_link(media.get("permalink")) or command_centre_link(env, "instagram")
+            text = _pulse_summary(post["topic"], name, at, values, [dict(row) for row in earlier])
             key = f"instagram-pulse:{post['media_id']}:{name}"
             if notify("instagram", "info", text, link, key=key, env=env, now=now) is None:
-                continue  # not stored: taken again, and the note retried under the same key, on the next tick
+                continue  # the stored check is noted again, under the same key, on a later tick
             sent += 1
             with conn:
                 conn.execute(
-                    f"INSERT OR IGNORE INTO post_pulses(media_id,checkpoint,captured_at,{','.join(PULSE_METRICS)}) "
-                    f"VALUES(?,?,?,{','.join('?' * len(PULSE_METRICS))})",
-                    (
-                        post["media_id"],
-                        name,
-                        now.isoformat(timespec="seconds"),
-                        *(values.get(m) for m in PULSE_METRICS),
-                    ),
+                    "UPDATE post_pulses SET notified=1 WHERE media_id=? AND checkpoint=?", (post["media_id"], name)
                 )
     return f"pulses {sent}"
 
