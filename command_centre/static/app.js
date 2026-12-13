@@ -2005,7 +2005,7 @@
     const note = publishNote(draft, auto);
     if (note) children.push(note);
     // an approved reel with auto-posting on is the publisher's, unless the owner already took it
-    const manual = draft.reel && (draft.reel.manual || draft.status === "pending" || (draft.status === "approved" && !auto));
+    const manual = draft.reel && (draft.status === "pending" || (draft.status === "approved" && (draft.reel.manual || !auto)));
     if (isReel && draft.reel.app_video && manual && !draft.publishing && canDecide) children.push(appKit(draft));
     if (draft.status === "approved" && !draft.publishing && canDecide) {
       const reject = el("button", { type: "button" }, "Reject");
