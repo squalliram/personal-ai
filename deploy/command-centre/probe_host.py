@@ -129,14 +129,20 @@ def draft_run_summary(path):
                 "CASE WHEN outcome IN ('ok','partial','failed','not_configured','skipped','gave_up') "
                 "THEN outcome ELSE 'other' END AS outcome, drafts, substr(error,1,300) AS error "
                 "FROM daily_runs WHERE julianday(started_at)>=julianday(?) ORDER BY julianday(started_at),id",
-                ("2026-12-09T00:00:00Z",),
+                ("2026-12-13T00:00:00Z",),
             )
             runs = [dict(row) for row in runs]
             drafts = db.execute(
                 "SELECT draft_id, kind, status, created_at, json_extract(reel,'$.render') AS render, "
-                "json_extract(reel,'$.image_review.status') AS review, json_extract(reel,'$.app_file') AS app_file "
+                "json_extract(reel,'$.image_review.status') AS review, json_extract(reel,'$.app_file') AS app_file, "
+                "category, scheduled_for, decided_at, length(caption) AS caption_chars, "
+                "length(caption)-length(replace(caption,'#','')) AS hashtags, "
+                "json_extract(reel,'$.source') AS source, json_extract(reel,'$.seconds') AS seconds, "
+                "json_extract(reel,'$.app_sound.title') AS sound_title, json_extract(reel,'$.app_sound.artist') AS sound_artist, "
+                "json_extract(reel,'$.app_sound.source') AS sound_source, json_extract(reel,'$.app_sound.seen_on') AS sound_seen_on, "
+                "json_extract(reel,'$.manual_at') AS manual_at, substr(json_extract(reel,'$.image_review.notes'),1,200) AS review_notes "
                 "FROM drafts WHERE julianday(created_at)>=julianday(?) ORDER BY created_at",
-                ("2026-12-09T00:00:00Z",),
+                ("2026-12-13T00:00:00Z",),
             ).fetchall()
             return {"status": "available", "runs": runs, "drafts": [dict(row) for row in drafts]}
     except sqlite3.Error:
