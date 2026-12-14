@@ -136,7 +136,7 @@ def draft_run_summary(path):
                 "SELECT draft_id, kind, status, created_at, json_extract(reel,'$.render') AS render, "
                 "json_extract(reel,'$.image_review.status') AS review, json_extract(reel,'$.app_file') AS app_file, "
                 "category, scheduled_for, decided_at, length(caption) AS caption_chars, "
-                "length(caption)-length(replace(caption,'#','')) AS hashtags, "
+                "length(trim(hashtags))-length(replace(trim(hashtags),' ',''))+(length(trim(coalesce(hashtags,'')))>0) AS hashtags, "
                 "json_extract(reel,'$.source') AS source, json_extract(reel,'$.seconds') AS seconds, "
                 "json_extract(reel,'$.app_sound.title') AS sound_title, json_extract(reel,'$.app_sound.artist') AS sound_artist, "
                 "json_extract(reel,'$.app_sound.source') AS sound_source, json_extract(reel,'$.app_sound.seen_on') AS sound_seen_on, "
