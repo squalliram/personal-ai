@@ -10,6 +10,7 @@ from command_centre_fixtures import Client, Clock, make_app, make_settings
 from test_instagram_drafts import MORNING, FakeAI, raw_draft
 
 import notifications
+from command_centre.app import _form_parts
 from command_centre.security import Permission
 from instagram_agent import cli, content_plan, drafts, recipe_series, storage, uploads
 from instagram_agent.openai_client import OpenAIError
@@ -50,6 +51,38 @@ def form(note=NOTE, files=(), boundary="XyZ"):
         )
         parts.append(head.encode() + data + b"\r\n")
     return b"".join(parts) + f"--{boundary}--\r\n".encode(), f"multipart/form-data; boundary={boundary}"
+
+
+class MultipartFormTests(unittest.TestCase):
+    def parse(self, raw, *, max_parts=2):
+        environ = {
+            "CONTENT_TYPE": 'multipart/form-data; boundary="XyZ"',
+            "CONTENT_LENGTH": str(len(raw)),
+            "wsgi.input": io.BytesIO(raw),
+        }
+        return _form_parts(environ, 4096, max_parts)
+
+    def test_binary_payload_keeps_bytes_and_boundary_prefixes(self):
+        data = b"\xff\x00\r\n--XyZ-extra\r\n"
+        raw, _ = form(files=[data])
+        self.assertEqual(self.parse(raw), ([("note", False, NOTE.encode()), ("photos", True, data)], None))
+
+    def test_container_part_types_are_refused(self):
+        raw, _ = form()
+        for header in (b"MuLtIpArT/MiXeD", b"message/rfc822", b"message/delivery-status"):
+            with self.subTest(header=header):
+                body = raw.replace(b"\r\n\r\n", b"\r\nContent-Type: " + header + b"\r\n\r\n", 1)
+                parts, error = self.parse(body)
+                self.assertIsNone(parts)
+                self.assertEqual(error[:2], (400, {"error": "invalid_request"}))
+
+    def test_part_count_and_closing_delimiter_are_required(self):
+        raw, _ = form(files=[b"photo"])
+        for body, max_parts in ((raw, 1), (raw.removesuffix(b"--XyZ--\r\n"), 2)):
+            with self.subTest(max_parts=max_parts):
+                parts, error = self.parse(body, max_parts=max_parts)
+                self.assertIsNone(parts)
+                self.assertEqual(error[:2], (400, {"error": "invalid_request"}))
 
 
 class SniffTests(unittest.TestCase):
