@@ -61,6 +61,8 @@ STATIC_FILES = {
 }
 MAX_BODY_BYTES = 4096
 MAX_TELEGRAM_BODY_BYTES = 64 * 1024
+MAX_FORM_HEADER_BYTES = 8192
+FORM_BOUNDARY = re.compile(r"[a-zA-Z0-9'()+_,./:=? -]{0,69}[a-zA-Z0-9'()+_,./:=?-]")
 # Overview, integrations, automations, modules and the assistant share one snapshot. It is reused until a
 # source file changes or this many seconds pass, so time-based health (stale, overdue) stays current.
 COLLECT_TTL_SECONDS = 30
@@ -127,7 +129,9 @@ def _json_body(environ: dict, limit: int = MAX_BODY_BYTES) -> tuple[object, Resu
         return None, _error(400, "invalid_request")
 
 
-def _form_parts(environ: dict, limit: int) -> tuple[list[tuple[str, bool, bytes]] | None, Result | None]:
+def _form_parts(
+    environ: dict, limit: int, max_parts: int
+) -> tuple[list[tuple[str, bool, bytes]] | None, Result | None]:
     """(name, is_file, data) for each part of a multipart/form-data body of at most `limit` bytes."""
     content_type = environ.get("CONTENT_TYPE", "")
     if content_type.split(";")[0].strip().lower() != "multipart/form-data" or "boundary=" not in content_type:
@@ -138,19 +142,56 @@ def _form_parts(environ: dict, limit: int) -> tuple[list[tuple[str, bool, bytes]
         return None, _error(400, "invalid_request")
     if not 0 < length <= limit:
         return None, _error(413 if length > 0 else 400, "upload_too_large" if length > 0 else "invalid_request")
+    if len(content_type) > MAX_FORM_HEADER_BYTES or "\r" in content_type or "\n" in content_type:
+        return None, _error(400, "invalid_request")
+    parser = email.parser.BytesHeaderParser(policy=email.policy.HTTP)
+    try:
+        header = f"Content-Type: {content_type}\r\n\r\n".encode("latin-1")
+        boundary = parser.parsebytes(header).get_boundary()
+    except (RecursionError, ValueError):
+        return None, _error(400, "invalid_request")
+    if not boundary or not FORM_BOUNDARY.fullmatch(boundary):
+        return None, _error(400, "invalid_request")
+
     body = environ["wsgi.input"].read(length)
     if len(body) != length:
         return None, _error(400, "invalid_request")
-    header = f"Content-Type: {content_type}\r\nMIME-Version: 1.0\r\n\r\n".encode("latin-1", "replace")
-    message = email.parser.BytesParser(policy=email.policy.HTTP).parsebytes(header + body)
-    if not message.is_multipart() or message.defects:
+    # Only scan for the outer delimiter. Parse bounded headers separately and treat the body
+    # of each part as opaque bytes, so no MIME type can trigger recursive parsing.
+    delimiter = re.compile(
+        rb"(?:\A|\r\n)--" + re.escape(boundary.encode("ascii")) + rb"(?:(--)[ \t]*(?:\r\n|\Z)|[ \t]*\r\n)"
+    )
+    marker = delimiter.search(body)
+    if marker is None or marker[1]:
         return None, _error(400, "invalid_request")
     parts = []
-    for part in message.iter_parts():
-        data = part.get_payload(decode=True)
-        if part.get_content_disposition() != "form-data" or not isinstance(data, bytes):
+    while not marker[1]:
+        if len(parts) >= max_parts:
             return None, _error(400, "invalid_request")
-        parts.append((part.get_param("name", header="content-disposition"), part.get_filename() is not None, data))
+        start = marker.end()
+        marker = delimiter.search(body, start)
+        if marker is None:
+            return None, _error(400, "invalid_request")
+        end = body.find(b"\r\n\r\n", start, min(marker.start(), start + MAX_FORM_HEADER_BYTES))
+        if end < 0:
+            return None, _error(400, "invalid_request")
+        try:
+            part = parser.parsebytes(body[start : end + 4])
+            if (
+                part.defects
+                or part.get_content_maintype() in {"multipart", "message"}
+                or part.get_content_disposition() != "form-data"
+            ):
+                return None, _error(400, "invalid_request")
+            name = part.get_param("name", header="content-disposition")
+            is_file = part.get_filename() is not None
+            data = body[end + 4 : marker.start()]
+            if "Content-Transfer-Encoding" in part:
+                part.set_payload(data)
+                data = part.get_payload(decode=True)
+        except (RecursionError, ValueError):
+            return None, _error(400, "invalid_request")
+        parts.append((name, is_file, data))
     return parts, None
 
 
@@ -173,7 +214,8 @@ def _fields(parts, files: str, texts: set[str]) -> tuple[dict[str, str], list[by
 
 def _photo_form(environ: dict) -> tuple[tuple[str, list[bytes], dict] | None, Result | None]:
     """The note, photo files and reel choices (`reel`, `music`, `mix`) from a photo upload, nothing else."""
-    parts, error = _form_parts(environ, instagram_uploads.MAX_UPLOAD_BYTES)
+    # Four text fields, plus one extra file so the existing photo_count error can be returned.
+    parts, error = _form_parts(environ, instagram_uploads.MAX_UPLOAD_BYTES, instagram_uploads.MAX_PHOTOS + 5)
     if error:
         return None, error
     if sum(1 for name, is_file, _ in parts if is_file and name == "photos") > instagram_uploads.MAX_PHOTOS:
@@ -1327,7 +1369,7 @@ class CommandCentreApp:
         """Add a track the owner has the rights to, with its licence and source, to the reel music library."""
         if not self._instagram_ready():
             return _error(404, "not_found")
-        parts, error = _form_parts(request.environ, instagram_music.MAX_TRACK_BYTES + 64 * 1024)
+        parts, error = _form_parts(request.environ, instagram_music.MAX_TRACK_BYTES + 64 * 1024, 4)
         if error:
             return error
         found = _fields(parts, "track", {"title", "licence", "source"})
