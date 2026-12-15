@@ -39,6 +39,7 @@ reviews:
         - Never log tokens, cookies, passphrases or request bodies (CWE-532).
         - Every response must keep the strict CSP; render text with `textContent`, not `innerHTML` (CWE-79).
         - Every figure shown must be labelled measured, estimated or inferred.
+        - Bound upload size, part count and headers, and reject malformed or nested multipart input.
     - path: "octopus_energy/**/*.py"
       instructions: |
         Octopus Energy sync, storage and analytics. Read-only against the Octopus API.
@@ -66,10 +67,12 @@ reviews:
         - Tokens come from the environment or `.env` only; never log them (CWE-532, CWE-798).
         - Validate every URL fetched for media against SSRF (CWE-918).
         - Drafts must not repeat a topic from the last 14 days.
+        - Preserve manual-post ownership across concurrent updates and recheck it under the publish lock.
     - path: "notifications/**"
       instructions: |
         The only approved recipient is the owner's own Telegram chat (`TELEGRAM_CHAT_ID`). Do not add recipients or bots.
         Never include secrets in a message. Every notification is also stored for the Command Centre Inbox.
+        - Preserve the committed Inbox record and retry delivery without creating a duplicate.
     - path: "deploy/**"
       instructions: |
         Production deploy code. Remote paths and SHAs are validated against strict regexes before use; shell
@@ -79,6 +82,7 @@ reviews:
       instructions: |
         Shell and Python helpers. Shell: `set -euo pipefail`, quote every expansion, no `eval`. Fail loudly; never
         swallow errors. Do not echo secrets.
+        - Clean abandoned plaintext staging safely after interruption, while protecting files still in use by workers.
     - path: ".github/workflows/**"
       instructions: |
         Pin third-party actions to a version or SHA, use least-privilege `permissions:`, never interpolate
