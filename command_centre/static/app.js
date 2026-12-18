@@ -638,6 +638,12 @@
     for (const path of paths) { cache.delete(path); inflight.delete(path); }
   }
 
+  function forgetInstagram() { // other sections' pending loads carry on
+    forget("api/v1/instagram/drafts", "api/v1/overview");
+    sectionViews.delete("instagram");
+    sectionViews.delete("overview");
+  }
+
   // Cache data fetched outside load(); returns whether it differs from what was cached.
   function remember(path, data) {
     const json = JSON.stringify(data);
@@ -1889,19 +1895,20 @@
         const taken = await api("api/v1/instagram/app-take", { method: "POST", body: { draft_id: draft.draft_id } });
         if (taken.status === 401) { showLogin("Your session has ended. Sign in again."); return; }
         if (!taken.ok) {
+          if (!taken.status) forgetInstagram(); // it may have been recorded: the next view shows the server's state
           status.textContent = (taken.data && taken.data.error) === "already_decided"
             ? "It's already being posted, posted or rejected. Refresh to see its status."
             : (taken.data && taken.data.error) === "not_reviewed"
               ? "Its pictures haven't passed the image check yet, so it can't be posted."
-              : "Couldn't get the video. Try again in a moment.";
+              : taken.status ? "Couldn't get the video. Try again in a moment."
+                : "Couldn't reach Command Centre. Tap again; if the first tap got through, the reel is already yours.";
           button.disabled = false;
           return;
         }
         draft.reel.manual = true;
-        forget("api/v1/instagram/drafts", "api/v1/overview"); // other sections' pending loads carry on
-        sectionViews.delete("instagram");
-        sectionViews.delete("overview");
-        if (!kit.isConnected) render({ background: true }); // navigation rebuilt the card from older data
+        forgetInstagram();
+        // navigation rebuilt the card from older data: refresh it, but leave other sections' renders alone
+        if (!kit.isConnected) { if (location.hash === "#instagram") render({ background: true }); }
         else if (onTaken) onTaken(kit);
         try {
           const response = await fetch(`api/v1/instagram/app-video?draft=${encodeURIComponent(draft.draft_id)}`, { credentials: "same-origin", cache: "no-store" });
