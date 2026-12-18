@@ -1898,7 +1898,9 @@
           return;
         }
         draft.reel.manual = true;
-        clearCache();
+        forget("api/v1/instagram/drafts", "api/v1/overview"); // other sections' pending loads carry on
+        sectionViews.delete("instagram");
+        sectionViews.delete("overview");
         if (onTaken) onTaken(kit);
         try {
           const response = await fetch(`api/v1/instagram/app-video?draft=${encodeURIComponent(draft.draft_id)}`, { credentials: "same-origin", cache: "no-store" });
@@ -1943,12 +1945,12 @@
 
   function publishNote(draft, auto) {
     if (draft.publishing) return muted("Posting to Instagram now. It can no longer be approved or rejected.");
-    if (draft.publish_error) return muted(`Last publish attempt failed: ${draft.publish_error}`);
-    if (draft.kind === "reel" && draft.reel && draft.reel.render === "pending") return muted("The reel is being made on the next daily run; it can't post until then.");
-    if (draft.kind === "reel" && draft.reel && draft.reel.render === "failed") return muted(`The reel couldn't be made (${draft.reel.render_error || "unknown error"}), so it won't post. Delete it or send the media again.`);
     if (draft.kind === "reel" && draft.reel && draft.reel.manual) return muted(draft.status === "pending"
       ? "You're posting this one from the Instagram app, so Jarvis won't post it. Approve it instead if you'd rather Jarvis posts it."
       : "You're posting this one from the Instagram app, so Jarvis won't post it.");
+    if (draft.publish_error) return muted(`Last publish attempt failed: ${draft.publish_error}`);
+    if (draft.kind === "reel" && draft.reel && draft.reel.render === "pending") return muted("The reel is being made on the next daily run; it can't post until then.");
+    if (draft.kind === "reel" && draft.reel && draft.reel.render === "failed") return muted(`The reel couldn't be made (${draft.reel.render_error || "unknown error"}), so it won't post. Delete it or send the media again.`);
     if (!auto) return null;
     if (draft.will_post && draft.posts_at) return muted(`Posts to Instagram automatically at ${when(draft.posts_at)} unless you reject it before then.`);
     if (draft.kind === "reel" && draft.reel && draft.reel.hold && draft.status === "pending") return muted("Held for your approval: it only posts once you approve it.");
