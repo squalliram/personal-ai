@@ -2006,9 +2006,9 @@
     ];
     const note = publishNote(draft, auto);
     if (note) children.push(note);
-    // an approved reel with auto-posting on is the publisher's, unless the owner already took it
-    const manual = draft.reel && (draft.status === "pending" || (draft.status === "approved" && (draft.reel.manual || !auto)));
-    if (isReel && draft.reel.app_video && manual && !draft.publishing && canDecide) children.push(appKit(draft));
+    // taking an approved reel for the app stops the publisher posting it (recorded before the video is handed out)
+    const open = ["pending", "approved"].includes(draft.status);
+    if (isReel && draft.reel && draft.reel.app_video && open && !draft.publishing && canDecide) children.push(appKit(draft));
     if (draft.status === "approved" && !draft.publishing && canDecide) {
       const reject = el("button", { type: "button" }, "Reject");
       const status = el("p", { class: "muted", role: "status" });
