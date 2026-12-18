@@ -570,6 +570,27 @@ class PublishTests(PublishCase):
         )
         self.assertEqual(self.status()["status"], "rejected")
 
+    def test_a_reel_taken_for_the_app_while_preparation_fails_stays_approved(self):
+        draft_id = self.add()
+        with self.conn:
+            for _ in range(publish.MAX_ATTEMPTS - 1):
+                self.conn.execute(
+                    "INSERT INTO publish_runs(draft_id, started_at, outcome, error) VALUES(?, ?, 'failed', 'x')",
+                    (draft_id, "2026-11-12T18:00:00+00:00"),
+                )
+        other = storage.connect(self.root / "instagram.sqlite3")
+        self.addCleanup(other.close)
+
+        def take_then_fail(url, size):
+            self.assertEqual(storage.take_for_app(other, draft_id, "2026-11-12T18:04:00+00:00"), "ok")
+            raise publish.PublishError("container never finished")
+
+        result = publish.tick(
+            self.conn, self.env, self.media, DUE, FakeGraph(), check=take_then_fail, sleep=lambda s: None
+        )
+        self.assertEqual(result, "published 0, failed 0")
+        self.assertEqual(self.status()["status"], "approved")
+
     def test_no_decision_once_publishing_has_started(self):
         draft_id = self.add()
         with self.conn:

@@ -638,6 +638,12 @@
     for (const path of paths) { cache.delete(path); inflight.delete(path); }
   }
 
+  function forgetInstagram() { // other sections' pending loads carry on
+    forget("api/v1/instagram/drafts", "api/v1/overview");
+    sectionViews.delete("instagram");
+    sectionViews.delete("overview");
+  }
+
   // Cache data fetched outside load(); returns whether it differs from what was cached.
   function remember(path, data) {
     const json = JSON.stringify(data);
@@ -1875,7 +1881,7 @@
   // Meta's API can't add Instagram's in-app music, so the owner can post a made reel from the app herself:
   // the first tap fetches the music-free video, the second copies the caption and opens the share sheet
   // (Instagram on an iPhone), where she adds the suggested trending sound and pastes the caption.
-  function appKit(draft) {
+  function appKit(draft, onTaken) {
     const sound = draft.reel.app_sound;
     const status = el("p", { class: "muted", role: "status" });
     const button = el("button", { type: "button", class: "primary" }, "Post with trending sound");
@@ -1889,15 +1895,22 @@
         const taken = await api("api/v1/instagram/app-take", { method: "POST", body: { draft_id: draft.draft_id } });
         if (taken.status === 401) { showLogin("Your session has ended. Sign in again."); return; }
         if (!taken.ok) {
+          const unsure = !taken.status || taken.status >= 500; // it may have been recorded: the next view shows the server's state
+          if (unsure) forgetInstagram();
           status.textContent = (taken.data && taken.data.error) === "already_decided"
             ? "It's already being posted, posted or rejected. Refresh to see its status."
             : (taken.data && taken.data.error) === "not_reviewed"
               ? "Its pictures haven't passed the image check yet, so it can't be posted."
-              : "Couldn't get the video. Try again in a moment.";
+              : unsure ? "Something went wrong. Tap again; if the first tap got through, the reel is already yours."
+                : "Couldn't get the video. Try again in a moment.";
           button.disabled = false;
           return;
         }
         draft.reel.manual = true;
+        forgetInstagram();
+        // navigation rebuilt the card from older data: refresh it, but leave other sections' renders alone
+        if (!kit.isConnected) { if (location.hash === "#instagram") render({ background: true }); }
+        else if (onTaken) onTaken(kit);
         try {
           const response = await fetch(`api/v1/instagram/app-video?draft=${encodeURIComponent(draft.draft_id)}`, { credentials: "same-origin", cache: "no-store" });
           if (!response.ok) throw new Error(String(response.status));
@@ -1933,19 +1946,20 @@
       ? el("p", {}, el("strong", {}, "Trending sound to add: "), `"${sound.title}" by ${sound.artist}. `,
         el("span", { class: "muted" }, `Trending for: ${sound.trend} (`, el("a", { href: sound.source, target: "_blank", rel: "noopener" }, `seen ${sound.seen_on}`), ")."))
       : el("p", {}, el("strong", {}, "Trending sound: "), "none fresh on file; in Instagram's Audio picker, choose an upbeat track marked Trending.");
-    return el("div", { class: "ig-app-kit" }, pick,
+    const kit = el("div", { class: "ig-app-kit" }, pick,
       muted(`Best time to post: ${when(draft.scheduled_for)}. Tapping the button makes this reel yours to post, so Jarvis won't post it too; it spots your post on Instagram and tracks it.`),
       el("div", { class: "ig-actions" }, button), status);
+    return kit;
   }
 
   function publishNote(draft, auto) {
     if (draft.publishing) return muted("Posting to Instagram now. It can no longer be approved or rejected.");
-    if (draft.publish_error) return muted(`Last publish attempt failed: ${draft.publish_error}`);
-    if (draft.kind === "reel" && draft.reel && draft.reel.render === "pending") return muted("The reel is being made on the next daily run; it can't post until then.");
-    if (draft.kind === "reel" && draft.reel && draft.reel.render === "failed") return muted(`The reel couldn't be made (${draft.reel.render_error || "unknown error"}), so it won't post. Delete it or send the media again.`);
     if (draft.kind === "reel" && draft.reel && draft.reel.manual) return muted(draft.status === "pending"
       ? "You're posting this one from the Instagram app, so Jarvis won't post it. Approve it instead if you'd rather Jarvis posts it."
       : "You're posting this one from the Instagram app, so Jarvis won't post it.");
+    if (draft.publish_error) return muted(`Last publish attempt failed: ${draft.publish_error}`);
+    if (draft.kind === "reel" && draft.reel && draft.reel.render === "pending") return muted("The reel is being made on the next daily run; it can't post until then.");
+    if (draft.kind === "reel" && draft.reel && draft.reel.render === "failed") return muted(`The reel couldn't be made (${draft.reel.render_error || "unknown error"}), so it won't post. Delete it or send the media again.`);
     if (!auto) return null;
     if (draft.will_post && draft.posts_at) return muted(`Posts to Instagram automatically at ${when(draft.posts_at)} unless you reject it before then.`);
     if (draft.kind === "reel" && draft.reel && draft.reel.hold && draft.status === "pending") return muted("Held for your approval: it only posts once you approve it.");
@@ -2004,11 +2018,17 @@
         [auto ? "Publish time" : "Suggested publish time", when(auto ? draft.posts_at : draft.scheduled_for)],
       ]),
     ];
-    const note = publishNote(draft, auto);
+    let note = publishNote(draft, auto);
     if (note) children.push(note);
-    // an approved reel with auto-posting on is the publisher's, unless the owner already took it
-    const manual = draft.reel && (draft.status === "pending" || (draft.status === "approved" && (draft.reel.manual || !auto)));
-    if (isReel && draft.reel.app_video && manual && !draft.publishing && canDecide) children.push(appKit(draft));
+    const taken = (kit) => { // the publisher now skips it, so say so in place without losing the fetched video
+      const fresh = publishNote(draft, auto);
+      if (note) note.remove();
+      if (fresh) kit.before(fresh);
+      note = fresh;
+    };
+    // taking an approved reel for the app stops the publisher posting it (recorded before the video is handed out)
+    const open = ["pending", "approved"].includes(draft.status);
+    if (isReel && draft.reel && draft.reel.app_video && open && !draft.publishing && canDecide) children.push(appKit(draft, taken));
     if (draft.status === "approved" && !draft.publishing && canDecide) {
       const reject = el("button", { type: "button" }, "Reject");
       const status = el("p", { class: "muted", role: "status" });
