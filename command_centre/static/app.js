@@ -1895,13 +1895,14 @@
         const taken = await api("api/v1/instagram/app-take", { method: "POST", body: { draft_id: draft.draft_id } });
         if (taken.status === 401) { showLogin("Your session has ended. Sign in again."); return; }
         if (!taken.ok) {
-          if (!taken.status) forgetInstagram(); // it may have been recorded: the next view shows the server's state
+          const unsure = !taken.status || taken.status >= 500; // it may have been recorded: the next view shows the server's state
+          if (unsure) forgetInstagram();
           status.textContent = (taken.data && taken.data.error) === "already_decided"
             ? "It's already being posted, posted or rejected. Refresh to see its status."
             : (taken.data && taken.data.error) === "not_reviewed"
               ? "Its pictures haven't passed the image check yet, so it can't be posted."
-              : taken.status ? "Couldn't get the video. Try again in a moment."
-                : "Couldn't reach Command Centre. Tap again; if the first tap got through, the reel is already yours.";
+              : unsure ? "Something went wrong. Tap again; if the first tap got through, the reel is already yours."
+                : "Couldn't get the video. Try again in a moment.";
           button.disabled = false;
           return;
         }
