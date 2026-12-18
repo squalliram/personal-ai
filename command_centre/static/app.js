@@ -1901,7 +1901,8 @@
         forget("api/v1/instagram/drafts", "api/v1/overview"); // other sections' pending loads carry on
         sectionViews.delete("instagram");
         sectionViews.delete("overview");
-        if (onTaken) onTaken(kit);
+        if (!kit.isConnected) render({ background: true }); // navigation rebuilt the card from older data
+        else if (onTaken) onTaken(kit);
         try {
           const response = await fetch(`api/v1/instagram/app-video?draft=${encodeURIComponent(draft.draft_id)}`, { credentials: "same-origin", cache: "no-store" });
           if (!response.ok) throw new Error(String(response.status));
