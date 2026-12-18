@@ -501,10 +501,13 @@ def tick(conn, env: dict, media_dir: Path, now: datetime, client: GraphClient | 
                 now_row = conn.execute("SELECT status, kind, reel FROM drafts WHERE draft_id=?", (row["draft_id"],))
                 now_row = now_row.fetchone()
                 withdrawn = now_row and (
-                    now_row["status"] == "rejected" or now_row["status"] == "pending" and held(now_row)
+                    now_row["status"] == "rejected"
+                    or now_row["status"] == "pending"
+                    and held(now_row)
+                    or manual(now_row)
                 )
                 if not sent and withdrawn:
-                    continue  # rejected or held during preparation: the owner decided, not a failure
+                    continue  # rejected, held or taken for the app during preparation: the owner decided
                 if sent:
                     error = f"{error}; outcome unknown, check Instagram"
                 _record(conn, row["draft_id"], stamp, "failed", error=error)
