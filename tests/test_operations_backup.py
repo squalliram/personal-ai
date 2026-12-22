@@ -69,6 +69,28 @@ class OperationsBackupTests(unittest.TestCase):
             self.assertEqual(self.run_backup(home, empty, {"BACKUP_WITHOUT_MORTGAGE": "1"}).returncode, 0)
             self.assertEqual(list(self.destination(home, empty).iterdir()), [])
 
+    def test_documented_career_backup_requires_explicit_opt_in(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            checkout = home / "checkout"
+            checkout.mkdir()
+            source = home / ".local/share/personal-ai/career.sqlite3"
+            source.parent.mkdir(parents=True)
+            with sqlite3.connect(source) as conn:
+                conn.execute("CREATE TABLE sample (value TEXT)")
+                conn.execute("INSERT INTO sample VALUES ('fixture')")
+            source.chmod(0o600)
+            env = {"BACKUP_WITHOUT_MORTGAGE": "1"}
+            backup = self.destination(home, checkout) / "career.sqlite3"
+            result = self.run_backup(home, checkout, env)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertFalse(backup.exists())
+            result = self.run_backup(home, checkout, {**env, "CAREER_DB_FOR_BACKUP": str(source)})
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(stat.S_IMODE(backup.stat().st_mode), 0o600)
+            with sqlite3.connect(backup) as conn:
+                self.assertEqual(conn.execute("SELECT value FROM sample").fetchone(), ("fixture",))
+
     def test_symlinked_checkout_uses_physical_path_for_destination(self):
         with tempfile.TemporaryDirectory() as directory:
             home = Path(directory)
