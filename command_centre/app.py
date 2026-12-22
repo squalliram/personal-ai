@@ -394,6 +394,7 @@ class CommandCentreApp:
                 self.instagram_clip_delete, Permission.RECOMMEND, csrf=True
             ),
             ("GET", "/api/v1/notifications"): Route(self.notifications, Permission.READ),
+            ("GET", "/api/v1/family"): Route(self.family, Permission.READ),
             ("POST", "/api/v1/notifications"): Route(self.notification_ingest, None, bearer=True),
             ("POST", "/api/v1/telegram/webhook"): Route(self.telegram_webhook, None, bearer=True),
         }
@@ -805,6 +806,7 @@ class CommandCentreApp:
             settings.briefing_reports,
             settings.energy_status.with_name("data.json"),
             settings.instagram_db,
+            settings.family_db,
         ):
             for candidate in (path, path.with_name(path.name + "-wal")) if path else ():
                 try:
@@ -1133,6 +1135,11 @@ class CommandCentreApp:
             return _error(503, "badminton_unavailable")
         audit("success")
         return 201, {"id": record.id, "recorded_at": record.recorded_at}, []
+
+    def family(self, request: Request) -> Result:
+        now = self._now()
+        snapshot = sources.family_snapshot(self.settings, now)
+        return 200, {**snapshot, "health": sources.family_health(snapshot["state"], now)}, []
 
     def _audit_action(self, request: Request) -> tuple[str | None, bool]:
         action = request.query("action") or None

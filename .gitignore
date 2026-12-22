@@ -6,6 +6,9 @@
 data/energy-refresh/
 # Instagram draft slides and the daily tick's lock file.
 data/instagram/
+# Private family notices, input snapshots and reports.
+data/family/
+reports/family/*.md
 __pycache__/
 reports/daily/*.md
 .env
