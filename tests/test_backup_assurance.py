@@ -285,7 +285,7 @@ class BackupAssuranceTests(unittest.TestCase):
         snapshot.rename(original)
         snapshot.symlink_to(original, target_is_directory=True)
         with self.assertRaisesRegex(service.BackupError, "real directory"):
-            service.verify(self.destination)
+            service.verify(self.destination, snapshot.name)
 
     def test_interrupted_run_and_failed_verification_do_not_prune(self):
         source = self.seed()
@@ -333,6 +333,9 @@ class BackupAssuranceTests(unittest.TestCase):
         snapshot = self.run_backup()
         self.assertEqual(set(self.destination.iterdir()), {snapshot, stray, orphan})
         self.assertEqual(service.verify(self.destination, snapshot.name)["backup_id"], snapshot.name)
+        for operation in (service.verify, service.restore_drill, service.status):
+            with self.subTest(operation=operation.__name__):
+                self.assertEqual(operation(self.destination)["backup_id"], snapshot.name)
 
     def test_failed_publication_sync_returns_visible_id_without_pruning(self):
         self.seed()
@@ -367,6 +370,17 @@ class BackupAssuranceTests(unittest.TestCase):
         unrelated.mkdir()
         final = self.run_backup(keep=1)
         self.assertEqual(set(self.destination.iterdir()), {final, unrelated})
+
+    def test_retention_does_not_count_stray_timestamped_entries(self):
+        self.seed()
+        self.set_backup_times(0, 1, 2)
+        first = self.run_backup(keep=2)
+        stray = self.destination / "29991231T235959.000000Z"
+        stray.mkdir(mode=0o700)
+        second = self.run_backup(keep=2)
+        self.assertEqual(set(self.destination.iterdir()), {first, second, stray})
+        third = self.run_backup(keep=2)
+        self.assertEqual(set(self.destination.iterdir()), {second, third, stray})
 
     def test_retention_failure_returns_published_id_and_hides_partial_deletion(self):
         self.seed()

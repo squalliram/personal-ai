@@ -214,7 +214,10 @@ def _check_layout(root: Path, names: set[Path]) -> None:
 
 def _load_manifest(root: Path, backup_id: str) -> dict[Path, str]:
     with _reader(root / MANIFEST, private=True) as stream:
-        data = json.load(stream)
+        try:
+            data = json.load(stream)
+        except RecursionError as exc:
+            raise BackupError("Invalid backup manifest") from exc
     if not isinstance(data, dict) or data.get("version") != 1 or data.get("backup_id") != backup_id:
         raise BackupError("Invalid backup manifest version or ID")
     entries = data.get("sha256")
@@ -306,16 +309,19 @@ def default_destination(source: Path, *, hosted_app: Path | None = None) -> Path
 
 
 def _prune(root: Path, backup_id: str, files: dict[Path, str], keep: int) -> None:
-    ids = _snapshot_ids(root)
-    for older in ids[keep:]:
-        if older >= backup_id:
-            continue
+    remaining = keep
+    for older in _snapshot_ids(root):
         try:
             previous = _load_manifest(root / older, older)
             for path in previous:
                 with _reader(root / older / path, private=True):
                     pass
         except (BackupError, OSError, ValueError):
+            continue
+        if remaining:
+            remaining -= 1
+            continue
+        if older >= backup_id:
             continue
         if (DATABASES.keys() & previous.keys()) <= files.keys():
             retired = root / f".retired-{older}"
@@ -407,7 +413,16 @@ def _select(root: Path, backup_id: str | None) -> str | None:
         if not _valid_id(backup_id):
             raise BackupError("Invalid backup ID")
         return backup_id
-    return next(iter(_snapshot_ids(root)), None)
+    for candidate in _snapshot_ids(root):
+        snapshot = root / candidate
+        try:
+            if not stat.S_ISDIR(snapshot.lstat().st_mode):
+                continue
+            (snapshot / MANIFEST).lstat()
+        except FileNotFoundError:
+            continue
+        return candidate
+    return None
 
 
 def verify(root: Path, backup_id: str | None = None) -> dict:

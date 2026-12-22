@@ -42,8 +42,11 @@ also available as `backup_assurance.service.status(backup_root)`. It reports the
 latest snapshot's ID, verification state, database coverage and report count.
 It rechecks hashes and SQLite, so call it outside request latency-sensitive
 paths for large backups. It does not fall back to an older snapshot if the
-latest fails. `verify` and `restore-drill` accept a specific snapshot ID after
-the command; otherwise they use the latest. A verification failure exits
+latest fails. The default selection ignores timestamped entries that are not
+real directories or have no manifest; a snapshot whose manifest was deleted
+must be inspected by its explicit ID. A present but invalid manifest still
+fails verification. `verify` and `restore-drill` accept a specific snapshot ID
+after the command; otherwise they use the latest. A verification failure exits
 nonzero. A missing destination is `no-backup` for `status`.
 
 ## Allowlisted sources
