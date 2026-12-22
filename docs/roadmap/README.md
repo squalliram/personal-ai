@@ -17,7 +17,7 @@ This directory is the delivery backlog for the Personal AI OS. It complements, a
 3. Write `weekly-ideas/YYYY-MM-DD.md` and create a matching GitHub issue. The issue must be marked `roadmap-proposed` and link to the dated entry.
 4. The owner reviews the proposal. Only the owner may change its label to `ready-for-devin`.
 5. Devin may implement only issues explicitly labelled `ready-for-devin`, on an isolated branch, with tests and a pull request. The owner reviews and approves the PR.
-6. After delivery, update the roadmap and move the proposal to [completed.md](completed.md).
+6. After delivery, keep the dated proposal in `weekly-ideas/` (never move or delete it) and add a row to [completed.md](completed.md) linking the issue and its delivery evidence (a merged PR or commit).
 
 A proposal is not approval to implement. Never assign Devin, launch an implementation session, merge, deploy, or make production, infrastructure, security-boundary or architecture changes merely because a proposal exists.
 
