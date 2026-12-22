@@ -111,7 +111,7 @@ re-verified before counting toward the target; snapshots that fail verification
 are left in place and do not count. Verified snapshots beyond the target are
 preserved if their database coverage isn't included in the new snapshot.
 Dated reports are retained with their snapshot, not archived indefinitely.
-Retention does not manage off-machine copies or old manual backups. If pruning
+Within one backup destination, retention counts Career snapshots separately per source database path. A snapshot with Career data but no recorded source identity is not pruned automatically. Retention does not manage off-machine copies or old manual backups. If pruning
 fails after publication, `run` still prints the verified backup ID and includes
 a `retention_error` in its JSON, then exits nonzero.
 If the snapshot rename succeeds but the destination sync fails, `run` instead

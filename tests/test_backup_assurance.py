@@ -153,6 +153,22 @@ class BackupAssuranceTests(unittest.TestCase):
         snapshot = backup_adapter.snapshot(self.source, None)
         self.assertEqual(snapshot["databases"], [CAREER.as_posix()])
 
+    def test_career_retention_keeps_separate_source_histories(self):
+        self.seed()
+        sources = [
+            self.seed(name, CAREER_SCHEMA, source=self.workspace) for name in ("first.sqlite3", "second.sqlite3")
+        ]
+        for career in sources:
+            career.chmod(0o600)
+        self.set_backup_times(0, 1, 2)
+        first = self.run_backup(career_db=sources[0], keep=1)
+        second = self.run_backup(career_db=sources[1], keep=1)
+        self.assertTrue(first.exists())
+        third = self.run_backup(career_db=sources[0], keep=1)
+        self.assertFalse(first.exists())
+        self.assertTrue(second.exists())
+        self.assertEqual(service.verify(self.destination)["backup_id"], third.name)
+
     def test_online_wal_backup_contains_uncheckpointed_commit(self):
         source = self.seed()
         with closing(sqlite3.connect(source)) as writer:

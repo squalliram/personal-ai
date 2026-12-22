@@ -218,7 +218,9 @@ def _check_layout(root: Path, names: set[Path]) -> None:
             raise BackupError("Backup contents do not match the manifest")
 
 
-def _load_manifest(root: Path, backup_id: str, *, metadata_only: bool = False) -> dict[Path, str]:
+def _load_manifest(
+    root: Path, backup_id: str, *, metadata_only: bool = False, retention_source: str | None = None
+) -> dict[Path, str]:
     with _reader(root / MANIFEST, private=True) as stream:
         try:
             if metadata_only:
@@ -241,6 +243,9 @@ def _load_manifest(root: Path, backup_id: str, *, metadata_only: bool = False) -
     ):
         raise BackupError("Invalid backup manifest entry")
     files = {Path(name): digest for name, digest in entries.items()}
+    career_source = data.get("career_source") if CAREER in files else ""
+    if retention_source is not None and career_source != retention_source:
+        raise BackupError("Snapshot belongs to a different retention group")
     if not DATABASES.keys() & files.keys():
         raise BackupError("Backup manifest contains no databases")
     if not metadata_only:
@@ -321,13 +326,13 @@ def default_destination(source: Path, *, hosted_app: Path | None = None) -> Path
     return Path.home() / "personal-ai-backups" / f"{source.name}-{checkout_id}"
 
 
-def _prune(root: Path, backup_id: str, files: dict[Path, str], keep: int) -> None:
+def _prune(root: Path, backup_id: str, files: dict[Path, str], keep: int, career_source: str) -> None:
     remaining = keep - 1
     for older in _snapshot_ids(root):
         if older >= backup_id:
             continue
         try:
-            previous = _load_manifest(root / older, older)
+            previous = _load_manifest(root / older, older, retention_source=career_source)
             _verify_files(root / older, previous)
         except (BackupError, OSError, ValueError, sqlite3.Error):
             continue
@@ -421,6 +426,10 @@ def run(
             _write(stage / REPORT, "\n".join(report) + "\n")
             files[REPORT] = _digest(stage / REPORT)
             manifest = {"version": 1, "backup_id": backup_id, "sha256": {p.as_posix(): h for p, h in files.items()}}
+            career_identity = ""
+            if CAREER in files:
+                career_identity = hashlib.sha256(os.fsencode(career_source.resolve())).hexdigest()
+                manifest["career_source"] = career_identity
             _write(stage / MANIFEST, json.dumps(manifest, indent=2, sort_keys=True) + "\n")
             _drill(stage, root, backup_id)
             for directory, _, _ in os.walk(stage, topdown=False):
@@ -432,7 +441,7 @@ def run(
                 summary["publication_error"] = str(exc)
                 return summary
             try:
-                _prune(root, backup_id, files, keep)
+                _prune(root, backup_id, files, keep, career_identity)
             except (BackupError, OSError) as exc:
                 summary["retention_error"] = str(exc)
         finally:
