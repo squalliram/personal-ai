@@ -66,21 +66,30 @@ def add_revision(conn: sqlite3.Connection, data: dict) -> dict:
     return {"profile_id": profile_id, "revision_id": cursor.lastrowid}
 
 
-def create_once(conn: sqlite3.Connection, data: dict, request_id: str) -> tuple[dict, bool]:
+def write_profile_once(conn: sqlite3.Connection, data: dict, request_id: str) -> tuple[dict, bool]:
     previous = conn.execute(
-        "SELECT p.reminder_ref,r.* FROM profile_creation_requests q JOIN profile_revisions r ON r.id=q.revision_id "
-        "JOIN profiles p ON p.id=r.profile_id WHERE q.request_id=?",
-        (request_id,),
+        "SELECT p.reminder_ref,q.is_creation,r.* FROM ("
+        "SELECT revision_id,1 AS is_creation FROM profile_creation_requests WHERE request_id=? "
+        "UNION ALL SELECT revision_id,0 FROM profile_revision_requests WHERE request_id=?"
+        ") q JOIN profile_revisions r ON r.id=q.revision_id JOIN profiles p ON p.id=r.profile_id",
+        (request_id, request_id),
     ).fetchone()
     if previous is not None:
-        if any(previous[field] != data[field] for field in PROFILE_FIELDS):
-            raise models.ConflictError("profile creation key already used")
+        requested_profile = None if previous["is_creation"] else previous["reminder_ref"]
+        if data["profile_id"] != requested_profile or any(previous[field] != data[field] for field in PROFILE_FIELDS):
+            raise models.ConflictError("profile write key already used")
         return {"profile_id": previous["reminder_ref"], "revision_id": previous["id"]}, False
     result = add_revision(conn, data)
-    conn.execute(
-        "INSERT INTO profile_creation_requests(request_id,revision_id) VALUES(?,?)",
-        (request_id, result["revision_id"]),
-    )
+    if data["profile_id"] is None:
+        conn.execute(
+            "INSERT INTO profile_creation_requests(request_id,revision_id) VALUES(?,?)",
+            (request_id, result["revision_id"]),
+        )
+    else:
+        conn.execute(
+            "INSERT INTO profile_revision_requests(request_id,revision_id) VALUES(?,?)",
+            (request_id, result["revision_id"]),
+        )
     return result, True
 
 
@@ -102,6 +111,25 @@ def add_balance(conn: sqlite3.Connection, data: dict) -> dict:
         data,
     )
     return {"snapshot_id": cursor.lastrowid}
+
+
+def write_balance_once(conn: sqlite3.Connection, data: dict, request_id: str) -> tuple[dict, bool]:
+    previous = conn.execute(
+        "SELECT p.reminder_ref AS profile_id,b.id,b.observed_on,b.balance_pence,b.correction_reason "
+        "FROM balance_write_requests q JOIN balance_snapshots b ON b.id=q.snapshot_id "
+        "JOIN profiles p ON p.id=b.profile_id WHERE q.request_id=?",
+        (request_id,),
+    ).fetchone()
+    if previous is not None:
+        if any(previous[field] != value for field, value in data.items()):
+            raise models.ConflictError("balance write key already used")
+        return {"snapshot_id": previous["id"]}, False
+    result = add_balance(conn, data)
+    conn.execute(
+        "INSERT INTO balance_write_requests(request_id,snapshot_id) VALUES(?,?)",
+        (request_id, result["snapshot_id"]),
+    )
+    return result, True
 
 
 def current_profiles(conn: sqlite3.Connection, as_of: date) -> list[dict]:

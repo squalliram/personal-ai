@@ -71,8 +71,8 @@ STATIC_FILES = {
 }
 MAX_BODY_BYTES = 4096
 MORTGAGE_POSTS = {
-    "/api/v1/mortgage/profiles": (mortgage_profiles.profile_input, mortgage_profiles.add_revision),
-    "/api/v1/mortgage/balances": (mortgage_profiles.balance_input, mortgage_profiles.add_balance),
+    "/api/v1/mortgage/profiles": (mortgage_profiles.profile_input, mortgage_profiles.write_profile_once),
+    "/api/v1/mortgage/balances": (mortgage_profiles.balance_input, mortgage_profiles.write_balance_once),
     "/api/v1/mortgage/quotes": (mortgage_quotes.quote_input, mortgage_quotes.add),
     "/api/v1/mortgage/milestones": (mortgage_deadlines.milestone_input, mortgage_deadlines.add),
     "/api/v1/mortgage/milestones/complete": (mortgage_deadlines.completion_input, mortgage_deadlines.complete),
@@ -1099,19 +1099,16 @@ class CommandCentreApp:
                 return error
             data = validate(body, self._now().date())
             request_id = None
-            if insert is mortgage_profiles.add_revision:
+            if insert in (mortgage_profiles.write_profile_once, mortgage_profiles.write_balance_once):
                 key = request.environ.get("HTTP_IDEMPOTENCY_KEY")
-                if data["profile_id"] is None:
-                    if key is None:
-                        raise mortgage_models.InputError("Idempotency-Key is required for profile creation")
-                    request_id = mortgage_models.record_id(key)
-                elif key is not None:
-                    raise mortgage_models.InputError("idempotency key only supported for profile creation")
+                if key is None:
+                    raise mortgage_models.InputError("Idempotency-Key is required for profile and balance writes")
+                request_id = mortgage_models.record_id(key)
             with mortgage_storage.write(self.mortgage_db, self.audit.path) as conn:
                 if request_id is None:
                     saved = insert(conn, data)
                 else:
-                    saved, created = mortgage_profiles.create_once(conn, data, request_id)
+                    saved, created = insert(conn, data, request_id)
                     if not created:
                         return 201, saved, []
                 receipt_id = mortgage_storage.record_receipt(conn, saved)

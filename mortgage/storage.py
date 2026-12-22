@@ -34,6 +34,10 @@ CREATE TABLE IF NOT EXISTS profile_creation_requests (
     request_id TEXT NOT NULL PRIMARY KEY,
     revision_id INTEGER NOT NULL REFERENCES profile_revisions(id)
 );
+CREATE TABLE IF NOT EXISTS profile_revision_requests (
+    request_id TEXT NOT NULL PRIMARY KEY,
+    revision_id INTEGER NOT NULL REFERENCES profile_revisions(id)
+);
 CREATE TABLE IF NOT EXISTS balance_snapshots (
     id INTEGER PRIMARY KEY,
     profile_id INTEGER NOT NULL REFERENCES profiles(id),
@@ -43,6 +47,10 @@ CREATE TABLE IF NOT EXISTS balance_snapshots (
     recorded_at TEXT NOT NULL DEFAULT ({STAMP})
 );
 CREATE INDEX IF NOT EXISTS balance_dates ON balance_snapshots(profile_id, observed_on, id);
+CREATE TABLE IF NOT EXISTS balance_write_requests (
+    request_id TEXT NOT NULL PRIMARY KEY,
+    snapshot_id INTEGER NOT NULL REFERENCES balance_snapshots(id)
+);
 CREATE TABLE IF NOT EXISTS quotes (
     id INTEGER PRIMARY KEY,
     profile_id INTEGER NOT NULL REFERENCES profiles(id),

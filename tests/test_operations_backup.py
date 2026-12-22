@@ -24,6 +24,7 @@ class OperationsBackupTests(unittest.TestCase):
         env.pop("COMMAND_CENTRE_CHECKOUT", None)
         env.pop("COMMAND_CENTRE_MORTGAGE_DB", None)
         env.pop("MORTGAGE_DB_FOR_BACKUP", None)
+        env.pop("BACKUP_WITHOUT_MORTGAGE", None)
         return {**env, "HOME": str(home), **(environ or {})}
 
     def run_backup(self, home, checkout, environ=None):
@@ -158,6 +159,46 @@ class OperationsBackupTests(unittest.TestCase):
                 refused = self.run_backup(home, checkout, {"COMMAND_CENTRE_CHECKOUT": str(checkout), **overrides})
                 self.assertNotEqual(refused.returncode, 0)
                 self.assertIn("Hosted backups require explicit mortgage and audit paths.", refused.stderr)
+
+    def test_hosted_backup_without_mortgage_preserves_other_stores(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            checkout = home / "checkout"
+            (checkout / "data").mkdir(parents=True)
+            audit = home / "live audit.sqlite3"
+            for source, value in (
+                (audit, "audit"),
+                (checkout / "data/daily_briefing.sqlite3", "briefing"),
+                (checkout / "data/octopus_energy.sqlite3", "energy"),
+            ):
+                with sqlite3.connect(source) as conn:
+                    conn.execute("CREATE TABLE sample (value TEXT)")
+                    conn.execute("INSERT INTO sample VALUES (?)", (value,))
+            env = {
+                "COMMAND_CENTRE_CHECKOUT": str(checkout),
+                "MORTGAGE_DB_FOR_BACKUP": str(home / "not yet created.sqlite3"),
+            }
+            refused = self.run_backup(home, checkout, {**env, "BACKUP_WITHOUT_MORTGAGE": "1"})
+            self.assertNotEqual(refused.returncode, 0)
+            self.assertIn("require an explicit audit path", refused.stderr)
+            env["AUDIT_DB_FOR_BACKUP"] = str(audit)
+            refused = self.run_backup(home, checkout, env)
+            self.assertNotEqual(refused.returncode, 0)
+            self.assertIn("The selected mortgage database does not exist.", refused.stderr)
+            result = self.run_backup(home, checkout, {**env, "BACKUP_WITHOUT_MORTGAGE": "1"})
+            self.assertEqual(result.returncode, 0, result.stderr)
+            destination = self.destination(home, checkout)
+            self.assertEqual(
+                {item.name for item in destination.iterdir()},
+                {"command_centre.sqlite3", "daily_briefing.sqlite3", "octopus_energy.sqlite3"},
+            )
+            for name, value in (
+                ("command_centre", "audit"),
+                ("daily_briefing", "briefing"),
+                ("octopus_energy", "energy"),
+            ):
+                with sqlite3.connect(destination / f"{name}.sqlite3") as conn:
+                    self.assertEqual(conn.execute("SELECT value FROM sample").fetchone(), (value,))
 
     def test_failed_or_empty_checksum_does_not_create_backup_directory(self):
         for output, status in (("12345 10", 1), ("", 0), ("", 1)):

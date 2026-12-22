@@ -124,7 +124,9 @@ class MortgageAPITests(unittest.TestCase):
 
     def balance(self, profile_id, value=6_000_000, observed="2026-06-15", **extra):
         return self.post(
-            "/balances", {"profile_id": profile_id, "observed_on": observed, "balance_pence": value, **extra}
+            "/balances",
+            {"profile_id": profile_id, "observed_on": observed, "balance_pence": value, **extra},
+            headers={"Idempotency-Key": uuid4().hex},
         )
 
     def quote(self, profile_id, **overrides):
@@ -247,9 +249,50 @@ class MortgageAPITests(unittest.TestCase):
         different = self.post("/profiles", {**PROFILE, "term_months": 42}, headers=key)
         self.assertEqual(different.status, 409)
         revision = self.post("/profiles", {**PROFILE, "profile_id": first.json()["profile_id"]}, headers=key)
-        self.assertEqual(revision.status, 400)
+        self.assertEqual(revision.status, 409)
         self.assertEqual(self.client.app.audit.recent(), audit)
         self.assertEqual(len(self.read()["profiles"]), 1)
+
+    def test_replaying_a_profile_revision_or_balance_correction_keeps_the_latest_values(self):
+        identifier = self.profile()
+        self.assertEqual(self.balance(identifier).status, 201)
+        for path, first, changed in (
+            (
+                "/profiles",
+                {**PROFILE, "profile_id": identifier, "property_value_pence": 11_000_000},
+                {"property_value_pence": 10_000_000},
+            ),
+            (
+                "/balances",
+                {
+                    "profile_id": identifier,
+                    "observed_on": "2026-06-15",
+                    "balance_pence": 5_900_000,
+                    "correction_reason": "Corrected statement",
+                },
+                {"balance_pence": 5_800_000},
+            ),
+        ):
+            with self.subTest(path=path):
+                self.assertEqual(self.post(path, first).status, 400)
+                self.assertEqual(self.post(path, first, headers={"Idempotency-Key": "invalid"}).status, 400)
+                key = {"Idempotency-Key": uuid4().hex}
+                original = self.post(path, first, headers=key)
+                self.assertEqual(original.status, 201)
+                latest = {**first, **changed}
+                self.assertEqual(self.post(path, latest, headers={"Idempotency-Key": uuid4().hex}).status, 201)
+                audit = self.client.app.audit.recent()
+                replay = self.post(path, first, headers=key)
+                self.assertEqual((replay.status, replay.json()), (201, original.json()))
+                self.assertEqual(self.post(path, latest, headers=key).status, 409)
+                self.assertEqual(self.client.app.audit.recent(), audit)
+        profile = self.read()["profiles"][0]
+        self.assertEqual(
+            [row["property_value_pence"] for row in profile["profile_history"]], [10_000_000, 11_000_000, 12_000_000]
+        )
+        self.assertEqual(
+            [row["balance_pence"] for row in profile["balance_history"]], [5_800_000, 5_900_000, 6_000_000]
+        )
 
     def test_mortgage_only_restore_does_not_reuse_audit_receipt(self):
         profile_id = self.profile()
@@ -293,7 +336,7 @@ class MortgageAPITests(unittest.TestCase):
         self.assertEqual(self.balance(identifier, 5_900_000).status, 409)
         self.assertEqual(self.balance(identifier, observed="2026-06-16").status, 400)
         revised = {**PROFILE, "profile_id": identifier, "property_value_pence": 10_000_000}
-        self.assertEqual(self.post("/profiles", revised).status, 201)
+        self.assertEqual(self.post("/profiles", revised, headers={"Idempotency-Key": uuid4().hex}).status, 201)
         before = checksum(self.database)
         profile = self.read()["profiles"][0]
         self.assertEqual(profile["basis"]["estimated_ltv_percent"], "59.00")
@@ -469,7 +512,12 @@ class MortgageAPITests(unittest.TestCase):
         self.assertNotEqual(new_ids[0], old_ids[0])
         self.assertNotEqual(new_ids[1], old_ids[1])
         stale_profile, stale_milestone = old_ids
-        self.assertEqual(self.post("/profiles", {**PROFILE, "profile_id": stale_profile}).status, 404)
+        self.assertEqual(
+            self.post(
+                "/profiles", {**PROFILE, "profile_id": stale_profile}, headers={"Idempotency-Key": uuid4().hex}
+            ).status,
+            404,
+        )
         self.assertEqual(self.balance(stale_profile).status, 404)
         self.assertEqual(self.quote(stale_profile).status, 404)
         self.assertEqual(

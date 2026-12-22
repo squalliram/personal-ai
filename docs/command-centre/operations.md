@@ -121,16 +121,23 @@ backup_source_path() {
 }
 mortgage_override=${MORTGAGE_DB_FOR_BACKUP:-${COMMAND_CENTRE_MORTGAGE_DB:-}}
 audit_override=${AUDIT_DB_FOR_BACKUP:-${COMMAND_CENTRE_AUDIT_DB:-}}
-if [ -n "${COMMAND_CENTRE_CHECKOUT:-}" ] && { [ -z "$mortgage_override" ] || [ -z "$audit_override" ]; }; then
-  printf 'Hosted backups require explicit mortgage and audit paths.\n' >&2
-  exit 1
+if [ -n "${COMMAND_CENTRE_CHECKOUT:-}" ]; then
+  if [ "${BACKUP_WITHOUT_MORTGAGE:-}" = 1 ]; then
+    [ -n "$audit_override" ] || { printf 'Hosted non-Mortgage backups require an explicit audit path.\n' >&2; exit 1; }
+  elif [ -z "$mortgage_override" ] || [ -z "$audit_override" ]; then
+    printf 'Hosted backups require explicit mortgage and audit paths.\n' >&2
+    exit 1
+  fi
 fi
-mortgage_db=$(backup_source_path "${mortgage_override:-data/mortgage.sqlite3}") || exit 1
+mortgage_db=
+if [ "${BACKUP_WITHOUT_MORTGAGE:-}" != 1 ]; then
+  mortgage_db=$(backup_source_path "${mortgage_override:-data/mortgage.sqlite3}") || exit 1
+  if [ -n "$mortgage_override" ] && [ ! -f "$mortgage_db" ]; then
+    printf 'The selected mortgage database does not exist.\n' >&2
+    exit 1
+  fi
+fi
 audit_db=$(backup_source_path "${audit_override:-data/command_centre.sqlite3}") || exit 1
-if [ -n "$mortgage_override" ] && [ ! -f "$mortgage_db" ]; then
-  printf 'The selected mortgage database does not exist.\n' >&2
-  exit 1
-fi
 if [ ! -f "$audit_db" ] && { [ -n "$audit_override" ] || [ -f "$mortgage_db" ]; }; then
   printf 'The selected audit database does not exist.\n' >&2
   exit 1
@@ -163,6 +170,8 @@ fi
 Run it from each checkout that holds data you care about (this branch and the main checkout). Copy `~/personal-ai-backups` somewhere off the machine. Restore by stopping the app, replacing the file and restarting.
 
 The local defaults are `data/mortgage.sqlite3` and `data/command_centre.sqlite3`. The command honors exported `COMMAND_CENTRE_MORTGAGE_DB` and `COMMAND_CENTRE_AUDIT_DB`; for overrides only in `.env`, set `MORTGAGE_DB_FOR_BACKUP` and `AUDIT_DB_FOR_BACKUP` explicitly. On an approved hosted installation, run from the stable checkout (not the active release directory) and set both backup overrides to the absolute live paths. The standard hosted mortgage database is beside the persistent audit database.
+
+Before the first Mortgage write, set `BACKUP_WITHOUT_MORTGAGE=1` for that backup run to copy the audit database and existing Briefing and Energy databases without looking for a Mortgage database. On a hosted installation, still set `AUDIT_DB_FOR_BACKUP` to the live audit database. Unset the flag for paired backups; those still fail if the selected Mortgage database is missing.
 
 Use a private destination; the copy contains financial records. Stop all writers before restoring to the original configured paths. For a Mortgage rollback, restore only `mortgage.sqlite3` and leave the healthy audit database untouched. This preserves newer audit history and Telegram's processed-update state. Audit entries for mortgage writes after the backup will not match receipts in the restored store.
 
