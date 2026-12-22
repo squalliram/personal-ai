@@ -40,11 +40,15 @@ sys.path.insert(0, checkout)
 if (Path(checkout) / "vendor").is_dir():
     sys.path.insert(1, str(Path(checkout) / "vendor"))
 
+from backup_assurance.service import default_destination  # noqa: E402
 from command_centre.app import CommandCentreApp  # noqa: E402
 from command_centre.config import load_settings  # noqa: E402
 from command_centre.security import Permission, valid_password_hash  # noqa: E402
 from instagram_agent import ai_usage  # noqa: E402
 
+backup_source = values.get("COMMAND_CENTRE_BACKUP_SOURCE_ROOT")
+if backup_source and not values.get("COMMAND_CENTRE_BACKUP_ROOT"):
+    values["COMMAND_CENTRE_BACKUP_ROOT"] = str(default_destination(Path(backup_source), hosted_app=APP_DIR))
 settings = load_settings(Path(checkout), environ=values)
 hosts = settings.allowed_hosts
 if not hosts:
