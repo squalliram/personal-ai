@@ -104,7 +104,7 @@ def badminton_summary(settings: Settings, now: datetime, *, goal: str | None = N
                     last_recorded_session_date = latest_session_date(conn, today)
         except FileNotFoundError:
             pass
-        except (sqlite3.Error, OSError, ValueError):
+        except (sqlite3.Error, OSError, ValueError, RecursionError):
             state, summary = "degraded", "Badminton training database could not be read."
         else:
             state, summary = "operational", "Badminton training database is readable."

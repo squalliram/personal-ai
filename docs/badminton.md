@@ -83,10 +83,16 @@ authentication mechanism.
 
 ## Storage and privacy
 
-- The Command Centre API defaults to `badminton.sqlite3` beside the audit database (`data/badminton.sqlite3`
-  locally). Set `COMMAND_CENTRE_BADMINTON_DB` to override it. The Python log/query functions default to
-  `data/badminton.sqlite3` and accept `path=Path(...)`. The writer creates the file with owner-only
-  access (`0600`) and rejects symlinked database files. Use a local directory you control.
+- `COMMAND_CENTRE_BADMINTON_DB` overrides the Command Centre database path. If unset, the path is
+  `audit_db.parent / "badminton.sqlite3"`: `data/badminton.sqlite3` with the local defaults, or
+  the persistent host data directory outside versioned releases when `COMMAND_CENTRE_AUDIT_DB` points there.
+  Hosted Command Centre does not require a separate badminton enablement flag. An authorized POST to the hosted
+  API stores the session on the host, not on your device; local records are not copied automatically. Authenticated
+  `READ` sessions can see recent training details, including fatigue and soreness ratings, but not notes.
+  If you want training data to remain on your device, use the local API or Python functions. Restrict access to
+  the hosted database and its backups if you use the hosted API.
+- The Python log/query functions default to `data/badminton.sqlite3` and accept `path=Path(...)`.
+  The writer creates the file with owner-only access (`0600`) and rejects symlinked database files.
 - `sessions` stores the completed session, London date, optional UTC start timestamp, UTC recording timestamp,
   duration, RPE, JSON focus labels, optional notes and optional ratings. A unique fingerprint of the validated
   submission prevents exact replays, even if labels or attempts are reordered or offsets differ for the same

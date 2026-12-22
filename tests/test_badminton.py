@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import stat
+import sys
 import unittest
 from contextlib import closing, redirect_stderr
 from dataclasses import replace
@@ -272,6 +273,19 @@ class BadmintonTests(unittest.TestCase):
                 snapshot = badminton_summary(self.settings, NOW)
                 self.assertEqual(snapshot["health"]["status"], "degraded")
                 self.assertEqual(snapshot["measured_facts"]["recent_sessions"], [])
+
+    def test_deeply_nested_stored_json_degrades_summary(self) -> None:
+        record = self.log()
+        depth = sys.getrecursionlimit() + 1
+        with closing(sqlite3.connect(self.path)) as conn, conn:
+            conn.execute("UPDATE sessions SET focus_areas = ? WHERE id = ?", ("[" * depth + "]" * depth, record.id))
+        client = self.client()
+        self.assertEqual(client.login().status, 200)
+        response = client.request("GET", SUMMARY)
+        self.assertEqual(response.status, 200)
+        snapshot = response.json()
+        self.assertEqual(snapshot["health"]["status"], "degraded")
+        self.assertEqual(snapshot["measured_facts"]["recent_sessions"], [])
 
     def test_symlink_rejected_by_reader_and_writer(self) -> None:
         target = self.root / "private.sqlite3"
