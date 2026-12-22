@@ -83,8 +83,9 @@ authentication mechanism.
 
 ## Storage and privacy
 
-- Default file: `data/badminton.sqlite3`; set `COMMAND_CENTRE_BADMINTON_DB` to override the API path or
-  pass `path=Path(...)` to the Python log/query functions. The writer creates the file with owner-only
+- The Command Centre API defaults to `badminton.sqlite3` beside the audit database (`data/badminton.sqlite3`
+  locally). Set `COMMAND_CENTRE_BADMINTON_DB` to override it. The Python log/query functions default to
+  `data/badminton.sqlite3` and accept `path=Path(...)`. The writer creates the file with owner-only
   access (`0600`) and rejects symlinked database files. Use a local directory you control.
 - `sessions` stores the completed session, London date, optional UTC start timestamp, UTC recording timestamp,
   duration, RPE, JSON focus labels, optional notes and optional ratings. A unique fingerprint of the validated

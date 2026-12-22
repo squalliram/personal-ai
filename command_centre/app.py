@@ -1106,6 +1106,12 @@ class CommandCentreApp:
         return 200, sources.badminton_summary(self.settings, self._now(), goal=goal), []
 
     def badminton_log_session(self, request: Request) -> Result:
+        def audit(outcome: str, **detail: object) -> None:
+            try:
+                self.audit.record("badminton_session", outcome, actor="owner", **detail)
+            except (OSError, sqlite3.Error):
+                pass
+
         path = self.settings.badminton_db
         if path is None:
             return _error(503, "badminton_unavailable")
@@ -1120,12 +1126,12 @@ class CommandCentreApp:
         except BadmintonValidationError as exc:
             return 400, {"error": "invalid_badminton_session", "field": str(exc)}, []
         except DuplicateSessionError:
-            self.audit.record("badminton_session", "duplicate", actor="owner")
+            audit("duplicate")
             return _error(409, "duplicate_badminton_session")
         except (OSError, sqlite3.Error):
-            self.audit.record("badminton_session", "unavailable", actor="owner")
+            audit("unavailable")
             return _error(503, "badminton_unavailable")
-        self.audit.record("badminton_session", "success", actor="owner", session_id=record.id)
+        audit("success", session_id=record.id)
         return 201, {"id": record.id, "recorded_at": record.recorded_at}, []
 
     def _audit_action(self, request: Request) -> tuple[str | None, bool]:

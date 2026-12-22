@@ -90,13 +90,14 @@ def load_settings(root: Path = ROOT, environ: Mapping[str, str] | None = None) -
     bot_token = text("TELEGRAM_BOT_TOKEN")
     if webhook_secret is None and bot_token:
         webhook_secret = hmac.new(bot_token.encode(), b"command-centre-telegram-webhook", hashlib.sha256).hexdigest()
+    audit_db = path("AUDIT_DB", "data/command_centre.sqlite3")
     return Settings(
         root=root,
         energy_db=path("ENERGY_DB", "data/octopus_energy.sqlite3"),
         energy_status=path("ENERGY_STATUS", "reports/energy/dashboard/status.json"),
         briefing_db=path("BRIEFING_DB", "data/daily_briefing.sqlite3"),
         briefing_reports=path("BRIEFING_REPORTS", "reports/daily"),
-        audit_db=path("AUDIT_DB", "data/command_centre.sqlite3"),
+        audit_db=audit_db,
         password_hash=values.get(PREFIX + "PASSWORD_HASH") or None,
         allowed_hosts=tuple(
             host.strip() for host in values.get(PREFIX + "ALLOWED_HOSTS", "").split(",") if host.strip()
@@ -113,7 +114,7 @@ def load_settings(root: Path = ROOT, environ: Mapping[str, str] | None = None) -
         passkeys_db=path("PASSKEYS_DB", "data/command_centre_passkeys.sqlite3"),
         energy_refresh_dir=path("ENERGY_REFRESH_DIR", "data/energy-refresh"),
         notifications_db=path("NOTIFICATIONS_DB", "data/notifications.sqlite3"),
-        badminton_db=path("BADMINTON_DB", "data/badminton.sqlite3"),
+        badminton_db=optional_path("BADMINTON_DB") or audit_db.with_name("badminton.sqlite3"),
         # A malformed token leaves the ingest endpoint off rather than accepting a weak credential.
         notify_ingest_token=ingest if NOTIFY_INGEST_TOKEN.fullmatch(ingest or "") else None,
         telegram_bot_token=bot_token,

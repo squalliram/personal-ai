@@ -9,6 +9,7 @@ from dataclasses import replace
 from datetime import date, datetime, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from command_centre_fixtures import Client, Clock, make_app, make_settings
 
@@ -283,6 +284,23 @@ class BadmintonTests(unittest.TestCase):
         failure = client.request("POST", LOG, body=BASE | {"notes": NOTES}, headers={"X-CSRF-Token": client.csrf})
         self.assertEqual((failure.status, failure.json()), (503, {"error": "badminton_unavailable"}))
 
+    def test_api_logging_results_survive_audit_failure(self) -> None:
+        client = self.client()
+        self.assertEqual(client.login().status, 200)
+        headers = {"X-CSRF-Token": client.csrf}
+        with patch.object(client.app.audit, "record", side_effect=sqlite3.OperationalError("database is locked")):
+            created = client.request("POST", LOG, body=BASE, headers=headers)
+            self.assertEqual(created.status, 201)
+            records = self.list()
+            self.assertEqual(len(records), 1)
+            self.assertEqual(created.json(), {"id": records[0].id, "recorded_at": records[0].recorded_at})
+            duplicate = client.request("POST", LOG, body=BASE, headers=headers)
+            self.assertEqual((duplicate.status, duplicate.json()), (409, {"error": "duplicate_badminton_session"}))
+            self.path.unlink()
+            self.path.mkdir()
+            unavailable = client.request("POST", LOG, body=BASE, headers=headers)
+            self.assertEqual((unavailable.status, unavailable.json()), (503, {"error": "badminton_unavailable"}))
+
     def test_api_log_errors_audit_privacy_and_summary(self) -> None:
         client = self.client()
         self.assertEqual(client.login().status, 200)
@@ -318,3 +336,12 @@ class BadmintonTests(unittest.TestCase):
             load_settings(self.root, {"COMMAND_CENTRE_BADMINTON_DB": "custom.sqlite3"}).badminton_db,
             self.root / "custom.sqlite3",
         )
+
+    def test_database_defaults_to_persistent_audit_directory_unless_overridden(self) -> None:
+        release = self.root / "releases" / "code"
+        persistent = self.root / "managed-data"
+        environ = {"COMMAND_CENTRE_AUDIT_DB": str(persistent / "command_centre.sqlite3")}
+        self.assertEqual(load_settings(release, environ).badminton_db, persistent / "badminton.sqlite3")
+        override = persistent / "custom.sqlite3"
+        settings = load_settings(release, environ | {"COMMAND_CENTRE_BADMINTON_DB": str(override)})
+        self.assertEqual(settings.badminton_db, override)
