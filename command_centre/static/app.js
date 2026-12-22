@@ -98,13 +98,17 @@
     return { ok: response.ok, status: response.status, data };
   }
 
-  function showLogin(message, broadcast = true, ended = session?.session_id || careerOffline?.generation) {
-    if (broadcast && ended) {
+  function invalidateCareerSession(ended) {
+    if (ended) {
       try {
         if (careerGeneration() === ended) localStorage.removeItem(careerGenerationKey());
       } catch { /* Storage may be disabled. */ }
       careerSessionChannel?.postMessage({ ended });
     }
+  }
+
+  function showLogin(message, broadcast = true, ended = session?.session_id || careerOffline?.generation) {
+    if (broadcast) invalidateCareerSession(ended);
     session = null; csrf = null;
     setCareerReloadView(false);
     clearCareerOffline();
@@ -477,6 +481,7 @@
     const button = $("logout");
     if (button.disabled) return;
     button.disabled = true;
+    invalidateCareerSession(session?.session_id);
     if (careerShowingOffline && location.hash === "#career") $("view").replaceChildren();
     clearCareerOffline();
     const { vault, voiceGreeting } = prefs();

@@ -76,6 +76,7 @@ test("Career renders editorial editions, unknowns, and a read-only offline snaps
       },
       removeItem: (key) => sharedStorage.delete(key),
     },
+    AbortController,
     navigator: { serviceWorker: { register: async () => {} } },
     sessionStorage: {
       getItem: (key) => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value),
@@ -105,6 +106,15 @@ test("Career renders editorial editions, unknowns, and a read-only offline snaps
       return () => { api = previous; finish({ ok: true, data }); };
     };
     globalThis.restore = restoreSession;
+    globalThis.startFailedLogout = () => {
+      let finish;
+      api = () => new Promise((resolve) => { finish = resolve; });
+      playVault = (_mode, pending) => pending;
+      savePrefs = () => {};
+      prefs = () => ({ vault: true, voiceGreeting: false });
+      const pending = logout();
+      return { pending, finish: () => finish({ status: 500 }) };
+    };
     globalThis.reloadOffline = async () => {
       session = null; careerOffline = null; fail = true;
       await restoreSession();
@@ -257,6 +267,14 @@ test("Career renders editorial editions, unknowns, and a read-only offline snaps
   await context.rejectRestoredSession();
   assert.equal(sharedStorage.has(generationKey), false);
   assert.equal(posted.ended, data.session_id);
+  context.resetReload();
+  sharedStorage.set(generationKey, data.session_id);
+  const logout = context.startFailedLogout();
+  assert.equal(sharedStorage.has(generationKey), false);
+  assert.equal(posted.ended, data.session_id);
+  logout.finish();
+  await logout.pending;
+  assert.equal(sharedStorage.has(generationKey), false);
 });
 
 test("Career worker serves only the public shell when offline", async () => {
