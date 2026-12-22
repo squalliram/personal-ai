@@ -175,6 +175,8 @@ Before the first Mortgage write, set `BACKUP_WITHOUT_MORTGAGE=1` for that backup
 
 Use a private destination; the copy contains financial records. Stop all writers before restoring to the original configured paths. For a Mortgage rollback, restore only `mortgage.sqlite3` and leave the healthy audit database untouched. This preserves newer audit history and Telegram's processed-update state. Audit entries for mortgage writes after the backup will not match receipts in the restored store.
 
+For either kind of Mortgage restore, pause automatic retries and discard queued pre-restore Mortgage requests before allowing clients to write again. A backup may predate a committed write and its idempotency key. Replaying that request can create a duplicate or make an outdated correction current, even if the target profile survived. Refresh readiness, compare the restored history with the source records, and use any surviving audit receipts to identify writes that were rolled back. Submit only changes still needed as new requests with fresh keys; do not reuse keys from the discarded requests.
+
 If both databases were lost or damaged, recover both files from the **same `mortgage-pair.*` directory** printed by a successful run. Never pair a mortgage copy with the standalone audit backup or use a hidden `.mortgage-pair.*` staging directory. Recovering the audit file also rewinds unrelated Command Centre audit history and Telegram's processed-update state. If the Telegram webhook is enabled, keep it out of service until the operator has checked the risk of pending retries: an already processed update missing from the recovered state can be processed again.
 
 ## Verification
