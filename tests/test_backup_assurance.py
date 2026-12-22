@@ -19,6 +19,7 @@ from backup_assurance.__main__ import main
 from backup_assurance.inventory import AUDIT, CAREER, DATABASES, HOSTED_AUDIT
 from command_centre.audit import SCHEMA as AUDIT_SCHEMA
 from command_centre.career import SCHEMA as CAREER_SCHEMA
+from command_centre.career import CareerStore, NotFound
 
 PROJECT = Path(__file__).resolve().parents[1]
 BRIEFING = Path("data/daily_briefing.sqlite3")
@@ -127,6 +128,20 @@ class BackupAssuranceTests(unittest.TestCase):
         career.rename(custom)
         snapshot = self.run_backup(hosted_app=hosted, career_db=custom)
         self.assertIn(CAREER.as_posix(), service.verify(self.destination, snapshot.name)["databases"])
+
+    def test_rejected_first_career_write_does_not_block_other_backups(self):
+        self.seed()
+        career = self.workspace / "career.sqlite3"
+        with self.assertRaises(NotFound):
+            CareerStore(career).write("shelf-status", {"url": "https://example.org/", "status": "done"}, "now")
+        self.assertTrue(career.exists())
+        snapshot = self.run_backup(career_db=career)
+        self.assertFalse((snapshot / CAREER).exists())
+        self.assertIn(CAREER.as_posix(), service.verify(self.destination)["missing_databases"])
+
+        self.seed(career.name, "CREATE TABLE malformed (value TEXT);", source=career.parent)
+        with self.assertRaisesRegex(service.BackupError, "SQLite schema mismatch"):
+            self.run_backup(career_db=career)
 
     def test_online_wal_backup_contains_uncheckpointed_commit(self):
         source = self.seed()

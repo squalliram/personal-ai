@@ -135,6 +135,11 @@ def _backup_database(source: Path, target: Path) -> None:
         os.fsync(stream.fileno())
 
 
+def _empty_database(path: Path) -> bool:
+    with closing(sqlite3.connect(path.as_uri() + "?mode=ro&immutable=1", uri=True)) as conn:
+        return conn.execute("SELECT 1 FROM sqlite_schema LIMIT 1").fetchone() is None
+
+
 def _validate_database(path: Path, schema: dict[str, set[str]]) -> None:
     with closing(sqlite3.connect(path.as_uri() + "?mode=ro&immutable=1", uri=True)) as conn:
         conn.execute("PRAGMA trusted_schema=OFF")
@@ -387,6 +392,9 @@ def run(
                 except FileNotFoundError:
                     continue
                 _backup_database(original, stage / relative)
+                if relative == CAREER and _empty_database(stage / relative):
+                    (stage / relative).unlink()
+                    continue
                 files[relative] = _digest(stage / relative)
             if not files:
                 raise BackupError("No allowlisted SQLite databases found")
