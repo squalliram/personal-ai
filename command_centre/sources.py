@@ -351,7 +351,7 @@ def briefing_health(snapshot: dict, now: datetime) -> dict:
 
 NOT_IMPLEMENTED = (
     ("career", "Career and job monitoring", "career", "No job-monitoring workflow exists in this repository."),
-    ("finance", "Finance and mortgage", "finance", "No mortgage or finance data source exists in this repository."),
+    ("finance", "Finance and mortgage", "finance", "No lender or bank connector. Mortgage uses a separate local API."),
     (
         "family",
         "Family organisation",
@@ -417,7 +417,7 @@ MODULES = (
     ("energy", "Energy", "available", 1, ("octopus_energy",),
      "Measured consumption, estimated costs, stored tariffs and statistical anomalies. Actual bills are not integrated."),
     ("career", "Career", "not_implemented", 3, ("career",), "No job-monitoring workflow exists yet."),
-    ("finance", "Finance", "not_implemented", 3, ("finance",), "No mortgage or finance source exists yet."),
+    ("finance", "Finance", "not_implemented", 3, ("finance",), "No Finance dashboard yet. Mortgage readiness is available at /api/v1/mortgage."),
     ("family", "Family", "not_implemented", 3, ("family",), "No family source exists yet."),
     ("health", "Health", "not_implemented", 3, ("health_fitness",), "No health or fitness source exists yet."),
     ("agents", "AI Agents", "partial", 5, ("daily_briefing", "octopus_energy"),

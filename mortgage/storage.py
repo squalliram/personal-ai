@@ -1,0 +1,96 @@
+"""The mortgage database is separate from other Command Centre modules."""
+
+from __future__ import annotations
+
+import os
+import sqlite3
+from collections.abc import Iterator
+from contextlib import closing, contextmanager
+from pathlib import Path
+
+DATABASE = Path("data/mortgage.sqlite3")
+STAMP = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')"
+SCHEMA = f"""
+CREATE TABLE IF NOT EXISTS profiles (
+    id INTEGER PRIMARY KEY
+);
+CREATE TABLE IF NOT EXISTS profile_revisions (
+    id INTEGER PRIMARY KEY,
+    profile_id INTEGER NOT NULL REFERENCES profiles(id),
+    effective_date TEXT NOT NULL,
+    property_value_pence INTEGER NOT NULL,
+    term_months INTEGER NOT NULL,
+    provider TEXT NOT NULL,
+    product_type TEXT NOT NULL,
+    payment_pence INTEGER NOT NULL,
+    product_expiry TEXT NOT NULL,
+    recorded_at TEXT NOT NULL DEFAULT ({STAMP})
+);
+CREATE INDEX IF NOT EXISTS profile_revision_dates ON profile_revisions(profile_id, effective_date, id);
+CREATE TABLE IF NOT EXISTS balance_snapshots (
+    id INTEGER PRIMARY KEY,
+    profile_id INTEGER NOT NULL REFERENCES profiles(id),
+    observed_on TEXT NOT NULL,
+    balance_pence INTEGER NOT NULL,
+    correction_reason TEXT,
+    recorded_at TEXT NOT NULL DEFAULT ({STAMP})
+);
+CREATE INDEX IF NOT EXISTS balance_dates ON balance_snapshots(profile_id, observed_on, id);
+CREATE TABLE IF NOT EXISTS quotes (
+    id INTEGER PRIMARY KEY,
+    profile_id INTEGER NOT NULL REFERENCES profiles(id),
+    provider TEXT NOT NULL,
+    quote_date TEXT NOT NULL,
+    rate_percent TEXT,
+    payment_pence INTEGER,
+    fees_pence INTEGER,
+    fixed_months INTEGER,
+    product_expiry TEXT,
+    offer_valid_until TEXT,
+    conditions TEXT,
+    structure TEXT,
+    quoted_balance_pence INTEGER,
+    quoted_term_months INTEGER,
+    fees_treatment TEXT,
+    projection_method TEXT,
+    source_ref TEXT,
+    entry_method TEXT NOT NULL,
+    recorded_at TEXT NOT NULL DEFAULT ({STAMP}),
+    fingerprint TEXT NOT NULL,
+    UNIQUE(profile_id, fingerprint)
+);
+CREATE TABLE IF NOT EXISTS milestones (
+    id INTEGER PRIMARY KEY,
+    profile_id INTEGER NOT NULL REFERENCES profiles(id),
+    title TEXT NOT NULL,
+    due_on TEXT NOT NULL,
+    recorded_at TEXT NOT NULL DEFAULT ({STAMP}),
+    UNIQUE(profile_id, title, due_on)
+);
+CREATE TABLE IF NOT EXISTS milestone_completions (
+    milestone_id INTEGER PRIMARY KEY REFERENCES milestones(id),
+    completed_on TEXT NOT NULL,
+    recorded_at TEXT NOT NULL DEFAULT ({STAMP})
+);
+"""
+
+
+@contextmanager
+def write(path: Path) -> Iterator[sqlite3.Connection]:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.is_symlink():
+        raise OSError("refusing a symlinked mortgage database")
+    try:
+        fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    except FileExistsError:
+        if not path.is_file() or path.is_symlink():
+            raise OSError("invalid mortgage database") from None
+    else:
+        os.close(fd)
+    with closing(sqlite3.connect(path, timeout=5)) as conn:
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA foreign_keys=ON")
+        conn.executescript(SCHEMA)
+        with conn:
+            conn.execute("BEGIN IMMEDIATE")
+            yield conn

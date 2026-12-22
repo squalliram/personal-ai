@@ -34,8 +34,13 @@ from instagram_agent import content_plan as instagram_content_plan
 from instagram_agent import music as instagram_music
 from instagram_agent import storage as instagram_storage
 from instagram_agent import uploads as instagram_uploads
+from mortgage import deadlines as mortgage_deadlines
+from mortgage import models as mortgage_models
+from mortgage import profiles as mortgage_profiles
+from mortgage import quotes as mortgage_quotes
+from mortgage import storage as mortgage_storage
 
-from . import assistant, energy_refresh, insights, passkeys, sources
+from . import assistant, energy_refresh, insights, mortgage_adapter, passkeys, sources
 from .audit import AuditLog
 from .automations import CronReader, list_automations, read_crontab
 from .config import Settings
@@ -60,6 +65,13 @@ STATIC_FILES = {
     "/static/app.css": ("app.css", "text/css; charset=utf-8"),
 }
 MAX_BODY_BYTES = 4096
+MORTGAGE_POSTS = {
+    "/api/v1/mortgage/profiles": (mortgage_profiles.profile_input, mortgage_profiles.add_revision),
+    "/api/v1/mortgage/balances": (mortgage_profiles.balance_input, mortgage_profiles.add_balance),
+    "/api/v1/mortgage/quotes": (mortgage_quotes.quote_input, mortgage_quotes.add),
+    "/api/v1/mortgage/milestones": (mortgage_deadlines.milestone_input, mortgage_deadlines.add),
+    "/api/v1/mortgage/milestones/complete": (mortgage_deadlines.completion_input, mortgage_deadlines.complete),
+}
 MAX_TELEGRAM_BODY_BYTES = 64 * 1024
 MAX_FORM_HEADER_BYTES = 8192
 FORM_BOUNDARY = re.compile(r"[a-zA-Z0-9'()+_,./:=? -]{0,69}[a-zA-Z0-9'()+_,./:=?-]")
@@ -346,6 +358,14 @@ class CommandCentreApp:
             ("GET", "/api/v1/assistant"): Route(self.assistant_status, Permission.READ),
             ("POST", "/api/v1/assistant"): Route(self.ask_assistant, Permission.READ, csrf=True),
             ("GET", "/api/v1/modules"): Route(self.modules, Permission.READ),
+            ("GET", "/api/v1/mortgage"): Route(self.mortgage_readiness, Permission.READ),
+            ("POST", "/api/v1/mortgage/quotes/preview"): Route(
+                self.mortgage_quote_preview, Permission.RECOMMEND, csrf=True
+            ),
+            ("POST", "/api/v1/mortgage/deadlines/check"): Route(
+                self.mortgage_deadline_check, Permission.RECOMMEND, csrf=True
+            ),
+            **{("POST", path): Route(self.mortgage_write, Permission.RECOMMEND, csrf=True) for path in MORTGAGE_POSTS},
             ("GET", "/api/v1/agents"): Route(self.agents, Permission.READ),
             ("GET", "/api/v1/integrations"): Route(self.integrations, Permission.READ),
             ("GET", "/api/v1/automations"): Route(self.automations, Permission.READ),
@@ -1042,6 +1062,71 @@ class CommandCentreApp:
     def modules(self, request: Request) -> Result:
         data = self._collect()
         return 200, {"modules": sources.modules(data["integrations"])}, []
+
+    def mortgage_readiness(self, request: Request) -> Result:
+        today = self._now().date()
+        try:
+            params = parse_qs(request.environ.get("QUERY_STRING", ""), keep_blank_values=True, max_num_fields=2)
+            if not params.keys() <= {"as_of", "horizon_months"} or any(len(values) != 1 for values in params.values()):
+                return _error(400, "invalid_parameters")
+            as_of = mortgage_models.day(params.get("as_of", [today.isoformat()])[0], latest=today)
+            horizon = params.get("horizon_months", ["12"])[0]
+            if not re.fullmatch(r"[0-9]{1,3}", horizon):
+                return _error(400, "invalid_parameters")
+            months = mortgage_models.months(int(horizon))
+            return 200, mortgage_adapter.snapshot(self.settings.root / mortgage_storage.DATABASE, as_of, months), []
+        except ValueError:
+            return _error(400, "invalid_parameters")
+        except (OSError, sqlite3.Error):
+            return _error(503, "unavailable")
+
+    def mortgage_write(self, request: Request) -> Result:
+        validate, insert = MORTGAGE_POSTS[request.path]
+        try:
+            body, error = _json_body(request.environ)
+            if error:
+                return error
+            data = validate(body, self._now().date())
+            with mortgage_storage.write(self.settings.root / mortgage_storage.DATABASE) as conn:
+                saved = insert(conn, data)
+        except mortgage_models.InputError as exc:
+            return 400, {"error": "invalid_parameters", "detail": str(exc)}, []
+        except RecursionError:
+            return _error(400, "invalid_parameters")
+        except mortgage_models.NotFoundError:
+            return _error(404, "not_found")
+        except mortgage_models.ConflictError:
+            return _error(409, "duplicate_record")
+        except (OSError, sqlite3.Error):
+            return _error(503, "unavailable")
+        self.audit.record("mortgage_write", "success", actor="owner", path=request.path)
+        return 201, saved, []
+
+    def mortgage_quote_preview(self, request: Request) -> Result:
+        try:
+            body, error = _json_body(request.environ)
+            if error:
+                return error
+            return 200, mortgage_quotes.preview(body, self._now().date()), []
+        except mortgage_models.InputError as exc:
+            return 400, {"error": "invalid_parameters", "detail": str(exc)}, []
+        except RecursionError:
+            return _error(400, "invalid_parameters")
+
+    def mortgage_deadline_check(self, request: Request) -> Result:
+        inbox = self.settings.notifications_db
+        if inbox is None:
+            return _error(503, "not_configured")
+        try:
+            events = mortgage_adapter.due(self.settings.root / mortgage_storage.DATABASE, self._now().date())
+            result = mortgage_deadlines.notify_due(events, inbox, notify=self.notify)
+        except (OSError, sqlite3.Error):
+            return _error(503, "unavailable")
+        complete = result["deadline_count"] == result["inbox_reminders_available"]
+        self.audit.record(
+            "mortgage_deadline_check", "success" if complete else "storage_failure", actor="owner", path=request.path
+        )
+        return (200 if complete else 503), result, []
 
     def agents(self, request: Request) -> Result:
         now = self._now()

@@ -6,6 +6,8 @@
 data/energy-refresh/
 # Instagram draft slides and the daily tick's lock file.
 data/instagram/
+# Private mortgage records (SQLite patterns above) and original quote documents.
+data/mortgage-documents/
 __pycache__/
 reports/daily/*.md
 .env
