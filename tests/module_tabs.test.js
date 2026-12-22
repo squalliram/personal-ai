@@ -143,6 +143,12 @@ test("Career renders editorial editions, unknowns, and a read-only offline snaps
       session = null; careerOffline = null; fail = status;
       await restoreSession();
     };
+    globalThis.restoreThroughLogin = async (status) => {
+      const previous = showLogin;
+      showLogin = originalLogin;
+      try { await globalThis.reloadOffline(status); }
+      finally { showLogin = previous; }
+    };
     globalThis.resetReload = () => { careerReloadView = false; session = { permission: "read", session_id: data.session_id }; };
     globalThis.activateSkip = (event) => skipToContent(event);
     globalThis.enableEditing = () => { session.permission = "recommend"; };
@@ -215,6 +221,18 @@ test("Career renders editorial editions, unknowns, and a read-only offline snaps
   assert.equal(nodes.get("main").scrolled, true);
   assert.equal(received, undefined);
   assert.match(nodes.get("view").textContent, /Fixture offline summary/);
+  context.location.hash = "#overview";
+  await context.restoreThroughLogin(503);
+  assert.equal(storage.size, 1);
+  assert.equal(nodes.get("app-view").hidden, true);
+  assert.doesNotMatch(nodes.get("view").textContent, /Fixture offline summary/);
+  now += 30000;
+  expiryTimer().callback();
+  assert.equal(storage.size, 0);
+  now -= 30000;
+  context.resetReload();
+  await context.renderCareer(false);
+  context.location.hash = "#career";
   await context.reloadOffline();
   assert.match(nodes.get("view").textContent, /Fixture offline summary/);
   context.resetReload();
