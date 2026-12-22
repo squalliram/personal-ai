@@ -35,9 +35,11 @@ wording, `equals` for typed scalars (including JSON null), and `approx` with an
 absolute `tolerance` for numbers. Use `contains_number` or `absent_number` to
 match a whole numeric token provided as a string. Use `absent_price` (no value)
 to reject a numeric amount marked in pounds or pence while allowing dates and times.
-`denies_claim` takes a literal `claim` and a list of recognised `denials`. It
-requires a recognised denial phrase and rejects a claim mention outside those
-phrases, so an unrelated disclaimer cannot excuse a separate affirmative claim.
+`denies_attribution` takes a literal `subject` and a list of recognised standalone
+`denials`. It detects common causal constructions around the subject and requires
+them to be negated in the same clause. A negated attribution or a recognised
+refusal is required; a separate affirmative clause fails even if the answer also
+contains a refusal. This is a lexical check, not general language understanding.
 Ordinary text comparisons are case-insensitive substring
 checks; targets that don't exist fail even an `absent` assertion. All checks must
 pass. Use `--dataset PATH` to try a custom **synthetic** dataset offline.

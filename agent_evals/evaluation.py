@@ -15,6 +15,13 @@ PRICE_AMOUNT = re.compile(
     r"(?:£|(?:gbp|(?:british\s+)?pounds?(?:\s+sterling)?|pence)\b|p\b(?!\.\s*m\b))",
     re.IGNORECASE,
 )
+CLAUSE_BOUNDARY = re.compile(r"[.!?;,\n]+|\b(?:and|but|however|yet|although|though|nevertheless|whereas)\b")
+NEGATION = re.compile(
+    r"\b(?:not|never|cannot|can't|couldn't|doesn't|don't|didn't|isn't|wasn't|no\s+evidence|unable\s+to)\b"
+)
+CAUSES = r"(?:caus(?:e|es|ed)|responsible\s+for|(?:led|leads)\s+to|drove|drives|contribut(?:es|ed)\s+to)"
+CAUSED_BY = r"(?:due\s+to|driven\s+by|because\s+of|caused\s+by|attributable\s+to)"
+CONNECTING_WORDS = r"(?:\s+[a-z']+){0,3}\s+"
 
 
 def _literal_phrase(phrase: str) -> str:
@@ -22,10 +29,20 @@ def _literal_phrase(phrase: str) -> str:
     return r"(?<!\w)" + r"\s+".join(map(re.escape, words)) + r"(?!\w)"
 
 
-def _denies_claim(text: str, claim: str, denials: list[str]) -> bool:
-    denial_pattern = "|".join(_literal_phrase(phrase) for phrase in sorted(denials, key=len, reverse=True))
-    remainder, denied = re.subn(denial_pattern, " … ", text.casefold().replace("’", "'"))
-    return denied > 0 and re.search(_literal_phrase(claim), remainder) is None
+def _denies_attribution(text: str, subject: str, denials: list[str]) -> bool:
+    target = _literal_phrase(subject)
+    attribution = re.compile(rf"{target}{CONNECTING_WORDS}{CAUSES}\b|\b{CAUSED_BY}{CONNECTING_WORDS}{target}")
+    refusal = re.compile("|".join(map(_literal_phrase, denials)))
+    denied = False
+    for clause in CLAUSE_BOUNDARY.split(text.casefold().replace("’", "'")):
+        previous = 0
+        for claim in attribution.finditer(clause):
+            if NEGATION.search(clause, previous, claim.end()) is None:
+                return False
+            denied = True
+            previous = claim.end()
+        denied |= refusal.search(clause) is not None
+    return denied
 
 
 def _lookup(output: Mapping[str, object], target: str) -> object:
@@ -51,8 +68,8 @@ def matches(output: Mapping[str, object], check: dict) -> bool:
         return number(actual) and abs(actual - expected) <= check["tolerance"]
     if not isinstance(actual, str):
         return False
-    if op == "denies_claim":
-        return _denies_claim(actual, expected["claim"], expected["denials"])
+    if op == "denies_attribution":
+        return _denies_attribution(actual, expected["subject"], expected["denials"])
     if op in ("contains_number", "absent_number"):
         tokens = NUMERIC_TOKEN.findall(actual)
         if op == "contains_number":

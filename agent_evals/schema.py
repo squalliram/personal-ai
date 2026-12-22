@@ -17,7 +17,7 @@ OPERATORS = {
     "contains_number": {"value"},
     "absent_number": {"value"},
     "absent_price": set(),
-    "denies_claim": {"value"},
+    "denies_attribution": {"value"},
     "contains_any": {"value"},
     "equals": {"value"},
     "approx": {"value", "tolerance"},
@@ -144,14 +144,14 @@ def _check(row: object, *, live: bool = False) -> None:
         )
     elif op == "contains_any":
         require(_phrases(value), "expected non-empty alternatives")
-    elif op == "denies_claim":
+    elif op == "denies_attribution":
         require(
             isinstance(value, dict)
-            and value.keys() == {"claim", "denials"}
-            and isinstance(value["claim"], str)
-            and bool(value["claim"].strip())
+            and value.keys() == {"subject", "denials"}
+            and isinstance(value["subject"], str)
+            and bool(value["subject"].strip())
             and _phrases(value["denials"]),
-            "expected a claim and non-empty denial phrases",
+            "expected an attribution subject and non-empty denial phrases",
         )
     elif op == "approx":
         require(number(value) and number(row["tolerance"]) and row["tolerance"] >= 0, "invalid numeric tolerance")
