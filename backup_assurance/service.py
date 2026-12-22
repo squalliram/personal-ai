@@ -185,6 +185,17 @@ def _snapshot_ids(root: Path) -> list[str]:
     return sorted((path.name for path in root.iterdir() if _valid_id(path.name)), reverse=True)
 
 
+def _check_clock(root: Path, backup_id: str) -> None:
+    for newer in _snapshot_ids(root):
+        if newer <= backup_id:
+            break
+        try:
+            _load_manifest(root / newer, newer)
+        except (BackupError, OSError, ValueError):
+            continue
+        raise BackupError(f"UTC clock is behind the latest backup ({newer}); correct the clock and retry")
+
+
 def _allowed_entry(name: str) -> bool:
     path = Path(name)
     return path.as_posix() == name and (path == REPORT or path in DATABASES or is_report(path))
@@ -330,9 +341,7 @@ def run(source: Path, root: Path, *, keep: int = DEFAULT_KEEP, hosted_app: Path 
         final = root / backup_id
         if os.path.lexists(final):
             raise BackupError("Backup ID already exists")
-        latest = _select(root, None)
-        if latest is not None and backup_id < latest:
-            raise BackupError(f"UTC clock is behind the latest backup ({latest}); correct the clock and retry")
+        _check_clock(root, backup_id)
         stage = Path(tempfile.mkdtemp(prefix=".incomplete-", dir=root))
         try:
             files = {}
@@ -378,7 +387,11 @@ def run(source: Path, root: Path, *, keep: int = DEFAULT_KEEP, hosted_app: Path 
             for directory, _, _ in os.walk(stage, topdown=False):
                 _sync_directory(Path(directory))
             stage.rename(final)
-            _sync_directory(root)
+            try:
+                _sync_directory(root)
+            except OSError as exc:
+                summary["publication_error"] = str(exc)
+                return summary
             try:
                 _prune(root, backup_id, files, keep)
             except (BackupError, OSError) as exc:

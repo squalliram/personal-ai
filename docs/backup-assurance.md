@@ -94,6 +94,9 @@ Dated reports are retained with their snapshot, not archived indefinitely.
 Retention does not manage off-machine copies or old manual backups. If pruning
 fails after publication, `run` still prints the verified backup ID and includes
 a `retention_error` in its JSON, then exits nonzero.
+If the snapshot rename succeeds but the destination sync fails, `run` instead
+reports the visible, verified ID with a `publication_error`, exits nonzero, and
+does not prune. That ID is visible but its durability is unconfirmed.
 
 `run` and `restore-drill` take an exclusive destination lock; read-only
 operations use a shared lock. A hard interruption may leave private hidden

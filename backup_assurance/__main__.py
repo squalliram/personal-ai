@@ -40,7 +40,7 @@ def main() -> int:
         print(f"Backup assurance: {exc}", file=sys.stderr)
         return 1
     print(json.dumps(result, indent=2, sort_keys=True))
-    return int(result["state"] == "verification-failed" or "retention_error" in result)
+    return int(result["state"] == "verification-failed" or "publication_error" in result or "retention_error" in result)
 
 
 if __name__ == "__main__":

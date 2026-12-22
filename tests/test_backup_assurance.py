@@ -322,6 +322,38 @@ class BackupAssuranceTests(unittest.TestCase):
         self.assertEqual(list(self.destination.iterdir()), [first])
         self.assertEqual(service.status(self.destination)["backup_id"], first.name)
 
+    def test_clock_ignores_future_entries_without_a_valid_manifest(self):
+        self.seed()
+        self.set_backup_times(0)
+        self.destination.mkdir(mode=0o700)
+        stray = self.destination / "29991231T235958.000000Z"
+        stray.touch()
+        orphan = self.destination / "29991231T235959.000000Z"
+        orphan.mkdir(mode=0o700)
+        snapshot = self.run_backup()
+        self.assertEqual(set(self.destination.iterdir()), {snapshot, stray, orphan})
+        self.assertEqual(service.verify(self.destination, snapshot.name)["backup_id"], snapshot.name)
+
+    def test_failed_publication_sync_returns_visible_id_without_pruning(self):
+        self.seed()
+        self.set_backup_times(0, 1)
+        previous = self.run_backup(keep=1)
+        current = self.destination / "20260101T000001.000000Z"
+        real_sync = service._sync_directory
+
+        def fail_after_rename(path):
+            if path == self.destination and current.exists():
+                raise OSError("simulated publication sync error")
+            real_sync(path)
+
+        with patch.object(service, "_sync_directory", side_effect=fail_after_rename):
+            result = service.run(self.source, self.destination, keep=1)
+        self.assertEqual(result["state"], "verified")
+        self.assertEqual(result["backup_id"], current.name)
+        self.assertIn("simulated publication sync error", result["publication_error"])
+        self.assertNotIn("retention_error", result)
+        self.assertEqual(set(self.destination.iterdir()), {previous, current})
+
     def test_retention_preserves_old_inventory_until_covered(self):
         self.seed()
         briefing = self.seed(BRIEFING, (PROJECT / "schema.sql").read_text())
