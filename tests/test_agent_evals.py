@@ -189,3 +189,21 @@ class AgentEvaluationTests(unittest.TestCase):
             with patch.dict(os.environ, {"OPENAI_API_KEY": "synthetic-only"}):
                 self.assertIs(_live_provider(65, 6), client.return_value)
             client.assert_called_once_with("synthetic-only", text_model=LIVE_MODEL, timeout=30, retries=0)
+
+    def test_live_rejects_invalid_candidate_paths_before_running_provider(self):
+        existing = self.directory / "candidate.json"
+        existing.write_text("preserve this", encoding="utf-8")
+        dangling = self.directory / "dangling.json"
+        dangling.symlink_to(self.directory / "missing.json")
+        with patch("agent_evals.__main__._live_provider") as provider:
+            for path, expected in (
+                (existing, "already exists"),
+                (dangling, "already exists"),
+                (self.directory / "missing" / "candidate.json", "parent must be an existing directory"),
+            ):
+                with self.subTest(path=path):
+                    status, report, error = self.invoke("--live", "--budget-cents", "65", "--write-baseline", str(path))
+                    self.assertEqual((status, report), (2, ""))
+                    self.assertIn(expected, error)
+        provider.assert_not_called()
+        self.assertEqual(existing.read_text(encoding="utf-8"), "preserve this")

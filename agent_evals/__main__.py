@@ -47,6 +47,9 @@ def main(argv: list[str] | None = None) -> int:
         scenarios = load_dataset(args.dataset or DATASET)
         baseline_path = args.baseline or (None if args.live else BASELINE)
         baseline = load_baseline(baseline_path, mode=mode) if baseline_path is not None else {}
+        if args.write_baseline is not None:
+            require(args.write_baseline.parent.is_dir(), "baseline candidate parent must be an existing directory")
+            require(not os.path.lexists(args.write_baseline), "baseline candidate already exists")
         provider = None
         if args.live:
             cases = sum(bool(scenario.live_checks) for scenario in scenarios)
