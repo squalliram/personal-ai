@@ -1731,7 +1731,7 @@
     return [
       el("strong", {}, trend.drill),
       muted(`${trend.metric.replace(/_/g, " ")} · ${trend.direction}`),
-      el("p", {}, `${format(first)} ${trend.unit} (${formatLondonDate(trend.first.date)}) → `
+      el("p", {}, `Measured daily averages: ${format(first)} ${trend.unit} (${formatLondonDate(trend.first.date)}) → `
         + `${format(latest)} ${trend.unit} (${formatLondonDate(trend.latest.date)})`),
     ];
   }

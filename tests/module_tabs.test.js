@@ -88,8 +88,10 @@ test("Health separates measured training and comparable drills from the suggesti
   const [training, trends, suggestion] = view.nodes("section");
   assert.match(training.textContent, /Training minutes 60 Training load.*300.*Previous week/);
   assert.match(trends.textContent, /serve accuracy · improved.*60 percent.*→ 75 percent/);
+  assert.match(trends.textContent, /Measured daily averages: 60 percent/);
   assert.doesNotMatch(trends.textContent, /Repeat/);
   assert.match(suggestion.textContent, /Repeat the fixture serve drill.*Compare like for like.*75 percent/);
+  assert.match(suggestion.textContent, /Measured daily averages: 60 percent/);
 });
 
 test("Health preserves small measured differences when the short format rounds them together", async () => {
