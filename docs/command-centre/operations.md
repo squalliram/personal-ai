@@ -127,14 +127,18 @@ if [ -n "$mortgage_override" ] && [ ! -f "$mortgage_db" ]; then
   printf 'The selected mortgage database does not exist.\n' >&2
   exit 1
 fi
-if [ -f "$audit_db" ]; then
-  (cd "$backup_dir" && sqlite3 -readonly "$audit_db" ".backup command_centre.sqlite3") || exit 1
-elif [ -n "$audit_override" ] || [ -f "$mortgage_db" ]; then
+if [ ! -f "$audit_db" ] && { [ -n "$audit_override" ] || [ -f "$mortgage_db" ]; }; then
   printf 'The selected audit database does not exist.\n' >&2
   exit 1
 fi
+pair_stage=
 if [ -f "$mortgage_db" ]; then
-  (cd "$backup_dir" && sqlite3 -readonly "$mortgage_db" ".backup mortgage.sqlite3") || exit 1
+  pair_stage=$(mktemp -d "$backup_dir/.mortgage-pair.XXXXXXXX") || exit 1
+  (cd "$pair_stage" &&
+    sqlite3 -readonly "$audit_db" ".backup command_centre.sqlite3" &&
+    sqlite3 -readonly "$mortgage_db" ".backup mortgage.sqlite3") || exit 1
+elif [ -f "$audit_db" ]; then
+  (cd "$backup_dir" && sqlite3 -readonly "$audit_db" ".backup command_centre.sqlite3") || exit 1
 fi
 for db in daily_briefing octopus_energy octopus_energy_live; do
   if [ -f "data/$db.sqlite3" ]; then
@@ -142,6 +146,13 @@ for db in daily_briefing octopus_energy octopus_energy_live; do
     (cd "$backup_dir" && sqlite3 "$source_db" ".backup $db.sqlite3") || exit 1
   fi
 done
+if [ -n "$pair_stage" ]; then
+  pair_name=${pair_stage##*/}
+  pair_dir="$backup_dir/${pair_name#.}"
+  [ ! -e "$pair_dir" ] || exit 1
+  mv "$pair_stage" "$pair_dir" || exit 1
+  printf '%s\n' "$pair_dir"
+fi
 )
 ```
 
@@ -149,7 +160,7 @@ Run it from each checkout that holds data you care about (this branch and the ma
 
 The local defaults are `data/mortgage.sqlite3` and `data/command_centre.sqlite3`. The command honors exported `COMMAND_CENTRE_MORTGAGE_DB` and `COMMAND_CENTRE_AUDIT_DB`; for overrides only in `.env`, set `MORTGAGE_DB_FOR_BACKUP` and `AUDIT_DB_FOR_BACKUP` explicitly. On an approved hosted installation, run from the stable checkout (not the active release directory) and set both backup overrides to the absolute live paths. The standard hosted mortgage database is beside the persistent audit database.
 
-Use a private destination; the copy contains financial records. Keep the two backup files from **one successful run** together and discard incomplete copies from failed runs. For a full rollback restore both files to their original configured paths with all writers stopped. Restoring the audit file also rolls back unrelated Command Centre audit history. If you choose a mortgage-only restore to preserve that newer audit history, entries for mortgage writes after the backup will not match any receipts in the restored store.
+Use a private destination; the copy contains financial records. For a full rollback use both files from the **same `mortgage-pair.*` directory** printed by a successful run. Never pair a mortgage copy with the standalone audit backup or use a hidden `.mortgage-pair.*` staging directory. Restore to the original configured paths with all writers stopped. Restoring the audit file also rolls back unrelated Command Centre audit history. If you choose a mortgage-only restore to preserve that newer audit history, entries for mortgage writes after the backup will not match any receipts in the restored store.
 
 ## Verification
 

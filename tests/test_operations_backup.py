@@ -99,7 +99,7 @@ class OperationsBackupTests(unittest.TestCase):
                     conn.execute("CREATE TABLE sample (value TEXT)")
                     conn.execute("INSERT INTO sample VALUES (?)", (value,))
 
-            backup = self.destination(home, checkout) / "mortgage.sqlite3"
+            pairs = []
             for env, value, audit_value in (
                 ({}, "local", "local audit"),
                 (
@@ -118,11 +118,30 @@ class OperationsBackupTests(unittest.TestCase):
             ):
                 result = self.run_backup(home, checkout, env)
                 self.assertEqual(result.returncode, 0, result.stderr)
+                pair = Path(result.stdout.strip())
+                self.assertEqual(pair.parent, self.destination(home, checkout))
+                self.assertTrue(pair.name.startswith("mortgage-pair."))
+                self.assertEqual(stat.S_IMODE(pair.stat().st_mode), 0o700)
+                pairs.append(pair)
+                backup = pair / "mortgage.sqlite3"
                 self.assertEqual(stat.S_IMODE(backup.stat().st_mode), 0o600)
                 with sqlite3.connect(backup) as conn:
                     self.assertEqual(conn.execute("SELECT value FROM sample").fetchone(), (value,))
                 with sqlite3.connect(backup.with_name("command_centre.sqlite3")) as conn:
                     self.assertEqual(conn.execute("SELECT value FROM sample").fetchone(), (audit_value,))
+            self.assertEqual(len(set(pairs)), 3)
+
+            local.unlink()
+            with sqlite3.connect(local_audit) as conn:
+                conn.execute("UPDATE sample SET value='new audit'")
+            audit_only = self.run_backup(home, checkout)
+            self.assertEqual(audit_only.returncode, 0, audit_only.stderr)
+            with sqlite3.connect(self.destination(home, checkout) / "command_centre.sqlite3") as conn:
+                self.assertEqual(conn.execute("SELECT value FROM sample").fetchone(), ("new audit",))
+            with sqlite3.connect(pairs[0] / "command_centre.sqlite3") as conn:
+                self.assertEqual(conn.execute("SELECT value FROM sample").fetchone(), ("local audit",))
+            with sqlite3.connect(pairs[0] / "mortgage.sqlite3") as conn:
+                self.assertEqual(conn.execute("SELECT value FROM sample").fetchone(), ("local",))
 
             missing = self.run_backup(home, checkout, {"MORTGAGE_DB_FOR_BACKUP": "missing.sqlite3"})
             self.assertNotEqual(missing.returncode, 0)
