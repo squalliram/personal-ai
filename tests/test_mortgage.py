@@ -9,6 +9,7 @@ import unittest
 from contextlib import closing
 from datetime import date, datetime, timezone
 from pathlib import Path
+from uuid import uuid4
 
 from command_centre_fixtures import PASSWORD_HASH, Client, Clock, checksum, make_app, make_settings
 
@@ -117,7 +118,7 @@ class MortgageAPITests(unittest.TestCase):
         return response.json()
 
     def profile(self):
-        response = self.post("/profiles", PROFILE)
+        response = self.post("/profiles", PROFILE, headers={"Idempotency-Key": uuid4().hex})
         self.assertEqual(response.status, 201)
         return response.json()["profile_id"]
 
@@ -225,6 +226,17 @@ class MortgageAPITests(unittest.TestCase):
             ).fetchone()
         self.assertEqual(json.loads(record_ids)["profile_id"], identifier)
 
+    def test_profile_creation_requires_a_valid_idempotency_key(self):
+        for body, headers in (
+            (PROFILE, {}),
+            ({**PROFILE, "profile_id": None}, {}),
+            (PROFILE, {"Idempotency-Key": "invalid"}),
+        ):
+            with self.subTest(body=body, headers=headers):
+                response = self.post("/profiles", body, headers=headers)
+                self.assertEqual((response.status, response.json()["error"]), (400, "invalid_parameters"))
+        self.assertFalse(self.database.exists())
+
     def test_profile_creation_can_be_retried_with_same_key(self):
         key = {"Idempotency-Key": "a" * 32}
         first = self.post("/profiles", PROFILE, headers=key)
@@ -234,6 +246,8 @@ class MortgageAPITests(unittest.TestCase):
         self.assertEqual((replay.status, replay.json()), (201, first.json()))
         different = self.post("/profiles", {**PROFILE, "term_months": 42}, headers=key)
         self.assertEqual(different.status, 409)
+        revision = self.post("/profiles", {**PROFILE, "profile_id": first.json()["profile_id"]}, headers=key)
+        self.assertEqual(revision.status, 400)
         self.assertEqual(self.client.app.audit.recent(), audit)
         self.assertEqual(len(self.read()["profiles"]), 1)
 
@@ -266,7 +280,7 @@ class MortgageAPITests(unittest.TestCase):
         audit = self.client.app.audit
         with closing(sqlite3.connect(audit.path)) as conn:
             self.assertEqual(conn.execute("PRAGMA journal_mode=WAL").fetchone()[0], "wal")
-        failed = self.post("/profiles", PROFILE)
+        failed = self.post("/profiles", PROFILE, headers={"Idempotency-Key": uuid4().hex})
         self.assertEqual((failed.status, failed.json()), (503, {"error": "unavailable"}))
         self.assertEqual(self.read()["profiles"], [])
 

@@ -9,7 +9,7 @@ Sign in with the existing Command Centre session. Reads need `READ`; every POST 
 | Method and path under `/api/v1/mortgage` | Use |
 | --- | --- |
 | `GET` | Read profiles, history, quotes, comparisons, and deadlines. Defaults to today and a 12-month horizon; pass `?as_of=YYYY-MM-DD&horizon_months=24` to change the basis. It does not create a database, write to it, or send reminders. |
-| `POST /profiles` | Add a profile, or supply its `profile_id` to append a revision. Required: `effective_date`, `property_value_pence`, `term_months`, `provider`, `product_type`, `payment_pence`, `product_expiry`. |
+| `POST /profiles` | Add a profile with the required `Idempotency-Key` header, or supply its `profile_id` to append a revision without that header. Required body fields: `effective_date`, `property_value_pence`, `term_months`, `provider`, `product_type`, `payment_pence`, `product_expiry`. |
 | `POST /balances` | Record `profile_id`, `observed_on` and `balance_pence`. A changed value on an existing date also requires `correction_reason`; the old value and timestamps remain visible. |
 | `POST /quotes` | Register a quote for a `profile_id`. Required: `provider`, `quote_date`. Optional: `rate_percent`, `payment_pence`, `fees_pence`, `fixed_months`, `product_expiry`, `offer_valid_until`, `conditions`, `structure` (`repayment`, `interest_only`, or `other`), `quoted_balance_pence`, `quoted_term_months`, `fees_treatment` (`upfront` or `financed`), `projection_method`, and `source_ref`. |
 | `POST /quotes/preview` | Preview extraction from `document_text` with a `source_ref`. Nothing is saved. |
@@ -21,7 +21,7 @@ To work without documents, create a profile, record its first dated balance usin
 
 Record changes and their Command Centre audit entries commit together. The audit records the route and a unique receipt ID, not mortgage values or document content. To reconcile an entry locally, look up its `receipt_id` in the mortgage database's `write_receipts` table by `id`; `record_ids` lists the saved IDs. If a mortgage-only restore removes a receipt, that audit entry no longer matches a record in the restored database, even if a later write reuses the same internal row number. If the audit cannot be written, the change is rolled back and the API returns `503 unavailable`. Keep the mortgage and audit databases in SQLite rollback-journal mode (the default), not WAL, so the cross-database commit is atomic.
 
-For retryable profile creation, generate a fresh random 32-character lowercase hex string (such as a UUID without hyphens) and send it in the `Idempotency-Key` header. If the response is lost, retry with the same key and values to get the original IDs without creating another record. Reusing a key with different values returns `409`. Do not include personal data in the key. Without the header, do not blindly retry profile creation after a lost response; check readiness first.
+To create a profile, generate a fresh random 32-character lowercase hex string (such as a UUID without hyphens) and send it in the `Idempotency-Key` header. A missing or invalid key returns `400`. If the response is lost, retry with the same key and values to get the original IDs without creating another record. Reusing a key with different values returns `409`. Do not include personal data in the key.
 
 ### Optional local document preview
 
