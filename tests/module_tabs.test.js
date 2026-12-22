@@ -92,6 +92,24 @@ test("Health separates measured training and comparable drills from the suggesti
   assert.match(suggestion.textContent, /Repeat the fixture serve drill.*Compare like for like.*75 percent/);
 });
 
+test("Health preserves small measured differences when the short format rounds them together", async () => {
+  const week = {start: "2027-06-07", through: "2027-06-09", session_count: 1, training_minutes: 60, training_load: 300};
+  const fast = {date: "2027-06-04", mean_value: 1234.0001};
+  const slow = {date: "2027-06-08", mean_value: 1234.0002};
+  const trend = {drill: "fixture-footwork-drill", metric: "footwork_drill_time", unit: "seconds"};
+  const declined = {...trend, first: fast, latest: slow, direction: "declined"};
+  const improved = {...trend, first: {...slow, date: fast.date}, latest: {...fast, date: slow.date}, direction: "improved"};
+  const { view } = await section("health", {"api/v1/badminton": {
+    health: {status: "operational"},
+    measured_facts: {current_week: week, previous_week: week, drill_trends: [declined, improved]},
+    recommendation: {suggestion: "Repeat the fixture drill.", reason: "Compare the times.", evidence: declined},
+  }});
+  const [, trends, suggestion] = view.nodes("section");
+  assert.match(trends.textContent, /declined.*1,234\.0001 seconds.*→ 1,234\.0002 seconds/);
+  assert.match(trends.textContent, /improved.*1,234\.0002 seconds.*→ 1,234\.0001 seconds/);
+  assert.match(suggestion.textContent, /1,234\.0001 seconds.*→ 1,234\.0002 seconds/);
+});
+
 test("Health does not present missing records as measured zeroes or recommendations", async () => {
   for (const status of ["not_configured", "degraded"]) {
     const { view } = await section("health", {"api/v1/badminton": {health: {status, summary: "Fixture source unavailable"}}});

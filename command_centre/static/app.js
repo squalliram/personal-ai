@@ -1722,12 +1722,17 @@
   }
 
   function badmintonDrill(trend) {
-    const number = new Intl.NumberFormat("en-GB", { maximumSignificantDigits: 4 });
+    const first = trend.first.mean_value;
+    const latest = trend.latest.mean_value;
+    let format = new Intl.NumberFormat("en-GB", { maximumSignificantDigits: 4 }).format;
+    if (trend.direction !== "unchanged" && format(first) === format(latest)) {
+      format = new Intl.NumberFormat("en-GB", { maximumFractionDigits: 5 }).format;
+    }
     return [
       el("strong", {}, trend.drill),
       muted(`${trend.metric.replace(/_/g, " ")} · ${trend.direction}`),
-      el("p", {}, `${number.format(trend.first.mean_value)} ${trend.unit} (${formatLondonDate(trend.first.date)}) → `
-        + `${number.format(trend.latest.mean_value)} ${trend.unit} (${formatLondonDate(trend.latest.date)})`),
+      el("p", {}, `${format(first)} ${trend.unit} (${formatLondonDate(trend.first.date)}) → `
+        + `${format(latest)} ${trend.unit} (${formatLondonDate(trend.latest.date)})`),
     ];
   }
 
