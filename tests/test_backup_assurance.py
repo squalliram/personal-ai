@@ -220,6 +220,14 @@ class BackupAssuranceTests(unittest.TestCase):
         with self.assertRaisesRegex(service.BackupError, "private"):
             service.verify(self.destination)
 
+    def test_first_backup_syncs_parents_of_new_destination_directories(self):
+        self.seed()
+        parent = self.workspace / "new"
+        self.destination = parent / "backups"
+        with patch.object(service, "_sync_directory", wraps=service._sync_directory) as sync:
+            self.run_backup()
+        self.assertEqual([call.args[0] for call in sync.call_args_list[:2]], [self.workspace, parent])
+
     @unittest.skipIf(os.geteuid() == 0, "root can read mode-000 files")
     def test_unreadable_source_is_a_failure_not_missing(self):
         source = self.seed()

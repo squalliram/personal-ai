@@ -43,6 +43,7 @@ def _directory(path: Path, *, create: bool = False, private: bool = False) -> No
             if not create:
                 raise
             component.mkdir(mode=0o700, exist_ok=True)
+            _sync_directory(component.parent)
             info = component.lstat()
         if not stat.S_ISDIR(info.st_mode):
             raise BackupError(f"Not a real directory: {component.name}")
