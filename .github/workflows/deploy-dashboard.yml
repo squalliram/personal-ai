@@ -49,6 +49,10 @@ jobs:
       group: deploy-dashboard-${{ github.event.workflow_run.head_sha }}
       cancel-in-progress: false
     steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
       - name: Configure deployment key
         env:
           SSH_PRIVATE_KEY: ${{ secrets.CPANEL_SSH_PRIVATE_KEY }}
@@ -75,7 +79,8 @@ jobs:
           [[ "$DEPLOY_SHA" =~ ^[a-f0-9]{40}$ ]] || exit 1
           [[ "${CPANEL_SSH_PORT:-22}" =~ ^[0-9]+$ ]] || exit 1
           [[ "${ENERGY_REFRESH_INTERVAL_MINUTES:-60}" =~ ^[1-9][0-9]*$ ]] || exit 1
-          ssh -i ~/.ssh/id_ed25519 -o BatchMode=yes -o StrictHostKeyChecking=yes -p "${CPANEL_SSH_PORT:-22}" \
+          python3 deploy/command-centre/ssh_transport.py \
+            -i ~/.ssh/id_ed25519 -o BatchMode=yes -o StrictHostKeyChecking=yes -p "${CPANEL_SSH_PORT:-22}" \
             "$CPANEL_SSH_USERNAME@$CPANEL_SSH_HOST" \
             "cd '$CPANEL_APP_PATH' && command -v flock >/dev/null && test -d .git && \
             exec 9>.git/energy-dashboard.deploy.lock && flock -x 9 && \
@@ -88,7 +93,7 @@ jobs:
             ENERGY_REFRESH_INTERVAL_MINUTES='${ENERGY_REFRESH_INTERVAL_MINUTES:-60}' \
             ./scripts/install-energy-refresh.sh && \
             ENERGY_REFRESH_EXPECTED_SHA='$DEPLOY_SHA' \
-            ./scripts/refresh-energy.sh --force --inherited-lock-fd 9"
+            ./scripts/refresh-energy.sh --force --inherited-lock-fd 9" < /dev/null
       - name: Configure Instagram daily drafts
         env:
           CPANEL_SSH_HOST: ${{ secrets.CPANEL_SSH_HOST }}
@@ -130,7 +135,8 @@ jobs:
               printf 'INSTAGRAM_PUBLIC_URL=https://iramkhan.com/ig-media\n'
             fi
           } | \
-          ssh -i ~/.ssh/id_ed25519 -o BatchMode=yes -o StrictHostKeyChecking=yes -p "${CPANEL_SSH_PORT:-22}" \
+          python3 deploy/command-centre/ssh_transport.py \
+            -i ~/.ssh/id_ed25519 -o BatchMode=yes -o StrictHostKeyChecking=yes -p "${CPANEL_SSH_PORT:-22}" \
             "$CPANEL_SSH_USERNAME@$CPANEL_SSH_HOST" \
             "cd '$CPANEL_APP_PATH' && command -v flock >/dev/null && test -d .git && \
             exec 9>.git/energy-dashboard.deploy.lock && flock -x 9 && \

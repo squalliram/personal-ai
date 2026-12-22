@@ -5,14 +5,10 @@ import json
 import os
 import re
 import shlex
-import subprocess
 import sys
-import time
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
-CONNECT_RETRY_DELAYS = (2, 5)
-CONNECT_TIMEOUT_DIAGNOSTIC = re.compile(r"ssh: connect to host \S+ port [0-9]+: Connection timed out")
+from ssh_transport import run_ssh
 
 
 def wheels(directory: str) -> dict[str, str]:
@@ -21,27 +17,6 @@ def wheels(directory: str) -> dict[str, str]:
     if path is None or not path.is_dir():
         return {}
     return {wheel.name: base64.b64encode(wheel.read_bytes()).decode() for wheel in sorted(path.glob("*.whl"))}
-
-
-def run_ssh(args: list[str], payload: bytes) -> int:
-    with TemporaryDirectory() as directory:
-        log = Path(directory) / "ssh.log"
-        for delay in (*CONNECT_RETRY_DELAYS, None):
-            try:
-                # Only local SSH diagnostics can authorize another attempt.
-                result = subprocess.run(["ssh", "-E", str(log), *args], input=payload, timeout=600)
-            finally:
-                diagnostics = log.read_text(errors="replace") if log.exists() else ""
-                sys.stderr.write(diagnostics)
-            if (
-                delay is None
-                or result.returncode != 255
-                or not any(CONNECT_TIMEOUT_DIAGNOSTIC.fullmatch(line) for line in diagnostics.splitlines())
-            ):
-                return result.returncode
-            print(f"SSH connection timed out before deployment; retrying in {delay}s.", file=sys.stderr)
-            log.unlink()
-            time.sleep(delay)
 
 
 def main():
@@ -68,10 +43,6 @@ def main():
             "BatchMode=yes",
             "-o",
             "StrictHostKeyChecking=yes",
-            "-o",
-            "ConnectTimeout=20",
-            "-o",
-            "ConnectionAttempts=1",
             "-p",
             port,
             f"{user}@{host}",
