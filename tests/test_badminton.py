@@ -214,6 +214,31 @@ class BadmintonTests(unittest.TestCase):
         self.assertEqual(summary["recommendation"]["status"], "insufficient_evidence")
         self.assertEqual(summary["measured_facts"]["drill_trends"], [])
 
+    def test_last_session_date_survives_the_trend_window(self) -> None:
+        self.log(session_date="2026-05-10")
+        self.log(
+            session_date="2026-05-11",
+            measurements=(Measurement("serve_accuracy", "short_serve", 75, "percent"),),
+        )
+        future = log_session(
+            Session(**(BASE | {"session_date": "2026-06-20"})),
+            path=self.path,
+            now=datetime(2026, 6, 20, 12, tzinfo=timezone.utc),
+        )
+        for report in (build_report([*self.list(), future], TODAY), badminton_summary(self.settings, NOW)):
+            facts = report["measured_facts"]
+            frequency = facts["recent_frequency"]
+            self.assertEqual(frequency["last_recorded_session_date"], "2026-05-11")
+            self.assertEqual(frequency["days_since_last_session"], 35)
+            self.assertEqual(frequency["session_count"], 0)
+            self.assertEqual(len(frequency["days_without_recorded_training"]), 7)
+            self.assertEqual(facts["recent_sessions"], [])
+            self.assertIn("Last recorded session: 2026-05-11 (35 days ago).", render_markdown(report))
+
+        empty = build_report([future], TODAY)["measured_facts"]["recent_frequency"]
+        self.assertIsNone(empty["last_recorded_session_date"])
+        self.assertIsNone(empty["days_since_last_session"])
+
     def test_read_only_adapter_missing_corrupt_and_existing(self) -> None:
         self.assertEqual(self.list(), [])
         self.assertEqual(badminton_summary(self.settings, NOW)["health"]["status"], "not_configured")

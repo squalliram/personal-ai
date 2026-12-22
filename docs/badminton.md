@@ -8,10 +8,10 @@ sessions you explicitly record count toward the report. Nothing is inferred from
 From the repository root (Python 3.10+):
 
 ```python
-from datetime import datetime
+from datetime import date, datetime
 
 from badminton.models import LONDON, Measurement, Session
-from badminton.reports import build_report, render_markdown, report_start
+from badminton.reports import build_report, render_markdown
 from badminton.sessions import list_sessions, log_session
 
 today = datetime.now(LONDON).date()
@@ -25,7 +25,7 @@ record = log_session(
         measurements=(Measurement("serve_accuracy", "short_serve_20", 75, "percent"),),
     )
 )
-records = list_sessions(report_start(today), today)
+records = list_sessions(date.min, today)
 print(render_markdown(build_report(records, today, goal="serve_accuracy")))
 ```
 
@@ -106,6 +106,8 @@ complete week. Training load sums `duration in minutes × RPE`; it is a relative
 calorie estimate or a medical measure. Each focus label counts once per session; a session can count in
 multiple focus categories. The frequency panel covers the last seven London dates including today. Days
 without a log are possible rest days, **not** proof of rest.
+The last recorded session date and days since it are shown even if the session falls outside the
+trend window. With no recorded session on or before the report date, both values are unavailable.
 
 Trends use the last 28 London dates, including today. For the same drill, metric and unit, they compare the
 mean of attempts on the first and last recorded dates (at least two distinct dates). Changes are descriptive

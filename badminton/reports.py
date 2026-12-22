@@ -21,7 +21,13 @@ def _recent_session(record: RecordedSession) -> dict:
     return {"id": record.id, "recorded_at": record.recorded_at, **session}
 
 
-def build_report(records: Sequence[RecordedSession], today: date, *, goal: str | None = None) -> dict:
+def build_report(
+    records: Sequence[RecordedSession],
+    today: date,
+    *,
+    goal: str | None = None,
+    last_recorded_session_date: date | None = None,
+) -> dict:
     start = report_start(today)
     first, last = start.isoformat(), today.isoformat()
     recent = sorted(
@@ -36,7 +42,7 @@ def build_report(records: Sequence[RecordedSession], today: date, *, goal: str |
         "measured_facts": {
             "current_week": week_totals(recent, monday, today),
             "previous_week": week_totals(recent, monday - timedelta(days=7), monday - timedelta(days=1)),
-            "recent_frequency": recent_frequency(recent, today),
+            "recent_frequency": recent_frequency(records, today, last_recorded_session_date=last_recorded_session_date),
             "trend_start": first,
             "drill_trends": [asdict(trend) for trend in trends],
             "recent_sessions": [_recent_session(record) for record in recent[:10]],
@@ -62,10 +68,13 @@ def render_markdown(report: dict) -> str:
         )
     frequency = facts["recent_frequency"]
     days = ", ".join(frequency["days_without_recorded_training"]) or "none"
+    last = frequency["last_recorded_session_date"]
+    recency = f"{last} ({frequency['days_since_last_session']} days ago)" if last else "none"
     lines.extend(
         [
             f"- Last 7 days: {frequency['session_count']} sessions on {frequency['training_days']} days.",
             f"- Days without recorded training: {days}.",
+            f"- Last recorded session: {recency}.",
             "",
             "### Comparable drills",
             "",

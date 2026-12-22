@@ -27,9 +27,23 @@ def week_totals(records: Sequence[RecordedSession], start: date, end: date) -> d
     }
 
 
-def recent_frequency(records: Sequence[RecordedSession], today: date) -> dict:
+def recent_frequency(
+    records: Sequence[RecordedSession], today: date, *, last_recorded_session_date: date | None = None
+) -> dict:
     dates = [(today - timedelta(days=i)).isoformat() for i in range(FREQUENCY_DAYS - 1, -1, -1)]
-    counts = Counter(record.session.session_date for record in records)
+    last_session = (
+        last_recorded_session_date.isoformat()
+        if last_recorded_session_date and last_recorded_session_date <= today
+        else None
+    )
+    counts: Counter[str] = Counter()
+    for record in records:
+        day = record.session.session_date
+        if day <= dates[-1]:
+            if last_session is None or day > last_session:
+                last_session = day
+            if day >= dates[0]:
+                counts[day] += 1
     training_days = [day for day in dates if counts[day]]
     return {
         "start": dates[0],
@@ -37,7 +51,8 @@ def recent_frequency(records: Sequence[RecordedSession], today: date) -> dict:
         "session_count": sum(counts[day] for day in dates),
         "training_days": len(training_days),
         "days_without_recorded_training": [day for day in dates if not counts[day]],
-        "last_recorded_session_date": max((day for day in counts if day <= dates[-1]), default=None),
+        "last_recorded_session_date": last_session,
+        "days_since_last_session": (today - date.fromisoformat(last_session)).days if last_session else None,
     }
 
 

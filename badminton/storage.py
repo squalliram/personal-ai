@@ -114,6 +114,14 @@ def insert_session(path: Path, session: Session, recorded_at: str) -> RecordedSe
         return RecordedSession(session_id, recorded_at, session)
 
 
+def latest_session_date(conn: sqlite3.Connection, through: date) -> date | None:
+    row = conn.execute(
+        "SELECT session_date FROM sessions WHERE session_date <= ? ORDER BY session_date DESC LIMIT 1",
+        (through.isoformat(),),
+    ).fetchone()
+    return date.fromisoformat(row[0]) if row else None
+
+
 def read_sessions(conn: sqlite3.Connection, start: date, end: date) -> list[RecordedSession]:
     rows = conn.execute(
         """SELECT s.*, m.id AS measurement_id, m.metric, m.drill, m.value, m.unit, m.measured_at

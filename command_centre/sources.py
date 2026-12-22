@@ -18,7 +18,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from badminton.reports import build_report, report_start
-from badminton.storage import read_sessions
+from badminton.storage import latest_session_date, read_sessions
 from instagram_agent import content_plan as instagram_content_plan
 from instagram_agent import learnings as instagram_learnings
 from instagram_agent import music as instagram_music
@@ -90,11 +90,15 @@ def _health(
 def badminton_summary(settings: Settings, now: datetime, *, goal: str | None = None) -> dict:
     today = now.astimezone(LONDON).date()
     records = []
+    last_recorded_session_date = None
     state, summary = "not_configured", "No badminton training database yet."
     if settings.badminton_db is not None:
         try:
             with closing(connect_read_only(settings.badminton_db)) as conn:
+                conn.execute("BEGIN")
                 records = read_sessions(conn, report_start(today), today)
+                if not records:
+                    last_recorded_session_date = latest_session_date(conn, today)
         except FileNotFoundError:
             pass
         except (sqlite3.Error, OSError, ValueError):
@@ -102,7 +106,7 @@ def badminton_summary(settings: Settings, now: datetime, *, goal: str | None = N
         else:
             state, summary = "operational", "Badminton training database is readable."
     return {
-        **build_report(records, today, goal=goal),
+        **build_report(records, today, goal=goal, last_recorded_session_date=last_recorded_session_date),
         "health": _health("badminton", "Badminton", "badminton", "sqlite", state, summary, now),
     }
 
