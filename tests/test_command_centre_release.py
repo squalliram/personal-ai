@@ -34,7 +34,9 @@ def load(name):
 
 
 HOST = load("deploy_host")
-TRANSPORT = load("run_deploy")
+TRANSPORT = load("ssh_transport")
+with patch.dict(sys.modules, ssh_transport=TRANSPORT):
+    RUNNER = load("run_deploy")
 
 
 def registry(app=None):
@@ -421,7 +423,7 @@ class TransportTests(unittest.TestCase):
         }
         with patch.dict(os.environ, env, clear=True), patch.object(TRANSPORT.subprocess, "run") as run:
             run.return_value.returncode = 0
-            self.assertEqual(TRANSPORT.main(), 0)
+            self.assertEqual(RUNNER.main(), 0)
         argv = run.call_args.args[0]
         for sentinel in ("private-test-sentinel", "ingest-test-sentinel", "telegram-test-sentinel"):
             self.assertNotIn(sentinel, " ".join(argv))
