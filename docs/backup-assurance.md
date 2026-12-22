@@ -49,8 +49,11 @@ fails verification. `verify` and `restore-drill` accept a specific snapshot ID
 after the command; otherwise they use the latest. A verification failure exits
 nonzero. A missing destination is `no-backup` for `status`.
 
-Command Centre's Settings tab displays this status via the authenticated
-`GET /api/v1/backup-assurance` route. Local Command Centre uses the default
+Command Centre's Settings tab displays the latest published snapshot's manifest
+via the authenticated `GET /api/v1/backup-assurance` route. This read does not
+hold the backup destination lock, open the payload files or verify current
+file integrity. Use CLI `status` or `verify` to recheck integrity.
+Local Command Centre uses the default
 destination for its checkout unless you set `COMMAND_CENTRE_BACKUP_ROOT` to the
 private destination used by the agent. The hosted deploy uses the agent's
 default destination for the stable data checkout and hosted app root,

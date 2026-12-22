@@ -15,6 +15,7 @@ class Element {
     this.attributes = {};
   }
   append(...children) { this.children.push(...children); }
+  replaceChildren(...children) { this.children = children; }
   setAttribute(name, value) { this.attributes[name] = value; }
   get textContent() { return this.children.map((child) => child instanceof Element ? child.textContent : child).join(" "); }
   nodes(tag) {
@@ -23,10 +24,10 @@ class Element {
   }
 }
 
-async function section(id, payloads) {
+async function section(id, payloads, {refresh = true} = {}) {
   const context = vm.createContext({
     window: {}, Node: Element, document: { createElement: (tag) => new Element(tag), createTextNode: String },
-    requests: [], payloads, view: new Element("main"),
+    requests: [], payloads, view: new Element("main"), AbortSignal,
   });
   const boot = 'document.addEventListener("DOMContentLoaded", boot);';
   assert.ok(script.includes(boot));
@@ -38,10 +39,21 @@ async function section(id, payloads) {
     };
     session = { permission: "read", remembered: true };
     sessionsCard = passkeyCard = auditCard = preferencesCard = () => null;
+    globalThis.refreshBackup = refreshBackupCard;
+    fetchData = async (path) => {
+      const data = await load(path);
+      return {ok: Boolean(data), data};
+    };
   `), context);
   await context.views[id](context.view);
+  const mountBackup = async () => {
+    const panel = context.view.nodes("div").find((node) => node.attributes.id === "settings-backup");
+    panel.isConnected = true;
+    await context.refreshBackup(panel);
+  };
+  if (id === "settings" && refresh) await mountBackup();
   for (const tag of ["form", "button", "input"]) assert.equal(context.view.nodes(tag).length, 0);
-  return { view: context.view, requests: context.requests };
+  return { view: context.view, requests: context.requests, mountBackup };
 }
 
 test("Family lists dated commitments and only outstanding checklist items from the read route", async () => {
@@ -160,6 +172,8 @@ test("Finance distinguishes recorded mortgage terms from unranked estimates and 
   assert.deepEqual(requests, ["api/v1/mortgage"]);
   assert.match(view.textContent, /Mortgage Product Switch Readiness.*9 Jun 2027 · London date/);
   assert.match(view.textContent, /Recorded balance £60,000.00 Balance snapshot 1 Apr 2027 · Stale/);
+  assert.match(view.textContent, /Measured figures reflect recorded mortgage and quote data/);
+  assert.match(view.textContent, /Inferred remaining term 120 months/);
   assert.match(view.textContent, /Product expiry Due 14 Jun 2027 · upcoming/);
   assert.match(view.textContent, /Unranked estimates over 12 months.*Not a switching recommendation/);
   assert.match(view.textContent, /Fixture lender <Ltd>.*Quoted rate 0.00% Monthly payment £500.00 Fees £0.00 · upfront/);
@@ -176,26 +190,33 @@ test("Finance distinguishes missing configuration, empty records and load failur
   assert.match(await render(null), /Mortgage readiness is unavailable/);
 });
 
-test("Settings adds local backup verification and inventory without recovery controls", async () => {
-  const { view, requests } = await section("settings", {"api/v1/backup-assurance": {
-    state: "verified", backup_id: "20270609T080000.000000Z", location: "local-only", off_machine_verified: false,
+test("Settings renders independently of backup status and then shows the local manifest", async () => {
+  let resolveBackup;
+  const pendingBackup = new Promise((resolve) => { resolveBackup = resolve; });
+  const { view, requests, mountBackup } = await section("settings", {"api/v1/backup-assurance": pendingBackup}, {refresh: false});
+  const loading = mountBackup();
+  assert.match(view.textContent, /Session.*Permission READ/);
+  assert.match(view.textContent, /Loading local backup status.*Agents and automations/);
+  resolveBackup({
+    state: "published", backup_id: "20270609T080000.000000Z", location: "local-only", off_machine_verified: false,
     databases: ["data/command_centre.sqlite3"], missing_databases: ["data/instagram.sqlite3"], report_count: 2,
-  }});
+  });
+  await loading;
   assert.ok(requests.includes("api/v1/backup-assurance"));
   const [sessionCard, backup, agents] = view.nodes("section");
   assert.match(sessionCard.textContent, /Session.*Permission READ/);
   assert.match(agents.textContent, /Agents and automations/);
-  assert.match(backup.textContent, /Backup & Recovery Assurance.*Latest local backup passed verification/);
+  assert.match(backup.textContent, /Backup & Recovery Assurance.*Published after a local restore drill.*Current file integrity is not checked here/);
   assert.match(backup.textContent, /Latest snapshot \(London\).*9 Jun 2027.*09:00/);
   assert.match(backup.textContent, /Local-only · Off-machine recovery has not been verified/);
-  assert.match(backup.textContent, /Reports backed up 2.*Databases backed up data\/command_centre.sqlite3.*Databases missing from this backup data\/instagram.sqlite3/);
+  assert.match(backup.textContent, /Measured report count in manifest 2.*Databases listed in the manifest data\/command_centre.sqlite3.*Databases missing from this backup data\/instagram.sqlite3/);
+  for (const tag of ["form", "button", "input"]) assert.equal(backup.nodes(tag).length, 0);
 });
 
-test("Settings does not present verified inventory when the backup is missing, failed or unavailable", async () => {
+test("Settings does not present manifest inventory when the backup is missing or unavailable", async () => {
   const backup = async (data) => (await section("settings", {"api/v1/backup-assurance": data})).view.nodes("section")[1].textContent;
   assert.match(await backup({state: "no-backup"}), /No published local backup found/);
-  const failed = await backup({state: "verification-failed", backup_id: "20270609T080000.000000Z"});
-  assert.match(failed, /Latest local backup did not pass verification/);
-  assert.doesNotMatch(failed, /Reports backed up|Databases backed up/);
-  assert.match(await backup(null), /Backup status is unavailable/);
+  const unavailable = await backup(null);
+  assert.match(unavailable, /Backup status is unavailable/);
+  assert.doesNotMatch(unavailable, /report count|Databases listed/);
 });

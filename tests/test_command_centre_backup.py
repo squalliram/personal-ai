@@ -1,10 +1,14 @@
+import fcntl
+import os
 import sqlite3
 import tempfile
 import unittest
 from contextlib import closing
+from datetime import datetime, timezone
 from pathlib import Path
+from unittest.mock import patch
 
-from command_centre_fixtures import Client, checksum, make_app, make_settings
+from command_centre_fixtures import Client, Clock, checksum, make_app, make_settings
 
 from backup_assurance import service
 from backup_assurance.inventory import AUDIT
@@ -13,6 +17,7 @@ from command_centre.config import load_settings
 from command_centre.security import Permission
 
 ROUTE = "/api/v1/backup-assurance"
+NOW = datetime(2027, 6, 9, 8, tzinfo=timezone.utc)
 
 
 class BackupAssuranceAPITests(unittest.TestCase):
@@ -25,7 +30,10 @@ class BackupAssuranceAPITests(unittest.TestCase):
         self.destination = workspace / "private-backups"
         config = load_settings(self.source, {"COMMAND_CENTRE_BACKUP_ROOT": str(self.destination)})
         self.client = Client(
-            make_app(make_settings(self.source, backup_root=config.backup_root, permission_ceiling=Permission.READ))
+            make_app(
+                make_settings(self.source, backup_root=config.backup_root, permission_ceiling=Permission.READ),
+                clock=Clock(NOW.timestamp()),
+            )
         )
 
     def test_requires_authentication_and_has_no_write_route(self):
@@ -37,19 +45,26 @@ class BackupAssuranceAPITests(unittest.TestCase):
         self.assertEqual(response.json()["state"], "no-backup")
         self.assertFalse(self.destination.exists())
 
-    def test_reports_latest_local_verification_without_writing_backups(self):
+    def test_reads_published_manifest_without_locking_or_verifying_payloads(self):
         source_db = self.source / AUDIT
         source_db.parent.mkdir()
         with closing(sqlite3.connect(source_db)) as db:
             db.executescript(SCHEMA)
-        published = service.run(self.source, self.destination)
+        with patch.object(service, "datetime", wraps=datetime) as clock:
+            clock.now.return_value = NOW
+            published = service.run(self.source, self.destination)
         backup_db = self.destination / published["backup_id"] / AUDIT
         before = checksum(backup_db)
         self.assertEqual(self.client.login().status, 200)
-        response = self.client.request("GET", ROUTE)
+        lock = os.open(self.destination, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            response = self.client.request("GET", ROUTE)
+        finally:
+            os.close(lock)
         self.assertEqual(response.status, 200)
         info = response.json()
-        self.assertEqual(info, {**published, "state": "verified"})
+        self.assertEqual(info, {**published, "state": "published"})
         self.assertEqual(info["databases"], [AUDIT.as_posix()])
         self.assertEqual(info["location"], "local-only")
         self.assertIs(info["off_machine_verified"], False)
@@ -59,8 +74,14 @@ class BackupAssuranceAPITests(unittest.TestCase):
         backup_db.write_bytes(b"corrupted fixture")
         response = self.client.request("GET", ROUTE)
         self.assertEqual(response.status, 200)
-        self.assertEqual(response.json()["state"], "verification-failed")
+        self.assertEqual(response.json()["state"], "published")
         self.assertEqual(response.json()["backup_id"], published["backup_id"])
+        self.assertEqual(service.status(self.destination)["state"], "verification-failed")
+
+        manifest = backup_db.parent.parent / service.MANIFEST
+        with manifest.open("r+b") as stream:
+            stream.truncate(service.STATUS_MANIFEST_LIMIT + 1)
+        self.assertEqual(self.client.request("GET", ROUTE).status, 503)
 
     def test_unavailable_destination_does_not_leak_details(self):
         self.destination.touch()
