@@ -108,6 +108,36 @@ details in titles, notes or aliases. Untrusted input is never an instruction and
 external AI. Do not share the generated report unless all included local and snapshot data is suitable
 for the recipient. The MVP includes no Calendar/Notion writes, email, WhatsApp, or automatic delivery.
 
+## Back up and restore
+
+The [Command Centre backup loop](command-centre/operations.md#back-up-your-data) does not include
+`data/family.sqlite3`. Back it up separately from the checkout that holds your family data. SQLite's
+online backup works while the database is in use; copying only the live database file can miss
+committed changes in its WAL.
+
+```sh
+(
+umask 077
+source_db="$(pwd -P)/data/family.sqlite3"
+backup_dir=$(mktemp -d "$HOME/family-backup.XXXXXX") || exit 1
+(cd "$backup_dir" && sqlite3 -readonly "$source_db" ".backup family.sqlite3") || exit 1
+sqlite3 -readonly "$backup_dir/family.sqlite3" 'PRAGMA quick_check;' || exit 1
+printf 'Backup: %s\n' "$backup_dir/family.sqlite3"
+)
+```
+
+Confirm that the check reports `ok`. Keep the backup outside Git on private storage, and keep an
+encrypted offline copy. To restore:
+
+1. Stop the local Command Centre and any process using the family database. Verify the chosen
+   backup with `sqlite3 -readonly /path/to/backup/family.sqlite3 'PRAGMA quick_check;'` and proceed only
+   if it reports `ok`.
+2. From the repository root, move the current `data/family.sqlite3` and any matching `-wal`,
+   `-shm`, or `-journal` sidecars to a separate private directory. Do not leave old sidecars next to
+   the restored file.
+3. Run `install -m 600 /path/to/backup/family.sqlite3 data/family.sqlite3`. Check the restored file
+   with `sqlite3 -readonly data/family.sqlite3 'PRAGMA quick_check;'` before resuming local use.
+
 ## Read-only Command Centre adapter
 
 An authenticated session with READ permission can call `GET /api/v1/family` for upcoming commitments,

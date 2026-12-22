@@ -151,6 +151,17 @@ class FamilyTests(unittest.TestCase):
         update_event(event_id, replace(event, category="sport_club"), database=self.db)
         self.assertEqual(list_events(category="sport_club", database=self.db)[0].id, event_id)
 
+    def test_family_member_filter_trims_alias_and_preserves_unassigned(self):
+        assigned = create_event(self.event(family_member=" A "), database=self.db)
+        unassigned = create_event(self.event(), database=self.db)
+        self.assertEqual([event.id for event in list_events(family_member=" A ", database=self.db)], [assigned])
+        for alias in ("", " "):
+            with self.subTest(alias=alias):
+                self.assertEqual(
+                    [event.id for event in list_events(family_member=alias, database=self.db)], [unassigned]
+                )
+        self.assertEqual([event.id for event in list_events(database=self.db)], [assigned, unassigned])
+
     def test_equivalent_instants_and_invalid_boundaries(self):
         start = datetime(2027, 6, 7, 12, tzinfo=LONDON)
         end = start + timedelta(hours=1)

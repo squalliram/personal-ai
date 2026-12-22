@@ -95,12 +95,13 @@ def read_events(
     upper = instant(end).isoformat(timespec="microseconds") if end is not None else None
     if lower is not None and upper is not None and lower >= upper:
         raise ValueError("Event range end must follow its start")
+    member = family_member.strip() if family_member is not None else None
     rows = conn.execute(
         """SELECT * FROM family_events
            WHERE (? IS NULL OR starts_at < ?) AND (? IS NULL OR ends_at > ?)
              AND (? IS NULL OR category = ?) AND (? IS NULL OR family_member = ?)
            ORDER BY starts_at, id""",
-        (upper, upper, lower, lower, category, category, family_member, family_member),
+        (upper, upper, lower, lower, category, category, member, member),
     )
     return [
         FamilyEvent(
