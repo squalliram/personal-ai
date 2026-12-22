@@ -7,8 +7,9 @@ import unittest
 from datetime import date, datetime, timezone
 from pathlib import Path
 
-from command_centre_fixtures import Client, Clock, checksum, make_app, make_settings
+from command_centre_fixtures import PASSWORD_HASH, Client, Clock, checksum, make_app, make_settings
 
+from command_centre.config import load_settings
 from command_centre.security import Permission
 from mortgage.calculator import compare, ltv_percent
 
@@ -124,6 +125,39 @@ class MortgageAPITests(unittest.TestCase):
 
     def quote(self, profile_id, **overrides):
         return self.post("/quotes", {**QUOTE, "profile_id": profile_id, **overrides})
+
+    def test_hosted_release_uses_private_persistent_mortgage_database(self):
+        releases = self.root / "releases"
+        first, second = releases / "first", releases / "second"
+        audit = self.root / "private" / "data" / "audit.sqlite3"
+
+        def settings(release, **overrides):
+            return load_settings(
+                release,
+                {
+                    "COMMAND_CENTRE_CHECKOUT": str(release),
+                    "COMMAND_CENTRE_AUDIT_DB": str(audit),
+                    "COMMAND_CENTRE_NOTIFICATIONS_DB": str(self.settings.notifications_db),
+                    "COMMAND_CENTRE_PASSWORD_HASH": PASSWORD_HASH,
+                    **overrides,
+                },
+            )
+
+        self.assertEqual(load_settings(self.root, {}).mortgage_db, self.database)
+        self.assertEqual(
+            settings(first, COMMAND_CENTRE_MORTGAGE_DB=str(self.database)).mortgage_db,
+            self.database,
+        )
+        self.client = Client(make_app(settings(first), clock=self.clock))
+        self.assertEqual(self.client.login().status, 200)
+        profile_id = self.profile()
+        self.assertTrue(audit.with_name("mortgage.sqlite3").is_file())
+        self.assertFalse((first / "data" / "mortgage.sqlite3").exists())
+
+        self.client = Client(make_app(settings(second), clock=self.clock))
+        self.assertEqual(self.client.login().status, 200)
+        self.assertEqual(self.read()["profiles"][0]["profile"]["profile_id"], profile_id)
+        self.assertEqual(self.post("/deadlines/check").json()["deadline_count"], 1)
 
     def test_permissions_and_read_only_unconfigured(self):
         app = self.client.app

@@ -10,6 +10,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from mortgage.storage import DATABASE as MORTGAGE_DATABASE
+
 from .security import Permission
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -64,6 +66,7 @@ class Settings:
     telegram_bot_token: str | None = field(default=None, repr=False)
     telegram_chat_id: str | None = field(default=None, repr=False)
     telegram_webhook_secret: str | None = field(default=None, repr=False)
+    mortgage_db: Path | None = None
 
 
 def load_settings(root: Path = ROOT, environ: Mapping[str, str] | None = None) -> Settings:
@@ -87,6 +90,11 @@ def load_settings(root: Path = ROOT, environ: Mapping[str, str] | None = None) -
     ingest = text("NOTIFY_INGEST_TOKEN")
     webhook_secret = text("TELEGRAM_WEBHOOK_SECRET")
     bot_token = text("TELEGRAM_BOT_TOKEN")
+    audit_db = path("AUDIT_DB", "data/command_centre.sqlite3")
+    mortgage_db = optional_path("MORTGAGE_DB")
+    if mortgage_db is None:
+        # Passenger's CHECKOUT is a versioned release; its audit directory is persistent and private.
+        mortgage_db = audit_db.with_name(MORTGAGE_DATABASE.name) if text("CHECKOUT") else root / MORTGAGE_DATABASE
     if webhook_secret is None and bot_token:
         webhook_secret = hmac.new(bot_token.encode(), b"command-centre-telegram-webhook", hashlib.sha256).hexdigest()
     return Settings(
@@ -95,7 +103,7 @@ def load_settings(root: Path = ROOT, environ: Mapping[str, str] | None = None) -
         energy_status=path("ENERGY_STATUS", "reports/energy/dashboard/status.json"),
         briefing_db=path("BRIEFING_DB", "data/daily_briefing.sqlite3"),
         briefing_reports=path("BRIEFING_REPORTS", "reports/daily"),
-        audit_db=path("AUDIT_DB", "data/command_centre.sqlite3"),
+        audit_db=audit_db,
         password_hash=values.get(PREFIX + "PASSWORD_HASH") or None,
         allowed_hosts=tuple(
             host.strip() for host in values.get(PREFIX + "ALLOWED_HOSTS", "").split(",") if host.strip()
@@ -112,6 +120,7 @@ def load_settings(root: Path = ROOT, environ: Mapping[str, str] | None = None) -
         passkeys_db=path("PASSKEYS_DB", "data/command_centre_passkeys.sqlite3"),
         energy_refresh_dir=path("ENERGY_REFRESH_DIR", "data/energy-refresh"),
         notifications_db=path("NOTIFICATIONS_DB", "data/notifications.sqlite3"),
+        mortgage_db=mortgage_db,
         # A malformed token leaves the ingest endpoint off rather than accepting a weak credential.
         notify_ingest_token=ingest if NOTIFY_INGEST_TOKEN.fullmatch(ingest or "") else None,
         telegram_bot_token=bot_token,

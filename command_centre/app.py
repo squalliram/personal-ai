@@ -314,6 +314,7 @@ class CommandCentreApp:
                 clock=clock,
             )
         self.audit = audit or AuditLog(settings.audit_db, clock=clock)
+        self.mortgage_db = settings.mortgage_db or settings.root / mortgage_storage.DATABASE
         self.passkeys = (
             passkeys.PasskeyStore(settings.passkeys_db, clock=clock)
             if settings.passkeys_db and settings.password_hash and passkeys.available()
@@ -1074,7 +1075,7 @@ class CommandCentreApp:
             if not re.fullmatch(r"[0-9]{1,3}", horizon):
                 return _error(400, "invalid_parameters")
             months = mortgage_models.months(int(horizon))
-            return 200, mortgage_adapter.snapshot(self.settings.root / mortgage_storage.DATABASE, as_of, months), []
+            return 200, mortgage_adapter.snapshot(self.mortgage_db, as_of, months), []
         except ValueError:
             return _error(400, "invalid_parameters")
         except (OSError, sqlite3.Error):
@@ -1087,7 +1088,7 @@ class CommandCentreApp:
             if error:
                 return error
             data = validate(body, self._now().date())
-            with mortgage_storage.write(self.settings.root / mortgage_storage.DATABASE) as conn:
+            with mortgage_storage.write(self.mortgage_db) as conn:
                 saved = insert(conn, data)
         except mortgage_models.InputError as exc:
             return 400, {"error": "invalid_parameters", "detail": str(exc)}, []
@@ -1118,7 +1119,7 @@ class CommandCentreApp:
         if inbox is None:
             return _error(503, "not_configured")
         try:
-            events = mortgage_adapter.due(self.settings.root / mortgage_storage.DATABASE, self._now().date())
+            events = mortgage_adapter.due(self.mortgage_db, self._now().date())
             result = mortgage_deadlines.notify_due(events, inbox, notify=self.notify)
         except (OSError, sqlite3.Error):
             return _error(503, "unavailable")
