@@ -168,6 +168,14 @@ class CareerTests(unittest.TestCase):
             {URL + "#first": "done", URL + "#second": "to_read"},
         )
 
+    def test_reading_bookmarks_treat_encoded_and_unencoded_anchors_as_one(self):
+        resource = {"title": "Example guide", "relevance": "Example practice", "related": "Testing"}
+        self.write("shelf", {**resource, "url": URL + "#café"})
+        self.write("shelf-status", {"url": URL + "#caf%C3%A9", "status": "done"})
+        self.write("shelf", {**resource, "url": URL + "#caf%c3%a9"})
+        [bookmark] = [item for item in self.read()["shelf"] if item["url"].startswith(URL)]
+        self.assertEqual(bookmark["status"], "done")
+
     def test_reading_progress_and_explicit_proposal_approval_do_not_trigger_external_work(self):
         resource = {
             "title": "Example guide",

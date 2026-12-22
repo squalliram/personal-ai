@@ -9,7 +9,7 @@ import sqlite3
 from contextlib import closing, contextmanager
 from datetime import date, datetime, timezone
 from pathlib import Path
-from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, quote_from_bytes, unquote_to_bytes, urlencode, urlsplit, urlunsplit
 
 STATES = ("to_read", "in_progress", "done")
 VACANCY = ("verified_open", "listing_live", "closed_stale", "unknown")
@@ -108,7 +108,10 @@ def _url(value, field="url", *, keep_fragment=False):
             if not k.lower().startswith("utm_") and k.lower() not in TRACKERS
         )
     )
-    fragment = parts.fragment if keep_fragment or parts.fragment.startswith(("/", "!")) else ""
+    if keep_fragment:
+        fragment = quote_from_bytes(unquote_to_bytes(parts.fragment), safe="")
+    else:
+        fragment = parts.fragment if parts.fragment.startswith(("/", "!")) else ""
     canonical = urlunsplit((parts.scheme, netloc, parts.path.rstrip("/") or "/", query, fragment))
     return value, canonical
 
