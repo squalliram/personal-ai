@@ -6,7 +6,7 @@ import stat
 import unittest
 from contextlib import closing, redirect_stderr
 from dataclasses import replace
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -39,8 +39,8 @@ class BadmintonTests(unittest.TestCase):
         self.path = self.root / "badminton #local.sqlite3"
         self.settings = make_settings(self.root, badminton_db=self.path)
 
-    def log(self, **overrides) -> RecordedSession:
-        return log_session(Session(**(BASE | overrides)), path=self.path, now=NOW)
+    def log(self, *, now: datetime = NOW, **overrides) -> RecordedSession:
+        return log_session(Session(**(BASE | overrides)), path=self.path, now=now)
 
     def list(self) -> list[RecordedSession]:
         return list_sessions(date(2026, 1, 1), TODAY, path=self.path)
@@ -175,12 +175,13 @@ class BadmintonTests(unittest.TestCase):
             ),
         )
         later = self.log(
+            now=NOW + timedelta(minutes=1),
             measurements=(
                 Measurement("smash_accuracy", "ten_targets", 60, "percent"),
                 Measurement("footwork_drill_time", "six_corners", 25, "seconds"),
                 Measurement("endurance_drill_result", "shuttles", 30, "seconds"),
                 Measurement("serve_accuracy", "long_serve", 100, "percent"),
-            )
+            ),
         )
         trends = drill_trends(self.list())
         self.assertEqual(
@@ -259,6 +260,18 @@ class BadmintonTests(unittest.TestCase):
         with closing(connect_read_only(self.path)) as conn, self.assertRaises(sqlite3.OperationalError):
             conn.execute("DELETE FROM sessions")
         self.assertEqual(self.path.read_bytes(), before)
+
+    def test_non_array_focus_areas_degrades_summary(self) -> None:
+        record = self.log()
+        for value in ("null", "{}", '"footwork"', "1"):
+            with self.subTest(value=value):
+                with closing(sqlite3.connect(self.path)) as conn, conn:
+                    conn.execute("UPDATE sessions SET focus_areas = ? WHERE id = ?", (value, record.id))
+                with self.assertRaises(ValueError):
+                    self.list()
+                snapshot = badminton_summary(self.settings, NOW)
+                self.assertEqual(snapshot["health"]["status"], "degraded")
+                self.assertEqual(snapshot["measured_facts"]["recent_sessions"], [])
 
     def test_symlink_rejected_by_reader_and_writer(self) -> None:
         target = self.root / "private.sqlite3"

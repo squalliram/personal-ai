@@ -97,6 +97,10 @@ authentication mechanism.
 - The database and SQLite sidecars are Git-ignored by default. Keep notes, any database backups and any
   exported reports out of Git. Notes are untrusted plain text and are omitted from summaries, Markdown
   reports, recommendations and the audit log. The audit log records outcomes, not session IDs or session data.
+- Before restoring a SQLite backup, stop every writer using that database: the hosted Command Centre,
+  any local Command Centre API instance, and any local Python logging command or script. Wait for in-flight
+  writes to finish before replacing the database. Resume logging only after the restore is complete; otherwise
+  a session acknowledged just before replacement can be lost.
 - Recommendations are rule-based and local. The module does not call an external AI or transmit training
   data, make external writes, integrate wearables, or start a scheduler.
 

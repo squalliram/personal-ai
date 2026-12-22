@@ -136,22 +136,27 @@ def read_sessions(conn: sqlite3.Connection, start: date, end: date) -> list[Reco
         _, items = sessions.setdefault(session_id, (row, []))
         if row["measurement_id"] is not None:
             items.append(Measurement(row["metric"], row["drill"], row["value"], row["unit"], row["measured_at"]))
-    return [
-        RecordedSession(
-            session_id,
-            row["recorded_at"],
-            Session(
-                session_date=row["session_date"],
-                session_type=row["session_type"],
-                duration_minutes=row["duration_minutes"],
-                rpe=row["rpe"],
-                focus_areas=tuple(json.loads(row["focus_areas"])),
-                notes=row["notes"],
-                fatigue=row["fatigue"],
-                soreness=row["soreness"],
-                measurements=tuple(items),
-                started_at=row["started_at"],
-            ),
+    records = []
+    for session_id, (row, items) in sessions.items():
+        focus_areas = json.loads(row["focus_areas"])
+        if not isinstance(focus_areas, list):
+            raise ValueError("focus_areas must be a JSON array")
+        records.append(
+            RecordedSession(
+                session_id,
+                row["recorded_at"],
+                Session(
+                    session_date=row["session_date"],
+                    session_type=row["session_type"],
+                    duration_minutes=row["duration_minutes"],
+                    rpe=row["rpe"],
+                    focus_areas=tuple(focus_areas),
+                    notes=row["notes"],
+                    fatigue=row["fatigue"],
+                    soreness=row["soreness"],
+                    measurements=tuple(items),
+                    started_at=row["started_at"],
+                ),
+            )
         )
-        for session_id, (row, items) in sessions.items()
-    ]
+    return records
