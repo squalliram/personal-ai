@@ -107,11 +107,12 @@
     }
   }
 
-  function showLogin(message, broadcast = true, ended = session?.session_id || careerOffline?.generation) {
+  function showLogin(message, broadcast = true, ended = session?.session_id || careerOffline?.generation, snapshot = null) {
     if (broadcast) invalidateCareerSession(ended);
     session = null; csrf = null;
     setCareerReloadView(false);
-    clearCareerOffline();
+    clearCareerOffline(Boolean(snapshot));
+    if (snapshot) setCareerOffline(snapshot);
     careerDrafts.clear();
     signInCount += 1;
     holdFailures.clear();
@@ -490,6 +491,8 @@
       .then((result) => {
         if (result.ok || result.status === 401) {
           invalidateCareerSession(ended);
+          session = null; csrf = null;
+          signInCount += 1;
           clearCareerOffline();
           if ($("view").querySelector(".career")) $("view").replaceChildren();
         }
@@ -3043,11 +3046,12 @@
     });
   }
 
-  function clearCareerOffline() {
+  function clearCareerOffline(keepSnapshot = false) {
     clearTimeout(careerOfflineTimer);
     careerOffline = null;
     careerShowingOffline = false;
     sectionViews.delete("career");
+    if (keepSnapshot) return;
     try { sessionStorage.removeItem(CAREER_SNAPSHOT_KEY); } catch { /* Storage may be disabled. */ }
   }
 
@@ -3100,6 +3104,8 @@
     $("view").replaceChildren(careerContent(careerOffline, false, true));
   }
 
+  const careerReadUnavailable = (status) => status === 0 || status === 429 || status >= 500;
+
   async function restoreSession() {
     const owner = signInCount;
     const marker = careerGeneration();
@@ -3114,14 +3120,15 @@
       }
       showApp(result.data);
     }
-    else if (result.status === 0 && location.hash === "#career") {
+    else if (careerReadUnavailable(result.status)) {
       const snapshot = loadCareerOffline();
-      if (!snapshot) { showLogin(LOGIN_ERRORS.network_error); return; }
-      clearTimeout(careerOfflineTimer);
-      setCareerOffline(snapshot);
-      setCareerReloadView(true);
+      if (snapshot && location.hash === "#career") {
+        clearTimeout(careerOfflineTimer);
+        setCareerOffline(snapshot);
+        setCareerReloadView(true);
+      } else showLogin(LOGIN_ERRORS.network_error, false, ended, snapshot);
     } else {
-      showLogin(result.status === 0 ? LOGIN_ERRORS.network_error : "", result.status === 401, ended);
+      showLogin("", result.status === 401, ended);
     }
   }
 
@@ -3354,7 +3361,7 @@
     if (result.ok && Array.isArray(result.data?.briefings)) {
       if (!$("logout")?.disabled) cacheCareerOffline(result.data, generation, generation === current);
       view.append(careerContent(result.data, ["recommend", "execute"].includes(session.permission), false));
-    } else if (result.status === 0 && careerOffline && Date.now() < careerOffline.until
+    } else if (careerReadUnavailable(result.status) && careerOffline && Date.now() < careerOffline.until
         && careerOffline.generation === generation) {
       careerShowingOffline = true;
       view.append(careerContent(careerOffline, false, true));

@@ -99,7 +99,7 @@ test("Career renders editorial editions, unknowns, and a read-only offline snaps
   vm.runInContext(script.replace('document.addEventListener("DOMContentLoaded", boot);', `
     session = { permission: "read", session_id: data.session_id };
     let fail = false;
-    api = async () => fail ? {status: 0} : {ok: true, data};
+    api = async () => fail === false ? {ok: true, data} : {status: fail === true ? 0 : fail};
     globalThis.renderCareer = async (offline) => {
       fail = offline;
       const view = document.createElement("main");
@@ -139,8 +139,8 @@ test("Career renders editorial editions, unknowns, and a read-only offline snaps
         },
       };
     };
-    globalThis.reloadOffline = async () => {
-      session = null; careerOffline = null; fail = true;
+    globalThis.reloadOffline = async (status = true) => {
+      session = null; careerOffline = null; fail = status;
       await restoreSession();
     };
     globalThis.resetReload = () => { careerReloadView = false; session = { permission: "read", session_id: data.session_id }; };
@@ -199,6 +199,11 @@ test("Career renders editorial editions, unknowns, and a read-only offline snaps
   filter.change();
   assert.match(offline.textContent, /Completed fixture/);
   assert.doesNotMatch(offline.textContent, /Fixture offline summary/);
+  assert.match((await context.renderCareer(503)).textContent, /Offline copy.*Fixture offline summary/);
+  assert.equal(storage.size, 1);
+  await context.reloadOffline(429);
+  assert.match(nodes.get("view").textContent, /Offline copy.*Fixture offline summary/);
+  assert.equal(storage.size, 1);
   await context.reloadOffline();
   assert.match(nodes.get("view").textContent, /Offline copy.*Fixture offline summary/);
   assert.equal(nodes.get("view").nodes("form").length, 0);
@@ -357,6 +362,18 @@ test("Career renders editorial editions, unknowns, and a read-only offline snaps
     assert.equal(nodes.get("view").textContent, "");
     assert.equal(storage.size, 0);
   }
+
+  context.resetReload();
+  context.rememberSession();
+  storageBlocked = true;
+  const finishPendingRead = context.delayRequest();
+  const pendingRead = context.renderCareer(false);
+  const blockedStorageLogout = context.startLogout();
+  await blockedStorageLogout.respond({ ok: true, status: 200 });
+  finishPendingRead();
+  assert.doesNotMatch((await pendingRead).textContent, /Fixture shift/);
+  assert.equal(storage.size, 0);
+  await blockedStorageLogout.finish();
 });
 
 test("Career worker serves only the public shell when offline", async () => {
