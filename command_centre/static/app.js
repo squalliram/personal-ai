@@ -99,7 +99,10 @@
   }
 
   function showLogin(message, broadcast = true) {
-    if (broadcast && (session || message === "")) careerSessionChannel?.postMessage("session-ended");
+    if (broadcast && (session || message === "")) {
+      try { localStorage.removeItem(careerGenerationKey()); } catch { /* Storage may be disabled. */ }
+      careerSessionChannel?.postMessage("session-ended");
+    }
     session = null; csrf = null;
     setCareerReloadView(false);
     clearCareerOffline();
@@ -2989,7 +2992,25 @@
   let careerReloadView = false;
   const careerDrafts = new Map();
 
+  const careerGenerationKey = () => `jarvis.career.generation:${location.pathname}`;
+
+  function careerGeneration(create = false) {
+    try {
+      const key = careerGenerationKey();
+      const generation = localStorage.getItem(key);
+      if (generation || !create) return generation;
+      const next = crypto.randomUUID();
+      localStorage.setItem(key, next);
+      return next;
+    } catch { return null; }
+  }
+
   function watchCareerSessionEnd() {
+    window.addEventListener("pageshow", () => {
+      if (careerOffline?.generation && careerOffline.generation !== careerGeneration()) {
+        showLogin("Your session has ended. Sign in again.", false);
+      }
+    });
     if (typeof BroadcastChannel === "undefined") return;
     careerSessionChannel = new BroadcastChannel(`jarvis.career.session:${location.pathname}`);
     careerSessionChannel.addEventListener("message", (event) => {
@@ -3020,12 +3041,13 @@
     careerOfflineTimer = setTimeout(expireCareerOffline, snapshot.until - Date.now());
   }
 
-  function cacheCareerOffline(data) {
+  function cacheCareerOffline(data, generation) {
     clearCareerOffline();
     const until = Math.min(Date.now() + CAREER_OFFLINE_MS, Date.parse(data.expires_at));
     if (!(until > Date.now())) return;
-    const snapshot = { briefings: data.briefings, shelf: data.shelf, saved: new Date().toISOString(), until };
+    const snapshot = { briefings: data.briefings, shelf: data.shelf, saved: new Date().toISOString(), until, generation };
     setCareerOffline(snapshot);
+    if (!generation) return;
     try {
       sessionStorage.setItem(CAREER_SNAPSHOT_KEY, JSON.stringify(snapshot));
       navigator.serviceWorker?.register("career-offline.js").catch(() => {});
@@ -3035,7 +3057,8 @@
   function loadCareerOffline() {
     try {
       const snapshot = JSON.parse(sessionStorage.getItem(CAREER_SNAPSHOT_KEY));
-      if (snapshot && snapshot.until > Date.now() && snapshot.until <= Date.now() + CAREER_OFFLINE_MS
+      if (snapshot?.generation && snapshot.generation === careerGeneration()
+          && snapshot.until > Date.now() && snapshot.until <= Date.now() + CAREER_OFFLINE_MS
           && Array.isArray(snapshot.briefings) && Array.isArray(snapshot.shelf)) return snapshot;
     } catch { /* Treat unavailable storage as an empty snapshot. */ }
     return null;
@@ -3261,13 +3284,19 @@
   async function career(view) {
     const owner = signInCount;
     const request = renderCount;
+    const generation = careerGeneration(true);
     const result = await api("api/v1/career");
     if (!session || owner !== signInCount || request !== renderCount) return;
+    if (generation && generation !== careerGeneration()) {
+      showLogin("Your session has ended. Sign in again.", false);
+      return;
+    }
     if (result.status === 401) { showLogin("Your session has ended. Sign in again."); return; }
     if (result.ok && Array.isArray(result.data?.briefings)) {
-      if (!$("logout")?.disabled) cacheCareerOffline(result.data);
+      if (!$("logout")?.disabled) cacheCareerOffline(result.data, generation);
       view.append(careerContent(result.data, ["recommend", "execute"].includes(session.permission), false));
-    } else if (result.status === 0 && careerOffline && Date.now() < careerOffline.until) {
+    } else if (result.status === 0 && careerOffline && Date.now() < careerOffline.until
+        && (!careerOffline.generation || careerOffline.generation === generation)) {
       careerShowingOffline = true;
       view.append(careerContent(careerOffline, false, true));
     } else {

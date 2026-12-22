@@ -17,6 +17,7 @@ class Element {
   append(...children) { this.children.push(...children); }
   replaceChildren(...children) { this.children = children; }
   addEventListener(name, listener) { this[name] = listener; }
+  focus() {}
   setAttribute(name, value) { this.attributes[name] = value; }
   get textContent() { return this.children.map((child) => child instanceof Element ? child.textContent : child).join(" "); }
   set textContent(value) { this.replaceChildren(value); }
@@ -35,6 +36,7 @@ test("Career renders editorial editions, unknowns, and a read-only offline snaps
   let timer, renderCount = 0, listener, received;
   class TestChannel {
     addEventListener(_name, callback) { listener = callback; }
+    postMessage() {}
   }
   const role = { title: "Fixture role", employer: "Fixture employer", url: "https://jobs.example/role",
     fit_score: 0, role_type: "hybrid_se_fde", vacancy: "listing_live", compensation: { base: "100–120", currency: "GBP" } };
@@ -52,8 +54,14 @@ test("Career renders editorial editions, unknowns, and a read-only offline snaps
     opportunities: [], proposals: [], portfolio: [],
   };
   const storage = new Map();
+  const sharedStorage = new Map();
   const nodes = new Map();
-  const context = vm.createContext({ window: {}, Node: Element, URL, data, Date: TestDate, BroadcastChannel: TestChannel,
+  const context = vm.createContext({ window: { addEventListener: () => {} }, Node: Element, URL, data, Date: TestDate, BroadcastChannel: TestChannel,
+    crypto: { randomUUID: () => "fixture-generation" },
+    localStorage: {
+      getItem: (key) => sharedStorage.get(key) ?? null, setItem: (key, value) => sharedStorage.set(key, value),
+      removeItem: (key) => sharedStorage.delete(key),
+    },
     navigator: { serviceWorker: { register: async () => {} } },
     sessionStorage: {
       getItem: (key) => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value),
@@ -82,7 +90,11 @@ test("Career renders editorial editions, unknowns, and a read-only offline snaps
     globalThis.resetReload = () => { careerReloadView = false; session = { permission: "read" }; };
     globalThis.enableEditing = () => { session.permission = "recommend"; };
     render = recordRender;
+    const originalLogin = showLogin;
+    closeAssistant = () => {};
+    refreshPasskeyOptions = () => {};
     showLogin = recordSignOut;
+    globalThis.signOut = () => originalLogin("You have signed out.");
     watchCareerSessionEnd();
   `), context);
   const online = await context.renderCareer(false);
@@ -90,7 +102,7 @@ test("Career renders editorial editions, unknowns, and a read-only offline snaps
   assert.match(online.textContent, /Listing live—application unverified.*Hybrid SE\/FDE.*0\/100/);
   assert.match(online.textContent, /0\/100 · Estimated/);
   assert.match(online.textContent, /3–5 min read \(estimated\)/);
-  assert.deepEqual(Object.keys(JSON.parse([...storage.values()][0])).sort(), ["briefings", "saved", "shelf", "until"]);
+  assert.deepEqual(Object.keys(JSON.parse([...storage.values()][0])).sort(), ["briefings", "generation", "saved", "shelf", "until"]);
   assert.match(online.textContent, /Base 100–120 · Measured as listed OTE Unknown Variable Unknown Equity Unknown Currency GBP Basis Unknown/);
   assert.match(online.textContent, /Weekly archive Week of 14 Jun 2027.*Week of 7 Jun 2027/);
   assert.equal(online.nodes("a").find((a) => a.textContent === "Fixture role").attributes.href, "https://jobs.example/role");
@@ -128,6 +140,15 @@ test("Career renders editorial editions, unknowns, and a read-only offline snaps
   assert.match((await context.renderCareer(true)).textContent, /Career records are unavailable/);
   listener({ data: "session-ended" });
   assert.deepEqual(received, ["Your session has ended. Sign in again.", false]);
+
+  await context.renderCareer(false);
+  const discarded = [...storage.entries()][0];
+  context.signOut();
+  assert.equal(sharedStorage.size, 0);
+  storage.set(...discarded);
+  nodes.get("view").replaceChildren();
+  await context.reloadOffline();
+  assert.doesNotMatch(nodes.get("view").textContent, /Fixture offline summary/);
 });
 
 test("Career worker serves only the public shell when offline", async () => {
