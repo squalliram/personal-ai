@@ -26,7 +26,8 @@ def milestone_input(body: object, _today: date) -> dict:
 
 def completion_input(body: object, today: date) -> dict:
     data = models.fields(body, {"milestone_id"}, {"completed_on"})
-    completed = models.day(data.get("completed_on", today.isoformat()), latest=today)
+    value = data.get("completed_on")
+    completed = today if value is None else models.day(value, latest=today)
     return {"milestone_id": models.record_id(data["milestone_id"]), "completed_on": completed.isoformat()}
 
 

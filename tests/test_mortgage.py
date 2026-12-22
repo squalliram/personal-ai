@@ -308,6 +308,19 @@ class MortgageAPITests(unittest.TestCase):
         self.assertNotIn("document_text", stored)
         self.assertNotIn("Extracted lender", str(self.client.app.audit.recent()))
 
+    def test_null_milestone_completion_date_defaults_to_today(self):
+        identifier = self.profile()
+        created = self.post(
+            "/milestones",
+            {"profile_id": identifier, "title": "Check status", "due_on": "2026-06-15", "confirmed": True},
+        )
+        self.assertEqual(created.status, 201)
+        payload = created.json()
+        self.assertEqual(self.post("/milestones/complete", {**payload, "completed_on": ""}).status, 400)
+        completed = self.post("/milestones/complete", {**payload, "completed_on": None})
+        self.assertEqual(completed.status, 201)
+        self.assertEqual(completed.json()["completed_on"], "2026-06-15")
+
     def test_deadlines_use_local_inbox_and_dedupe(self):
         identifier = self.profile()
         milestone = {"profile_id": identifier, "title": "Private note", "due_on": "2026-06-15"}
