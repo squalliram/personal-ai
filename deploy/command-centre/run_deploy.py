@@ -7,7 +7,12 @@ import re
 import shlex
 import subprocess
 import sys
+import time
 from pathlib import Path
+from tempfile import TemporaryDirectory
+
+CONNECT_RETRY_DELAYS = (2, 5)
+CONNECT_TIMEOUT_DIAGNOSTIC = re.compile(r"ssh: connect to host \S+ port [0-9]+: Connection timed out")
 
 
 def wheels(directory: str) -> dict[str, str]:
@@ -16,6 +21,27 @@ def wheels(directory: str) -> dict[str, str]:
     if path is None or not path.is_dir():
         return {}
     return {wheel.name: base64.b64encode(wheel.read_bytes()).decode() for wheel in sorted(path.glob("*.whl"))}
+
+
+def run_ssh(args: list[str], payload: bytes) -> int:
+    with TemporaryDirectory() as directory:
+        log = Path(directory) / "ssh.log"
+        for delay in (*CONNECT_RETRY_DELAYS, None):
+            try:
+                # Only local SSH diagnostics can authorize another attempt.
+                result = subprocess.run(["ssh", "-E", str(log), *args], input=payload, timeout=600)
+            finally:
+                diagnostics = log.read_text(errors="replace") if log.exists() else ""
+                sys.stderr.write(diagnostics)
+            if (
+                delay is None
+                or result.returncode != 255
+                or not any(CONNECT_TIMEOUT_DIAGNOSTIC.fullmatch(line) for line in diagnostics.splitlines())
+            ):
+                return result.returncode
+            print(f"SSH connection timed out before deployment; retrying in {delay}s.", file=sys.stderr)
+            log.unlink()
+            time.sleep(delay)
 
 
 def main():
@@ -34,9 +60,8 @@ def main():
             raise ValueError("Invalid SSH deployment configuration")
     script = Path(__file__).with_name("deploy_host.py").read_text()
     command = shlex.join(["/opt/alt/python312/bin/python3", "-c", script, checkout, sha])
-    result = subprocess.run(
+    return run_ssh(
         [
-            "ssh",
             "-i",
             str(Path.home() / ".ssh/id_ed25519"),
             "-o",
@@ -45,12 +70,14 @@ def main():
             "StrictHostKeyChecking=yes",
             "-o",
             "ConnectTimeout=20",
+            "-o",
+            "ConnectionAttempts=1",
             "-p",
             port,
             f"{user}@{host}",
             command,
         ],
-        input=json.dumps(
+        json.dumps(
             {
                 "password_hash": env["COMMAND_CENTRE_PASSWORD_HASH"],
                 "openai_api_key": env.get("COMMAND_CENTRE_OPENAI_API_KEY", ""),
@@ -63,9 +90,7 @@ def main():
                 "wheels": wheels(env.get("COMMAND_CENTRE_WHEELS_DIR", "")),
             }
         ).encode(),
-        timeout=600,
     )
-    return result.returncode
 
 
 if __name__ == "__main__":
