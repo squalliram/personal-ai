@@ -30,6 +30,10 @@ CREATE TABLE IF NOT EXISTS profile_revisions (
     recorded_at TEXT NOT NULL DEFAULT ({STAMP})
 );
 CREATE INDEX IF NOT EXISTS profile_revision_dates ON profile_revisions(profile_id, effective_date, id);
+CREATE TABLE IF NOT EXISTS profile_creation_requests (
+    request_id TEXT NOT NULL PRIMARY KEY,
+    revision_id INTEGER NOT NULL REFERENCES profile_revisions(id)
+);
 CREATE TABLE IF NOT EXISTS balance_snapshots (
     id INTEGER PRIMARY KEY,
     profile_id INTEGER NOT NULL REFERENCES profiles(id),

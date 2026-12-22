@@ -66,6 +66,24 @@ def add_revision(conn: sqlite3.Connection, data: dict) -> dict:
     return {"profile_id": profile_id, "revision_id": cursor.lastrowid}
 
 
+def create_once(conn: sqlite3.Connection, data: dict, request_id: str) -> tuple[dict, bool]:
+    previous = conn.execute(
+        "SELECT p.reminder_ref,r.* FROM profile_creation_requests q JOIN profile_revisions r ON r.id=q.revision_id "
+        "JOIN profiles p ON p.id=r.profile_id WHERE q.request_id=?",
+        (request_id,),
+    ).fetchone()
+    if previous is not None:
+        if any(previous[field] != data[field] for field in PROFILE_FIELDS):
+            raise models.ConflictError("profile creation key already used")
+        return {"profile_id": previous["reminder_ref"], "revision_id": previous["id"]}, False
+    result = add_revision(conn, data)
+    conn.execute(
+        "INSERT INTO profile_creation_requests(request_id,revision_id) VALUES(?,?)",
+        (request_id, result["revision_id"]),
+    )
+    return result, True
+
+
 def add_balance(conn: sqlite3.Connection, data: dict) -> dict:
     data = {**data, "profile_id": require_profile(conn, data["profile_id"])}
     existing = conn.execute(

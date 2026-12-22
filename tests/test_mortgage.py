@@ -102,12 +102,12 @@ class MortgageAPITests(unittest.TestCase):
         self.client = Client(make_app(self.settings, clock=self.clock))
         self.assertEqual(self.client.login().status, 200)
 
-    def post(self, path, body=None, **kwargs):
+    def post(self, path, body=None, *, headers=None, **kwargs):
         return self.client.request(
             "POST",
             f"/api/v1/mortgage{path}",
             body=body,
-            headers={"X-CSRF-Token": self.client.csrf},
+            headers={"X-CSRF-Token": self.client.csrf, **(headers or {})},
             **kwargs,
         )
 
@@ -204,12 +204,13 @@ class MortgageAPITests(unittest.TestCase):
                 "CREATE TRIGGER refuse_mortgage_audit BEFORE INSERT ON audit_log "
                 "WHEN NEW.action='mortgage_write' BEGIN SELECT RAISE(ABORT, 'audit failure'); END"
             )
-        failed = self.post("/profiles", PROFILE)
+        failed = self.post("/profiles", PROFILE, headers={"Idempotency-Key": "9" * 32})
         self.assertEqual((failed.status, failed.json()), (503, {"error": "unavailable"}))
         self.assertEqual(self.read()["profiles"], [])
         with closing(sqlite3.connect(self.database)) as conn:
             self.assertEqual(conn.execute("SELECT COUNT(*) FROM profiles").fetchone()[0], 0)
             self.assertEqual(conn.execute("SELECT COUNT(*) FROM write_receipts").fetchone()[0], 0)
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM profile_creation_requests").fetchone()[0], 0)
         self.assertEqual(audit.recent(), previous)
         with closing(sqlite3.connect(audit.path)) as conn, conn:
             conn.execute("DROP TRIGGER refuse_mortgage_audit")
@@ -223,6 +224,18 @@ class MortgageAPITests(unittest.TestCase):
                 "SELECT record_ids FROM write_receipts WHERE id=?", (detail["receipt_id"],)
             ).fetchone()
         self.assertEqual(json.loads(record_ids)["profile_id"], identifier)
+
+    def test_profile_creation_can_be_retried_with_same_key(self):
+        key = {"Idempotency-Key": "a" * 32}
+        first = self.post("/profiles", PROFILE, headers=key)
+        self.assertEqual(first.status, 201)
+        audit = self.client.app.audit.recent()
+        replay = self.post("/profiles", PROFILE, headers=key)
+        self.assertEqual((replay.status, replay.json()), (201, first.json()))
+        different = self.post("/profiles", {**PROFILE, "term_months": 42}, headers=key)
+        self.assertEqual(different.status, 409)
+        self.assertEqual(self.client.app.audit.recent(), audit)
+        self.assertEqual(len(self.read()["profiles"]), 1)
 
     def test_mortgage_only_restore_does_not_reuse_audit_receipt(self):
         profile_id = self.profile()

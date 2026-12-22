@@ -1090,8 +1090,18 @@ class CommandCentreApp:
             if error:
                 return error
             data = validate(body, self._now().date())
+            request_id = None
+            if insert is mortgage_profiles.add_revision and "HTTP_IDEMPOTENCY_KEY" in request.environ:
+                if data["profile_id"] is not None:
+                    raise mortgage_models.InputError("idempotency key only supported for profile creation")
+                request_id = mortgage_models.record_id(request.environ["HTTP_IDEMPOTENCY_KEY"])
             with mortgage_storage.write(self.mortgage_db, self.audit.path) as conn:
-                saved = insert(conn, data)
+                if request_id is None:
+                    saved = insert(conn, data)
+                else:
+                    saved, created = mortgage_profiles.create_once(conn, data, request_id)
+                    if not created:
+                        return 201, saved, []
                 receipt_id = mortgage_storage.record_receipt(conn, saved)
                 self.audit.record(
                     "mortgage_write",
