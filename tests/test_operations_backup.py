@@ -17,11 +17,17 @@ class OperationsBackupTests(unittest.TestCase):
         checksum = subprocess.check_output(["cksum"], input=str(checkout).encode()).decode().split()[0]
         return home / "personal-ai-backups" / f"{checkout.name}-{checksum}"
 
+    def backup_env(self, home, environ=None):
+        env = os.environ.copy()
+        env.pop("COMMAND_CENTRE_MORTGAGE_DB", None)
+        env.pop("MORTGAGE_DB_FOR_BACKUP", None)
+        return {**env, "HOME": str(home), **(environ or {})}
+
     def run_backup(self, home, checkout, environ=None):
         return subprocess.run(
             ["sh", "-c", self.snippet],
             cwd=checkout,
-            env={**os.environ, "HOME": str(home), **(environ or {})},
+            env=self.backup_env(home, environ),
             capture_output=True,
             text=True,
         )
@@ -39,7 +45,7 @@ class OperationsBackupTests(unittest.TestCase):
                 result = subprocess.run(
                     ["sh", "-c", "umask 022\n" + self.snippet + '\nprintf "mask=%s" "$(umask)"'],
                     cwd=checkout,
-                    env={**os.environ, "HOME": str(home)},
+                    env=self.backup_env(home),
                     capture_output=True,
                     text=True,
                     check=True,
