@@ -17,7 +17,8 @@ class Element {
   append(...children) { this.children.push(...children); }
   replaceChildren(...children) { this.children = children; }
   addEventListener(name, listener) { this[name] = listener; }
-  focus() {}
+  focus() { this.focused = true; }
+  scrollIntoView() { this.scrolled = true; }
   setAttribute(name, value) { this.attributes[name] = value; }
   get textContent() { return this.children.map((child) => child instanceof Element ? child.textContent : child).join(" "); }
   set textContent(value) { this.replaceChildren(value); }
@@ -88,8 +89,7 @@ test("Career renders editorial editions, unknowns, and a read-only offline snaps
       await restoreSession();
     };
     globalThis.resetReload = () => { careerReloadView = false; session = { permission: "read" }; };
-    globalThis.skipToContent = () => { location.hash = "#main"; renderLocation(); };
-    globalThis.returnToCareer = () => { location.hash = "#career"; };
+    globalThis.activateSkip = (event) => skipToContent(event);
     globalThis.enableEditing = () => { session.permission = "recommend"; };
     render = recordRender;
     const originalLogin = showLogin;
@@ -123,12 +123,16 @@ test("Career renders editorial editions, unknowns, and a read-only offline snaps
   await context.reloadOffline();
   assert.match(nodes.get("view").textContent, /Offline copy.*Fixture offline summary/);
   assert.equal(nodes.get("view").nodes("form").length, 0);
-  context.skipToContent();
+  let prevented = false;
+  context.activateSkip({ preventDefault: () => { prevented = true; } });
+  assert.equal(prevented, true);
+  assert.equal(context.location.hash, "#career");
+  assert.equal(nodes.get("main").focused, true);
+  assert.equal(nodes.get("main").scrolled, true);
   assert.equal(received, undefined);
   assert.match(nodes.get("view").textContent, /Fixture offline summary/);
   await context.reloadOffline();
   assert.match(nodes.get("view").textContent, /Fixture offline summary/);
-  context.returnToCareer();
   context.resetReload();
   context.clearOffline();
   assert.match((await context.renderCareer(true)).textContent, /Career records are unavailable/);
@@ -142,8 +146,12 @@ test("Career renders editorial editions, unknowns, and a read-only offline snaps
   assert.equal(payload(await context.renderCareer(false)).value, "unsent fixture");
   await context.renderCareer(true);
   assert.equal(timer.delay, 30000);
+  context.location.hash = "#main";
+  nodes.get("view").append("Displayed private fixture");
   now += 30000;
   timer.callback();
+  assert.equal(nodes.get("view").textContent, "");
+  context.location.hash = "#career";
   assert.equal(renderCount, 1);
   assert.match((await context.renderCareer(true)).textContent, /Career records are unavailable/);
   listener({ data: "session-ended" });

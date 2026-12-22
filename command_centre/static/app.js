@@ -3027,7 +3027,7 @@
   }
 
   function expireCareerOffline() {
-    const visible = careerShowingOffline && location.hash === "#career";
+    const visible = careerShowingOffline;
     clearCareerOffline();
     if (careerReloadView) showLogin(LOGIN_ERRORS.network_error);
     else if (visible) {
@@ -3080,7 +3080,7 @@
     const result = await api("api/v1/session");
     if (owner !== signInCount) return;
     if (result.ok) showApp(result.data);
-    else if (result.status === 0 && isCareerOfflineLocation()) {
+    else if (result.status === 0 && location.hash === "#career") {
       const snapshot = loadCareerOffline();
       if (!snapshot) { showLogin(LOGIN_ERRORS.network_error); return; }
       clearTimeout(careerOfflineTimer);
@@ -3089,14 +3089,17 @@
     } else showLogin(result.status === 0 ? LOGIN_ERRORS.network_error : "", result.status === 401);
   }
 
-  function isCareerOfflineLocation() {
-    return location.hash === "#career" || location.hash === "#main";
+  function skipToContent(event) {
+    event.preventDefault();
+    const main = $("main");
+    main.focus();
+    main.scrollIntoView();
   }
 
   function renderLocation() {
     if (careerReloadView) {
-      if (!isCareerOfflineLocation()) showLogin(LOGIN_ERRORS.network_error);
-    } else if (location.hash !== "#main") render();
+      if (location.hash !== "#career") showLogin(LOGIN_ERRORS.network_error);
+    } else render();
   }
 
   function careerLink(url, title) {
@@ -3379,6 +3382,7 @@
 
   async function boot() {
     watchCareerSessionEnd();
+    document.querySelector(".skip").addEventListener("click", skipToContent);
     $("nav-list").append(...SECTIONS.map(([id, label]) =>
       el("li", {}, el("a", { href: `#${id}`, "data-section": id }, label))));
     $("login-form").addEventListener("submit", login);
