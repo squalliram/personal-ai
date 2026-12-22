@@ -235,6 +235,19 @@ class BackupAssuranceTests(unittest.TestCase):
             self.run_backup()
         self.assertEqual([call.args[0] for call in sync.call_args_list[:2]], [self.workspace, parent])
 
+    @unittest.skipIf(os.geteuid() == 0, "root can traverse mode-000 directories")
+    def test_status_reports_unreadable_latest_snapshot(self):
+        self.seed()
+        self.set_backup_times(0, 1)
+        self.run_backup()
+        latest = self.run_backup()
+        latest.chmod(0o000)
+        self.addCleanup(latest.chmod, 0o700)
+
+        status = service.status(self.destination)
+        self.assertEqual(status["state"], "verification-failed")
+        self.assertEqual(status["backup_id"], latest.name)
+
     @unittest.skipIf(os.geteuid() == 0, "root can read mode-000 files")
     def test_unreadable_source_is_a_failure_not_missing(self):
         source = self.seed()

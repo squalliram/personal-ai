@@ -421,6 +421,8 @@ def _select(root: Path, backup_id: str | None) -> str | None:
             (snapshot / MANIFEST).lstat()
         except FileNotFoundError:
             continue
+        except PermissionError:
+            pass
         return candidate
     return None
 
