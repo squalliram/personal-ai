@@ -21,6 +21,7 @@ class OperationsBackupTests(unittest.TestCase):
         env = os.environ.copy()
         env.pop("COMMAND_CENTRE_AUDIT_DB", None)
         env.pop("AUDIT_DB_FOR_BACKUP", None)
+        env.pop("COMMAND_CENTRE_CHECKOUT", None)
         env.pop("COMMAND_CENTRE_MORTGAGE_DB", None)
         env.pop("MORTGAGE_DB_FOR_BACKUP", None)
         return {**env, "HOME": str(home), **(environ or {})}
@@ -103,7 +104,11 @@ class OperationsBackupTests(unittest.TestCase):
             for env, value, audit_value in (
                 ({}, "local", "local audit"),
                 (
-                    {"MORTGAGE_DB_FOR_BACKUP": str(hosted), "AUDIT_DB_FOR_BACKUP": str(hosted_audit)},
+                    {
+                        "COMMAND_CENTRE_CHECKOUT": str(checkout),
+                        "MORTGAGE_DB_FOR_BACKUP": str(hosted),
+                        "AUDIT_DB_FOR_BACKUP": str(hosted_audit),
+                    },
                     "hosted",
                     "hosted audit",
                 ),
@@ -149,6 +154,10 @@ class OperationsBackupTests(unittest.TestCase):
             missing_audit = self.run_backup(home, checkout, {"AUDIT_DB_FOR_BACKUP": "missing.sqlite3"})
             self.assertNotEqual(missing_audit.returncode, 0)
             self.assertIn("The selected audit database does not exist.", missing_audit.stderr)
+            for overrides in ({}, {"AUDIT_DB_FOR_BACKUP": str(hosted_audit)}, {"MORTGAGE_DB_FOR_BACKUP": str(hosted)}):
+                refused = self.run_backup(home, checkout, {"COMMAND_CENTRE_CHECKOUT": str(checkout), **overrides})
+                self.assertNotEqual(refused.returncode, 0)
+                self.assertIn("Hosted backups require explicit mortgage and audit paths.", refused.stderr)
 
     def test_failed_or_empty_checksum_does_not_create_backup_directory(self):
         for output, status in (("12345 10", 1), ("", 0), ("", 1)):

@@ -120,8 +120,12 @@ backup_source_path() {
   esac
 }
 mortgage_override=${MORTGAGE_DB_FOR_BACKUP:-${COMMAND_CENTRE_MORTGAGE_DB:-}}
-mortgage_db=$(backup_source_path "${mortgage_override:-data/mortgage.sqlite3}") || exit 1
 audit_override=${AUDIT_DB_FOR_BACKUP:-${COMMAND_CENTRE_AUDIT_DB:-}}
+if [ -n "${COMMAND_CENTRE_CHECKOUT:-}" ] && { [ -z "$mortgage_override" ] || [ -z "$audit_override" ]; }; then
+  printf 'Hosted backups require explicit mortgage and audit paths.\n' >&2
+  exit 1
+fi
+mortgage_db=$(backup_source_path "${mortgage_override:-data/mortgage.sqlite3}") || exit 1
 audit_db=$(backup_source_path "${audit_override:-data/command_centre.sqlite3}") || exit 1
 if [ -n "$mortgage_override" ] && [ ! -f "$mortgage_db" ]; then
   printf 'The selected mortgage database does not exist.\n' >&2
@@ -171,4 +175,4 @@ ruff check . && ruff format --check .
 
 ## Rollback
 
-The command centre is additive. It changes no existing module, schedule, database or deployment workflow. To roll back, stop the foreground process and revert the commit. Optionally delete `data/command_centre.sqlite3` (audit log only) and remove the `COMMAND_CENTRE_*` lines from `.env`.
+To roll back the code, stop the foreground process and revert the commit. Keep the audit database while retaining Mortgage records; deleting it removes those records' audit events. If rolling back data as well, follow the paired restore procedure above. Remove the `COMMAND_CENTRE_*` lines from `.env` only if no remaining Command Centre installation needs them.
