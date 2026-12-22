@@ -376,3 +376,22 @@ class FamilyTests(unittest.TestCase):
         self.assertIn("Calendar (connector snapshot)", context)
         self.assertNotEqual(client.request("POST", "/api/v1/family", body={}).status, 200)
         self.assertEqual(checksum(self.db), before)
+
+    def test_command_centre_checklist_names_commitments_even_outside_the_week(self):
+        upcoming = create_event(self.event("Fixture sports day"), database=self.db)
+        later = create_event(
+            self.event("Fixture camping trip", TODAY + timedelta(days=14), TODAY + timedelta(days=15)),
+            database=self.db,
+        )
+        for event_id in (upcoming, later):
+            add_item(ChecklistItem(event_id, "Pack kit", TODAY), database=self.db)
+        settings = make_settings(self.root, family_db=self.db, permission_ceiling=Permission.READ)
+        snapshot = family_snapshot(settings, NOW)
+        self.assertEqual([event["id"] for event in snapshot["commitments"]], [upcoming])
+        self.assertEqual(
+            [(item["title"], item["deadline"], item["event_title"]) for item in snapshot["outstanding"]],
+            [
+                ("Pack kit", TODAY.isoformat(), "Fixture sports day"),
+                ("Pack kit", TODAY.isoformat(), "Fixture camping trip"),
+            ],
+        )

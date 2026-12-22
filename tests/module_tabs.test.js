@@ -50,7 +50,10 @@ test("Family lists dated commitments and only outstanding checklist items from t
         starts_at: "2027-06-07T08:00:00Z", ends_at: "2027-06-07T09:00:00Z"},
       {title: "Fixture outing", category: "family_outing", starts_at: "2027-06-08", ends_at: "2027-06-09"},
     ],
-    outstanding: [{title: "Pack fixture kit", deadline: "2027-06-07"}],
+    outstanding: [
+      {title: "Pack fixture kit", event_title: "Fixture outing", deadline: "2027-06-07"},
+      {title: "Pack fixture kit", event_title: "Fixture camping trip", deadline: "2027-06-07"},
+    ],
   }});
   assert.deepEqual(requests, ["api/v1/family"]);
   assert.deepEqual(view.nodes("h2").map((node) => node.textContent), ["Upcoming commitments", "Outstanding checklist"]);
@@ -58,6 +61,10 @@ test("Family lists dated commitments and only outstanding checklist items from t
   assert.match(view.textContent, /Fixture outing.*8 Jun 2027 · All day/);
   assert.match(view.textContent, /Pack fixture kit.*Due 7 Jun 2027/);
   assert.equal(view.nodes("meetup").length, 0);
+  assert.deepEqual(view.nodes("section")[1].nodes("li").map((node) => node.textContent), [
+    "Pack fixture kit For Fixture outing Due 7 Jun 2027",
+    "Pack fixture kit For Fixture camping trip Due 7 Jun 2027",
+  ]);
 });
 
 test("Family distinguishes empty, missing, and unreadable records", async () => {

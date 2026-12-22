@@ -395,6 +395,12 @@ def family_snapshot(settings: Settings, now: datetime) -> dict:
         with family_storage.read_transaction(settings.family_db) as conn:
             commitments = family_events.read_events(conn, start=start, end=end)
             outstanding = family_checklists.read_items(conn, outstanding_only=True)
+            event_titles = dict(
+                conn.execute(
+                    "SELECT id, title FROM family_events WHERE id IN "
+                    "(SELECT event_id FROM family_checklist WHERE status = 'pending')"
+                )
+            )
     except FileNotFoundError:
         return result
     except (OSError, sqlite3.Error, ValueError, OverflowError):
@@ -416,6 +422,7 @@ def family_snapshot(settings: Settings, now: datetime) -> dict:
             {
                 "id": item.id,
                 "event_id": item.event_id,
+                "event_title": event_titles.get(item.event_id),
                 "title": item.title,
                 "deadline": item.deadline.isoformat() if item.deadline else None,
             }

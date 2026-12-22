@@ -1707,6 +1707,7 @@
       card("Outstanding checklist",
         moduleList(data.outstanding, (item) => [
           el("strong", {}, item.title),
+          muted(item.event_title ? `For ${item.event_title}` : `Commitment #${item.event_id}`),
           muted(item.deadline ? `Due ${formatLondonDate(item.deadline)}` : "No deadline"),
         ], "No outstanding checklist items.")));
   }
