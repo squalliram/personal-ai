@@ -356,7 +356,7 @@ def run(
         raise BackupError("Retention must keep at least one backup")
     source, root = _absolute(source), _absolute(root)
     hosted_app = _absolute(hosted_app) if hosted_app is not None else None
-    career_source = _absolute(career_db) if career_db is not None else hosted_app / CAREER if hosted_app else None
+    career_source = _absolute(career_db) if career_db is not None else None
     if career_source is not None and (career_source.is_relative_to(source) or career_source.is_relative_to(root)):
         raise BackupError("Career database must be outside the checkout and backup destination")
     for origin in (source,) if hosted_app is None else (source, hosted_app):

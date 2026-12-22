@@ -61,6 +61,7 @@ class BackupAssuranceTests(unittest.TestCase):
         self.addCleanup(clock.stop)
 
     def test_inventory_and_report_allowlist(self):
+        self.set_backup_times(0, 1)
         career = Path.home() / ".local/share/personal-ai/career.sqlite3"
         for database in DATABASES:
             if database == AUDIT:
@@ -119,12 +120,16 @@ class BackupAssuranceTests(unittest.TestCase):
         self.assertFalse((self.source / AUDIT).exists())
 
     def test_recovery_drill_covers_hosted_and_explicit_private_career_databases(self):
+        self.set_backup_times(0, 1, 2)
         hosted = self.workspace / "hosted"
         career = self.seed(CAREER, CAREER_SCHEMA, source=hosted)
         career.chmod(0o600)
         with closing(sqlite3.connect(career)) as conn, conn:
             conn.execute("INSERT INTO portfolio VALUES ('api', 'done')")
-        snapshot = self.run_backup(hosted_app=hosted)
+        self.seed(HOSTED_AUDIT, source=hosted)
+        audit_only = self.run_backup(hosted_app=hosted)
+        self.assertFalse((audit_only / CAREER).exists())
+        snapshot = self.run_backup(hosted_app=hosted, career_db=career)
         self.assertIn(CAREER.as_posix(), service.restore_drill(self.destination)["databases"])
         with closing(sqlite3.connect(snapshot / CAREER)) as conn:
             self.assertEqual(conn.execute("SELECT * FROM portfolio").fetchall(), [("api", "done")])
@@ -134,6 +139,7 @@ class BackupAssuranceTests(unittest.TestCase):
         self.assertIn(CAREER.as_posix(), service.verify(self.destination, snapshot.name)["databases"])
 
     def test_rejected_first_career_write_does_not_block_other_backups(self):
+        self.set_backup_times(0, 1)
         self.seed()
         career = self.workspace / "career.sqlite3"
         with self.assertRaises(NotFound):
@@ -148,6 +154,7 @@ class BackupAssuranceTests(unittest.TestCase):
             self.run_backup(career_db=career)
 
     def test_career_source_override_publishes_to_the_settings_default(self):
+        self.set_backup_times(0)
         career = self.seed("career override.sqlite3", CAREER_SCHEMA, source=self.workspace)
         career.chmod(0o600)
         args = ["backup_assurance", "--source-root", str(self.source), "--career-db", str(career), "run"]

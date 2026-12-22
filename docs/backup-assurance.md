@@ -82,7 +82,7 @@ under its separate app root. On that installation, an authorized operator can
 specify `--hosted-app-root /absolute/path/to/command-centre-app` and point
 `--source-root` at the data-holding checkout. The hosted audit substitutes for
 the local audit source and still appears as `data/command_centre.sqlite3` in the
-snapshot. Career is read from that same app root's `data/career.sqlite3`. Local jobs must explicitly opt in with `--career-db "$HOME/.local/share/personal-ai/career.sqlite3"`, or pass the effective private file if Command Centre uses a custom path. This selects only the input, not the backup destination. Career is reported as missing when no source is selected or the source is absent or uninitialized. Snapshots containing Career use manifest version 2; if rolling back Command Centre, keep a Career-aware Backup Assurance CLI to verify and restore those snapshots. Other snapshots still use version 1.
+snapshot. To include Career, explicitly pass the effective private file with `--career-db`: normally the hosted app root's `data/career.sqlite3` or the local `"$HOME/.local/share/personal-ai/career.sqlite3"`. This selects only the input, not the backup destination. Career is reported as missing when no source is selected or the source is absent or uninitialized. Snapshots containing Career use manifest version 2; if rolling back Command Centre, keep a Career-aware Backup Assurance CLI to verify and restore those snapshots. Other snapshots still use version 1.
 
 There is no recursive collection of arbitrary files. The agent excludes
 `.env`, credentials, tokens and configuration files, all SQLite sidecars,

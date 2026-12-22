@@ -14,7 +14,7 @@ def main() -> int:
         "--backup-root", type=Path, help="private destination (default: per-checkout directory in home)"
     )
     parser.add_argument(
-        "--hosted-app-root", type=Path, help="read default hosted audit and Career databases from this app's data/"
+        "--hosted-app-root", type=Path, help="read the hosted audit database from this app's data/audit.sqlite3"
     )
     parser.add_argument("--career-db", type=Path, help="explicit private Career database path outside the checkout")
     commands = parser.add_subparsers(dest="command", required=True)
