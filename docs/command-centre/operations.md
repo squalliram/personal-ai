@@ -164,7 +164,9 @@ Run it from each checkout that holds data you care about (this branch and the ma
 
 The local defaults are `data/mortgage.sqlite3` and `data/command_centre.sqlite3`. The command honors exported `COMMAND_CENTRE_MORTGAGE_DB` and `COMMAND_CENTRE_AUDIT_DB`; for overrides only in `.env`, set `MORTGAGE_DB_FOR_BACKUP` and `AUDIT_DB_FOR_BACKUP` explicitly. On an approved hosted installation, run from the stable checkout (not the active release directory) and set both backup overrides to the absolute live paths. The standard hosted mortgage database is beside the persistent audit database.
 
-Use a private destination; the copy contains financial records. For a full rollback use both files from the **same `mortgage-pair.*` directory** printed by a successful run. Never pair a mortgage copy with the standalone audit backup or use a hidden `.mortgage-pair.*` staging directory. Restore to the original configured paths with all writers stopped. Restoring the audit file also rolls back unrelated Command Centre audit history. If you choose a mortgage-only restore to preserve that newer audit history, entries for mortgage writes after the backup will not match any receipts in the restored store.
+Use a private destination; the copy contains financial records. Stop all writers before restoring to the original configured paths. For a Mortgage rollback, restore only `mortgage.sqlite3` and leave the healthy audit database untouched. This preserves newer audit history and Telegram's processed-update state. Audit entries for mortgage writes after the backup will not match receipts in the restored store.
+
+If both databases were lost or damaged, recover both files from the **same `mortgage-pair.*` directory** printed by a successful run. Never pair a mortgage copy with the standalone audit backup or use a hidden `.mortgage-pair.*` staging directory. Recovering the audit file also rewinds unrelated Command Centre audit history and Telegram's processed-update state. If the Telegram webhook is enabled, keep it out of service until the operator has checked the risk of pending retries: an already processed update missing from the recovered state can be processed again.
 
 ## Verification
 
@@ -175,4 +177,4 @@ ruff check . && ruff format --check .
 
 ## Rollback
 
-To roll back the code, stop the foreground process and revert the commit. Keep the audit database while retaining Mortgage records; deleting it removes those records' audit events. If rolling back data as well, follow the paired restore procedure above. Remove the `COMMAND_CENTRE_*` lines from `.env` only if no remaining Command Centre installation needs them.
+To roll back the code, stop the foreground process and revert the commit. Keep the audit database while retaining Mortgage records; deleting it removes those records' audit events. If rolling back data as well, follow the Mortgage restore procedure above. Remove the `COMMAND_CENTRE_*` lines from `.env` only if no remaining Command Centre installation needs them.
