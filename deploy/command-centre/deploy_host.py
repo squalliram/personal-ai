@@ -435,6 +435,7 @@ def install(
             "DEPLOYMENT_ID": deployment_id,
             "ALLOWED_HOSTS": DOMAIN,
             "AUDIT_DB": str(app / "data/audit.sqlite3"),
+            "BACKUP_SOURCE_ROOT": str(checkout),
             "SESSIONS_DB": str(app / "data/sessions.sqlite3"),
             "PASSKEYS_DB": str(app / "data/passkeys.sqlite3"),
             "ENERGY_DB": str(checkout / "data/octopus_energy.sqlite3"),

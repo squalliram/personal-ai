@@ -268,6 +268,7 @@ class PassengerEntryPointTests(unittest.TestCase):
                         "COMMAND_CENTRE_ALLOWED_HOSTS=iramkhan.com",
                         "COMMAND_CENTRE_DEPLOYMENT_ID=" + "c" * 32,
                         f"COMMAND_CENTRE_AUDIT_DB={app_dir}/data/audit.sqlite3",
+                        f"COMMAND_CENTRE_BACKUP_SOURCE_ROOT={app_dir}/stable-checkout",
                         f"COMMAND_CENTRE_SESSIONS_DB={app_dir}/data/sessions.sqlite3",
                         f"COMMAND_CENTRE_ENERGY_DB={app_dir}/missing-energy.sqlite3",
                         f"COMMAND_CENTRE_BRIEFING_DB={app_dir}/missing-briefing.sqlite3",
@@ -284,6 +285,10 @@ class PassengerEntryPointTests(unittest.TestCase):
                 [
                     "import io, os, runpy",
                     f"ns = runpy.run_path({str(app_dir / 'passenger_wsgi.py')!r})",
+                    "from pathlib import Path",
+                    "from backup_assurance.service import default_destination",
+                    f"app_dir = Path({str(app_dir)!r})",
+                    "assert ns['settings'].backup_root == default_destination(app_dir / 'stable-checkout', hosted_app=app_dir)",
                     "captured = {}",
                     "def start(s, h): captured.update(status=int(s.split()[0]), headers=h)",
                     "environ = {'REQUEST_METHOD': 'GET', 'PATH_INFO': '/api/v1/health', 'SCRIPT_NAME': '/command-centre',",

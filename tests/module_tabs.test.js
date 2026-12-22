@@ -36,6 +36,8 @@ async function section(id, payloads) {
       requests.push(path);
       return payloads[path];
     };
+    session = { permission: "read", remembered: true };
+    sessionsCard = passkeyCard = auditCard = preferencesCard = () => null;
   `), context);
   await context.views[id](context.view);
   for (const tag of ["form", "button", "input"]) assert.equal(context.view.nodes(tag).length, 0);
@@ -137,4 +139,59 @@ test("AI Agents keeps the registry and links offline evaluation reports without 
   assert.match(view.textContent, /synthetic scenarios.*not live model answers/);
   assert.equal(view.nodes("a")[0].attributes.href,
     "https://github.com/squalliram/personal-ai/actions/workflows/agent-evals.yml");
+});
+
+test("Finance distinguishes recorded mortgage terms from unranked estimates and deadlines", async () => {
+  const quote = {id: 42, provider: "Fixture lender <Ltd>", quote_date: "2027-06-08", offer_valid_until: "2027-06-30",
+    rate_percent: "0.00", structure: "repayment", payment_pence: 50000, fees_pence: 0, fees_treatment: "upfront"};
+  const { view, requests } = await section("finance", {"api/v1/mortgage": {
+    state: "available", as_of: "2027-06-09", horizon_months: 12, assumptions: ["Fixture model assumption."],
+    profiles: [{
+      profile: {provider: "Fixture provider", product_type: "Fixture fixed", payment_pence: 70000},
+      basis: {balance_pence: 6000000, balance_observed_on: "2027-04-01", balance_state: "stale",
+        remaining_term_months: 120, estimated_ltv_percent: "50.00"},
+      deadlines: [{kind: "product_expiry", due_on: "2027-06-14", state: "upcoming"}],
+      quotes: [quote], comparisons: [{quote_id: quote.id, estimated_scheduled_payment_total_pence: 600000,
+        estimated_end_balance_pence: null, comparison_flags: [], projection_limit: "unsupported_projection_terms"}],
+    }],
+  }});
+  assert.deepEqual(requests, ["api/v1/mortgage"]);
+  assert.match(view.textContent, /Mortgage Product Switch Readiness.*9 Jun 2027 · London date/);
+  assert.match(view.textContent, /Recorded balance £60,000.00 Balance snapshot 1 Apr 2027 · Stale/);
+  assert.match(view.textContent, /Product expiry Due 14 Jun 2027 · upcoming/);
+  assert.match(view.textContent, /Unranked estimates over 12 months.*Not a switching recommendation/);
+  assert.match(view.textContent, /Fixture lender <Ltd>.*Quoted rate 0.00% Monthly payment £500.00 Fees £0.00 · upfront/);
+  assert.match(view.textContent, /Estimated scheduled payments £6,000.00 Estimated end balance Unavailable.*unsupported projection terms/);
+  assert.match(view.textContent, /Fixture model assumption/);
+});
+
+test("Finance distinguishes missing configuration, empty records and load failure", async () => {
+  const render = async (data) => (await section("finance", {"api/v1/mortgage": data})).view.textContent;
+  assert.match(await render({state: "available", as_of: "2027-06-09", profiles: []}), /No mortgage profiles recorded/);
+  assert.match(await render({state: "not_configured"}), /No local mortgage database/);
+  assert.match(await render(null), /Mortgage readiness is unavailable/);
+});
+
+test("Settings adds local backup verification and inventory without recovery controls", async () => {
+  const { view, requests } = await section("settings", {"api/v1/backup-assurance": {
+    state: "verified", backup_id: "20270609T080000.000000Z", location: "local-only", off_machine_verified: false,
+    databases: ["data/command_centre.sqlite3"], missing_databases: ["data/instagram.sqlite3"], report_count: 2,
+  }});
+  assert.ok(requests.includes("api/v1/backup-assurance"));
+  const [sessionCard, backup, agents] = view.nodes("section");
+  assert.match(sessionCard.textContent, /Session.*Permission READ/);
+  assert.match(agents.textContent, /Agents and automations/);
+  assert.match(backup.textContent, /Backup & Recovery Assurance.*Latest local backup passed verification/);
+  assert.match(backup.textContent, /Latest snapshot \(London\).*9 Jun 2027.*09:00/);
+  assert.match(backup.textContent, /Local-only · Off-machine recovery has not been verified/);
+  assert.match(backup.textContent, /Reports backed up 2.*Databases backed up data\/command_centre.sqlite3.*Databases missing from this backup data\/instagram.sqlite3/);
+});
+
+test("Settings does not present verified inventory when the backup is missing, failed or unavailable", async () => {
+  const backup = async (data) => (await section("settings", {"api/v1/backup-assurance": data})).view.nodes("section")[1].textContent;
+  assert.match(await backup({state: "no-backup"}), /No published local backup found/);
+  const failed = await backup({state: "verification-failed", backup_id: "20270609T080000.000000Z"});
+  assert.match(failed, /Latest local backup did not pass verification/);
+  assert.doesNotMatch(failed, /Reports backed up|Databases backed up/);
+  assert.match(await backup(null), /Backup status is unavailable/);
 });

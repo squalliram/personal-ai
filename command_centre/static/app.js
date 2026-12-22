@@ -1641,8 +1641,9 @@
   }
 
   async function settings(view) {
-    const [jobs, agentData, instagramData, sessionsSection, passkeys, audit] = await Promise.all([
-      load("api/v1/automations"), load("api/v1/agents"), load("api/v1/instagram/drafts"), sessionsCard(), passkeyCard(), auditCard()]);
+    const [jobs, agentData, instagramData, sessionsSection, passkeys, audit, backup] = await Promise.all([
+      load("api/v1/automations"), load("api/v1/agents"), load("api/v1/instagram/drafts"), sessionsCard(), passkeyCard(),
+      auditCard(), load("api/v1/backup-assurance")]);
     if (!session) return;
     const unavailable = "Could not be loaded right now.";
     const canDecide = ["recommend", "execute"].includes(session.permission);
@@ -1653,6 +1654,7 @@
       el("ul", {}, el("li", {}, "READ: retrieve and analyse data."),
         el("li", {}, "RECOMMEND: suggest changes and prepare drafts."),
         el("li", {}, "EXECUTE: perform explicitly approved operations. No execute operations exist yet."))),
+      backupCard(backup),
       sessionsSection,
       passkeys,
       preferencesCard(),
@@ -1682,6 +1684,83 @@
     return items.length
       ? el("ul", { class: "module-list", role: "list" }, items.map((item) => el("li", {}, ...row(item))))
       : muted(empty);
+  }
+
+  const gbp = new Intl.NumberFormat("en-GB", { style: "currency", currency: "GBP" });
+  const mortgageMoney = (pence) => pence == null ? null : gbp.format(pence / 100);
+  const mortgagePercent = (value) => value == null ? null : `${value}%`;
+  const words = (value) => value?.replace(/_/g, " ");
+
+  function mortgageQuote(quote, comparison) {
+    const fees = mortgageMoney(quote.fees_pence);
+    const limitations = [...comparison.comparison_flags, comparison.projection_limit].filter(Boolean);
+    return [
+      el("strong", {}, quote.provider),
+      muted(`Recorded ${formatLondonDate(quote.quote_date)} · ${words(quote.structure) || "Structure unknown"}`),
+      keyValues([["Quoted rate", mortgagePercent(quote.rate_percent)], ["Monthly payment", mortgageMoney(quote.payment_pence)],
+        ["Fees", fees === null ? null : `${fees} · ${quote.fees_treatment || "treatment unknown"}`],
+        ["Offer valid until", quote.offer_valid_until ? formatLondonDate(quote.offer_valid_until) : null],
+        ["Estimated scheduled payments", mortgageMoney(comparison.estimated_scheduled_payment_total_pence)],
+        ["Estimated end balance", mortgageMoney(comparison.estimated_end_balance_pence)]]),
+      quote.conditions ? el("p", {}, quote.conditions) : null,
+      limitations.length ? muted(`Limitations: ${limitations.map(words).join("; ")}.`) : null,
+    ];
+  }
+
+  async function finance(view) {
+    const data = await load("api/v1/mortgage");
+    const title = "Mortgage Product Switch Readiness";
+    if (data?.state !== "available") {
+      view.append(card(title, muted(data?.state === "not_configured"
+        ? "No local mortgage database has been set up yet." : "Mortgage readiness is unavailable right now.")));
+      return;
+    }
+    view.append(card(title, muted(`Recorded data as of ${formatLondonDate(data.as_of)} · London date`),
+      data.profiles.length ? null : muted("No mortgage profiles recorded as of this date.")));
+    for (const { profile, basis: startingBasis, quotes, comparisons, deadlines } of data.profiles) {
+      const byQuote = new Map(comparisons.map((comparison) => [comparison.quote_id, comparison]));
+      const balanceDate = startingBasis.balance_observed_on;
+      view.append(card("Current mortgage",
+        el("div", { class: "mortgage-details" }, keyValues([
+          ["Provider", profile.provider], ["Product", profile.product_type],
+          ["Recorded monthly payment", mortgageMoney(profile.payment_pence)],
+          ["Recorded balance", mortgageMoney(startingBasis.balance_pence)],
+          ["Balance snapshot", balanceDate
+            ? `${formatLondonDate(balanceDate)}${startingBasis.balance_state === "stale" ? " · Stale" : ""}`
+            : "No balance recorded"],
+          ["Remaining term", `${startingBasis.remaining_term_months} months`],
+          ["Estimated loan to value", mortgagePercent(startingBasis.estimated_ltv_percent)]])),
+        el("h3", {}, "Deadlines"),
+        moduleList(deadlines, (item) => [
+          el("strong", {}, item.kind === "product_expiry" ? "Product expiry" : item.title),
+          muted(`Due ${formatLondonDate(item.due_on)} · ${words(item.state)}`),
+        ], "No deadlines recorded."),
+        el("h3", {}, "Recorded quotes"),
+        muted(`Unranked estimates over ${data.horizon_months} months. Not a switching recommendation.`),
+        moduleList(quotes, (quote) => mortgageQuote(quote, byQuote.get(quote.id)), "No quotes recorded.")));
+    }
+    if (data.profiles.length) {
+      view.append(card("Comparison assumptions", moduleList(data.assumptions, (item) => [el("p", {}, item)])));
+    }
+  }
+
+  function backupCard(data) {
+    const title = "Backup & Recovery Assurance";
+    const scope = muted("Local-only · Off-machine recovery has not been verified.");
+    if (!data) return card(title, muted("Backup status is unavailable right now."), scope);
+    if (data.state === "no-backup") return card(title, muted("No published local backup found."), scope);
+    const stamp = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})\.\d{6}Z$/.exec(data.backup_id);
+    const latest = stamp ? when(`${stamp[1]}-${stamp[2]}-${stamp[3]}T${stamp[4]}:${stamp[5]}:${stamp[6]}Z`) : "Unavailable";
+    const snapshot = keyValues([["Latest snapshot (London)", latest]]);
+    if (data.state !== "verified") {
+      return card(title, el("p", {}, status("failed"), " Latest local backup did not pass verification."), snapshot, scope);
+    }
+    return card(title, el("p", {}, status("operational"), " Latest local backup passed verification."), snapshot, scope,
+      keyValues([["Reports backed up", data.report_count]]),
+      el("h3", {}, "Databases backed up"),
+      moduleList(data.databases, (name) => [el("code", {}, name)], "No databases listed."),
+      el("h3", {}, "Databases missing from this backup"),
+      moduleList(data.missing_databases, (name) => [el("code", {}, name)], "No allowlisted databases missing."));
   }
 
   function commitmentTime({ starts_at: start, ends_at: end }) {
@@ -2857,7 +2936,7 @@
     await show();
   }
 
-  const VIEWS = { overview, inbox, "my-day": myDay, energy, family, health, agents: agentsView, integrations, automations: automationsView, settings, instagram };
+  const VIEWS = { overview, inbox, "my-day": myDay, energy, finance, family, health, agents: agentsView, integrations, automations: automationsView, settings, instagram };
 
   let renderCount = 0;
   // A background render runs after fresh data replaced what the section was showing; `notice` reports a partial refresh.

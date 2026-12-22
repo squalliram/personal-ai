@@ -175,6 +175,7 @@ class ReleaseTests(unittest.TestCase):
         self.assertTrue((self.app / "data/sessions.sqlite3").is_file())
         config = (self.app / "command-centre.env").read_text()
         self.assertIn(f"COMMAND_CENTRE_ENERGY_DB={self.energy}", config)
+        self.assertIn(f"COMMAND_CENTRE_BACKUP_SOURCE_ROOT={self.checkout}", config)
         self.assertIn(f"COMMAND_CENTRE_CHECKOUT={self.app}/releases/{SHA}", config)
         self.assertFalse(any("merge" in args or "checkout" in args or "reset" in args for args in self.commands))
         self.assertEqual(self.selector.call_args_list[1].args[0], "create")

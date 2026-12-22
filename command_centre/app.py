@@ -28,6 +28,7 @@ from urllib.parse import parse_qs
 from zoneinfo import ZoneInfo
 
 import notifications
+from backup_assurance.service import BackupError
 from badminton.models import Session as BadmintonSession
 from badminton.models import ValidationError as BadmintonValidationError
 from badminton.recommendations import validate_goal
@@ -45,7 +46,7 @@ from mortgage import profiles as mortgage_profiles
 from mortgage import quotes as mortgage_quotes
 from mortgage import storage as mortgage_storage
 
-from . import assistant, energy_refresh, insights, mortgage_adapter, passkeys, sources
+from . import assistant, backup_adapter, energy_refresh, insights, mortgage_adapter, passkeys, sources
 from .audit import AuditLog
 from .automations import CronReader, list_automations, read_crontab
 from .config import Settings
@@ -364,6 +365,7 @@ class CommandCentreApp:
             ("GET", "/api/v1/assistant"): Route(self.assistant_status, Permission.READ),
             ("POST", "/api/v1/assistant"): Route(self.ask_assistant, Permission.READ, csrf=True),
             ("GET", "/api/v1/modules"): Route(self.modules, Permission.READ),
+            ("GET", "/api/v1/backup-assurance"): Route(self.backup_assurance, Permission.READ),
             ("GET", "/api/v1/mortgage"): Route(self.mortgage_readiness, Permission.READ),
             ("POST", "/api/v1/mortgage/quotes/preview"): Route(
                 self.mortgage_quote_preview, Permission.RECOMMEND, csrf=True
@@ -1089,6 +1091,12 @@ class CommandCentreApp:
         except ValueError:
             return _error(400, "invalid_parameters")
         except (OSError, sqlite3.Error):
+            return _error(503, "unavailable")
+
+    def backup_assurance(self, request: Request) -> Result:
+        try:
+            return 200, backup_adapter.snapshot(self.settings.root, self.settings.backup_root), []
+        except (BackupError, OSError, ValueError, sqlite3.Error):
             return _error(503, "unavailable")
 
     def mortgage_write(self, request: Request) -> Result:
