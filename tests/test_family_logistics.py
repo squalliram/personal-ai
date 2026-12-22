@@ -75,6 +75,18 @@ class FamilyTests(unittest.TestCase):
         self.assertEqual([item.day for item in notice.events], [date(2027, 6, 8)])
         self.assertEqual([item.deadline for item in notice.tasks], [date(2027, 6, 5)])
 
+    def test_notice_html_body_closes_an_unclosed_head(self):
+        path = self.write(
+            "notice.html",
+            "<html><head><title>2000-01-01</title>"
+            "<body><p>Trip on 8 June 2027</p><p>Pay by 5 June 2027</p>"
+            "<script>2027-06-25</script></body></html>",
+        )
+        notice = parse_notice(path)
+        self.assertEqual([item.day for item in notice.events], [date(2027, 6, 8)])
+        self.assertEqual([item.deadline for item in notice.tasks], [date(2027, 6, 5)])
+        self.assertEqual(notice.warnings, ())
+
     def test_notice_rejects_unsupported_malformed_oversized_and_symlinked_files(self):
         real = self.write("real.txt", "2027-06-08")
         link = self.root / "link.txt"

@@ -51,7 +51,9 @@ class _NoticeHTML(HTMLParser):
         self.hidden: list[str] = []
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        if tag in _HIDDEN:
+        if tag == "body" and self.hidden == ["head"]:
+            self.hidden.pop()
+        elif tag in _HIDDEN:
             self.hidden.append(tag)
         elif not self.hidden and tag in _BLOCKS:
             self.parts.append("\n")
