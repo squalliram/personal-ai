@@ -79,13 +79,18 @@ class OperationsBackupTests(unittest.TestCase):
             (checkout / "data").mkdir(parents=True)
             local = checkout / "data/mortgage.sqlite3"
             hosted = home / "hosted mortgage.sqlite3"
-            for source, value in ((local, "local"), (hosted, "hosted")):
+            custom = home / "custom mortgage.sqlite3"
+            for source, value in ((local, "local"), (hosted, "hosted"), (custom, "custom")):
                 with sqlite3.connect(source) as conn:
                     conn.execute("CREATE TABLE sample (value TEXT)")
                     conn.execute("INSERT INTO sample VALUES (?)", (value,))
 
             backup = self.destination(home, checkout) / "mortgage.sqlite3"
-            for env, value in (({}, "local"), ({"MORTGAGE_DB_FOR_BACKUP": str(hosted)}, "hosted")):
+            for env, value in (
+                ({}, "local"),
+                ({"MORTGAGE_DB_FOR_BACKUP": str(hosted)}, "hosted"),
+                ({"COMMAND_CENTRE_MORTGAGE_DB": "~/custom mortgage.sqlite3"}, "custom"),
+            ):
                 result = self.run_backup(home, checkout, env)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(stat.S_IMODE(backup.stat().st_mode), 0o600)

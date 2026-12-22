@@ -117,6 +117,9 @@ done
 mortgage_override=${MORTGAGE_DB_FOR_BACKUP:-${COMMAND_CENTRE_MORTGAGE_DB:-}}
 mortgage_db=${mortgage_override:-data/mortgage.sqlite3}
 case "$mortgage_db" in
+  "~"*) mortgage_db=$(python3 -c 'from pathlib import Path; import sys; print(Path(sys.argv[1]).expanduser())' "$mortgage_db") || exit 1 ;;
+esac
+case "$mortgage_db" in
   /*) ;;
   *) mortgage_db="$checkout_path/$mortgage_db" ;;
 esac
