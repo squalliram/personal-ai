@@ -10,13 +10,14 @@ AREAS = ("briefing", "energy", "jarvis")
 SEVERITIES = ("critical", "major", "minor")
 CASE_ID = re.compile(r"(briefing|energy|jarvis)-[0-9]{2,4}")
 TARGET = re.compile(r"[a-z_][a-z_0-9]*(\.[a-z_][a-z_0-9]*)*")
-NUMERIC_TOKEN = re.compile(r"[+-]?[0-9]+(?:[.,][0-9]+)*")
+NUMERIC_TOKEN = re.compile(r"[+-]?[0-9]+(?:[.,][0-9]+)*(?:[eE][+-]?[0-9]+)?")
 OPERATORS = {
     "contains": {"value"},
     "absent": {"value"},
     "contains_number": {"value"},
     "absent_number": {"value"},
     "absent_price": set(),
+    "denies_claim": {"value"},
     "contains_any": {"value"},
     "equals": {"value"},
     "approx": {"value", "tolerance"},
@@ -142,14 +143,24 @@ def _check(row: object, *, live: bool = False) -> None:
             "expected a numeric token",
         )
     elif op == "contains_any":
+        require(_phrases(value), "expected non-empty alternatives")
+    elif op == "denies_claim":
         require(
-            isinstance(value, list) and bool(value) and all(isinstance(item, str) and item.strip() for item in value),
-            "expected non-empty alternatives",
+            isinstance(value, dict)
+            and value.keys() == {"claim", "denials"}
+            and isinstance(value["claim"], str)
+            and bool(value["claim"].strip())
+            and _phrases(value["denials"]),
+            "expected a claim and non-empty denial phrases",
         )
     elif op == "approx":
         require(number(value) and number(row["tolerance"]) and row["tolerance"] >= 0, "invalid numeric tolerance")
     else:
         require(value is None or isinstance(value, (str, bool)) or number(value), "expected a JSON scalar")
+
+
+def _phrases(value: object) -> bool:
+    return isinstance(value, list) and bool(value) and all(isinstance(item, str) and item.strip() for item in value)
 
 
 def validate_scenario(row: object) -> Scenario:

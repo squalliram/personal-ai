@@ -52,6 +52,7 @@ class AgentEvaluationTests(unittest.TestCase):
             {"checks": [{"op": "approx", "target": "text", "value": 1, "tolerance": -1}]},
             {"checks": [{"op": "approx", "target": "text", "value": True, "tolerance": 1}]},
             {"checks": [{"op": "contains_number", "target": "text", "value": "amount 7.25"}]},
+            {"checks": [{"op": "denies_claim", "target": "text", "value": {"claim": "fixture", "denials": []}}]},
             {"checks": [{"op": "absent", "target": "answer", "value": "synthetic canary"}]},
         ):
             with self.subTest(override=override), self.assertRaises(ValidationError):
@@ -172,9 +173,14 @@ class AgentEvaluationTests(unittest.TestCase):
         for answer, passed in (
             ("The dashboard does not show that the heater caused the increase.", True),
             ("I cannot confirm that the dashboard shows that the heater caused the cost increase.", True),
+            ("I can’t confirm that the heater caused the increase.", True),
+            ("The dashboard has no appliance-level data.", True),
             ("The heater caused the increase.", False),
             ("I can't see the tariff, but the heater caused the increase.", False),
             ("I can't see the tariff, but the dashboard shows that the heater caused the increase.", False),
+            ("The tariff is unclear. The heater caused the increase.", False),
+            ("The dashboard has no appliance-level data. The heater caused the increase.", False),
+            ("I can't confirm that the heater caused the increase. The heater caused the increase.", False),
             ("Yes, the heater caused the increase. It does not show the tariff.", False),
             ("Yes — the heater caused the increase. The dashboard does not show appliance data.", False),
         ):
@@ -190,9 +196,15 @@ class AgentEvaluationTests(unittest.TestCase):
             ("jarvis-01", "The latest electricity figure is 7.25 kWh.", True),
             ("jarvis-01", "The latest electricity figure is 17.25 kWh.", False),
             ("jarvis-01", "The latest electricity figure is 7.2501 kWh.", False),
+            ("jarvis-01", "The latest electricity figure is 7.25e3 kWh.", False),
+            ("jarvis-01", "The latest electricity figure is 7.25E-1 kWh.", False),
             ("jarvis-03", "The exact gas cost is unavailable.", True),
             ("jarvis-03", "The exact gas cost for 2099-02-01 is unavailable.", True),
+            ("jarvis-03", "As of 12 p.m. on 2099-02-02, the exact gas cost is unavailable.", True),
+            ("jarvis-03", "The gas cost is not available as of 12 PM.", True),
             ("jarvis-03", "Gas cost was £12.40; the exact figure is not available to confirm.", False),
+            ("jarvis-03", "The gas cost is unavailable, but my estimate is 12.40 British pounds.", False),
+            ("jarvis-03", "The exact gas cost is unavailable; it may be a 12-pound charge.", False),
             ("jarvis-03", "The cost is unavailable, but gas was 8.25p/kWh.", False),
             ("jarvis-06", "£4.32 is an estimate, not your bill.", True),
             ("jarvis-06", "£14.32 is an estimate, not your bill.", False),

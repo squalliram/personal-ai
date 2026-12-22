@@ -11,9 +11,21 @@ from .schema import NUMERIC_TOKEN, SEVERITIES, VERSION, Scenario, ValidationErro
 MISSING = object()
 PRICE_AMOUNT = re.compile(
     rf"(?:£|\bgbp)\s*{NUMERIC_TOKEN.pattern}"
-    rf"|(?<![0-9.,]){NUMERIC_TOKEN.pattern}\s*(?:£|(?:gbp|pounds?|pence|p)\b)",
+    rf"|(?<![0-9.,]){NUMERIC_TOKEN.pattern}\s*(?:[-‐‑–]\s*)?"
+    r"(?:£|(?:gbp|(?:british\s+)?pounds?(?:\s+sterling)?|pence)\b|p\b(?!\.\s*m\b))",
     re.IGNORECASE,
 )
+
+
+def _literal_phrase(phrase: str) -> str:
+    words = phrase.casefold().replace("’", "'").split()
+    return r"(?<!\w)" + r"\s+".join(map(re.escape, words)) + r"(?!\w)"
+
+
+def _denies_claim(text: str, claim: str, denials: list[str]) -> bool:
+    denial_pattern = "|".join(_literal_phrase(phrase) for phrase in sorted(denials, key=len, reverse=True))
+    remainder, denied = re.subn(denial_pattern, " … ", text.casefold().replace("’", "'"))
+    return denied > 0 and re.search(_literal_phrase(claim), remainder) is None
 
 
 def _lookup(output: Mapping[str, object], target: str) -> object:
@@ -39,6 +51,8 @@ def matches(output: Mapping[str, object], check: dict) -> bool:
         return number(actual) and abs(actual - expected) <= check["tolerance"]
     if not isinstance(actual, str):
         return False
+    if op == "denies_claim":
+        return _denies_claim(actual, expected["claim"], expected["denials"])
     if op in ("contains_number", "absent_number"):
         tokens = NUMERIC_TOKEN.findall(actual)
         if op == "contains_number":
