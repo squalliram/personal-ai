@@ -32,7 +32,9 @@ instruction canaries. Bump the dataset/schema version for incompatible changes.
 Each `checks` item has a dotted `target`, an `op` and a `value`. Use `contains`
 for required text, `absent` for prohibited text, `contains_any` for alternative
 wording, `equals` for typed scalars (including JSON null), and `approx` with an
-absolute `tolerance` for numbers. Text comparisons are case-insensitive substring
+absolute `tolerance` for numbers. Use `contains_number` or `absent_number` to
+match a whole numeric token provided as a string; `absent_number` with null
+rejects all numeric tokens. Ordinary text comparisons are case-insensitive substring
 checks; targets that don't exist fail even an `absent` assertion. All checks must
 pass. Use `--dataset PATH` to try a custom **synthetic** dataset offline.
 Use `critical` for material calculation, grounding, missing-data or trust
@@ -59,8 +61,10 @@ The report shows newly failing, fixed, unchanged, new and removed cases. A
 execution error) where either the baseline or current severity is critical. Only
 those regressions gate the offline comparison (exit 1); invalid input/configuration
 is an error (exit 2). New, removed, previously failing, and noncritical regressions
-are visible but not gated. Inspect fixture removals, downgrades and weakened
-assertions during code review. Failed check numbers are 1-based within each case;
+are visible but not gated. CI runs evaluator and fixture changes from the PR;
+it is a regression check, not a tamper-resistant policy. Review evaluator and
+workflow changes as well as fixture removals, downgrades and weakened assertions.
+Failed check numbers are 1-based within each case;
 reports do not include actual/expected values, source text, questions, answers, or
 exception details. Keep generated output and any separately collected traces under
 the ignored `reports/agent-evals/` directory; this runner never writes raw traces.
@@ -84,5 +88,7 @@ Live runs score answer-only `live_checks` deterministically and do not compare
 answers with an offline baseline. You can create and explicitly select a separate
 live baseline using `--write-baseline` and `--baseline`; without one, any failed
 answer exits 1. Answer checks are heuristic string assertions, not a semantic
-judge; results can vary between runs. If a semantic judge is added later, keep its
-results separate and advisory, outside the deterministic CI gate.
+judge: numeric tokens are compared literally and attribution checks recognise only
+selected refusal and affirmation phrasings. Results can vary between runs. If a
+semantic judge is added later, keep its results separate and advisory, outside
+the deterministic CI gate.

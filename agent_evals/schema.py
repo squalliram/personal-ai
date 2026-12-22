@@ -10,9 +10,12 @@ AREAS = ("briefing", "energy", "jarvis")
 SEVERITIES = ("critical", "major", "minor")
 CASE_ID = re.compile(r"(briefing|energy|jarvis)-[0-9]{2,4}")
 TARGET = re.compile(r"[a-z_][a-z_0-9]*(\.[a-z_][a-z_0-9]*)*")
+NUMERIC_TOKEN = re.compile(r"[+-]?[0-9]+(?:[.,][0-9]+)*")
 OPERATORS = {
     "contains": {"value"},
     "absent": {"value"},
+    "contains_number": {"value"},
+    "absent_number": {"value"},
     "contains_any": {"value"},
     "equals": {"value"},
     "approx": {"value", "tolerance"},
@@ -130,6 +133,12 @@ def _check(row: object, *, live: bool = False) -> None:
     value = row["value"]
     if op in ("contains", "absent"):
         require(isinstance(value, str) and bool(value.strip()), "expected a non-empty fact")
+    elif op in ("contains_number", "absent_number"):
+        require(
+            (op == "absent_number" and value is None)
+            or (isinstance(value, str) and NUMERIC_TOKEN.fullmatch(value) is not None),
+            "expected a numeric token",
+        )
     elif op == "contains_any":
         require(
             isinstance(value, list) and bool(value) and all(isinstance(item, str) and item.strip() for item in value),

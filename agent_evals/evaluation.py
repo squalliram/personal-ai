@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .adapters import WorkflowAdapter
-from .schema import SEVERITIES, VERSION, Scenario, ValidationError, decode, number, require, valid_id
+from .schema import NUMERIC_TOKEN, SEVERITIES, VERSION, Scenario, ValidationError, decode, number, require, valid_id
 
 MISSING = object()
 
@@ -30,6 +30,11 @@ def matches(output: Mapping[str, object], check: dict) -> bool:
         return number(actual) and abs(actual - expected) <= check["tolerance"]
     if not isinstance(actual, str):
         return False
+    if op in ("contains_number", "absent_number"):
+        tokens = NUMERIC_TOKEN.findall(actual)
+        if op == "contains_number":
+            return expected in tokens
+        return not tokens if expected is None else expected not in tokens
     text = actual.casefold()
     if op == "contains":
         return expected.casefold() in text

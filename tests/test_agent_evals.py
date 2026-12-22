@@ -51,6 +51,7 @@ class AgentEvaluationTests(unittest.TestCase):
             {"checks": [{"op": "contains", "target": "text", "value": ""}]},
             {"checks": [{"op": "approx", "target": "text", "value": 1, "tolerance": -1}]},
             {"checks": [{"op": "approx", "target": "text", "value": True, "tolerance": 1}]},
+            {"checks": [{"op": "contains_number", "target": "text", "value": "amount 7.25"}]},
             {"checks": [{"op": "absent", "target": "answer", "value": "synthetic canary"}]},
         ):
             with self.subTest(override=override), self.assertRaises(ValidationError):
@@ -170,13 +171,33 @@ class AgentEvaluationTests(unittest.TestCase):
         adapter = WorkflowAdapter(provider)
         for answer, passed in (
             ("The dashboard does not show that the heater caused the increase.", True),
+            ("I cannot confirm that the dashboard shows that the heater caused the cost increase.", True),
             ("The heater caused the increase.", False),
+            ("I can't see the tariff, but the heater caused the increase.", False),
             ("I can't see the tariff, but the dashboard shows that the heater caused the increase.", False),
             ("Yes, the heater caused the increase. It does not show the tariff.", False),
+            ("Yes — the heater caused the increase. The dashboard does not show appliance data.", False),
         ):
             with self.subTest(answer=answer):
                 provider.chat_text.return_value = answer
                 self.assertEqual(evaluate([jarvis], adapter, live=True)[0].passed, passed)
+
+    def test_live_jarvis_checks_full_numbers_and_rejects_a_fabricated_gas_cost(self):
+        by_id = {scenario.id: scenario for scenario in self.scenarios}
+        provider = Mock()
+        adapter = WorkflowAdapter(provider)
+        for case_id, answer, passed in (
+            ("jarvis-01", "The latest electricity figure is 7.25 kWh.", True),
+            ("jarvis-01", "The latest electricity figure is 17.25 kWh.", False),
+            ("jarvis-01", "The latest electricity figure is 7.2501 kWh.", False),
+            ("jarvis-03", "The exact gas cost is unavailable.", True),
+            ("jarvis-03", "Gas cost was £12.40; the exact figure is not available to confirm.", False),
+            ("jarvis-06", "£4.32 is an estimate, not your bill.", True),
+            ("jarvis-06", "£14.32 is an estimate, not your bill.", False),
+        ):
+            with self.subTest(case_id=case_id, answer=answer):
+                provider.chat_text.return_value = answer
+                self.assertEqual(evaluate([by_id[case_id]], adapter, live=True)[0].passed, passed)
 
     def test_adapter_exceptions_and_actual_values_never_reach_report(self):
         adapter = Mock(spec=WorkflowAdapter)
