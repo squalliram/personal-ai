@@ -54,6 +54,7 @@ nonzero. A missing destination is `no-backup` for `status`.
 | Source path | Data and journal convention |
 | --- | --- |
 | `data/command_centre.sqlite3` | Command Centre audit log, normal SQLite journal defaults; includes any Telegram update-deduplication table present. |
+| `data/career.sqlite3` | Private Career briefings, pipeline and history, shelf, proposals and portfolio progress. |
 | `data/daily_briefing.sqlite3` | Briefing execution history, normal SQLite journal defaults. |
 | `data/octopus_energy.sqlite3` | Meter, tariff, consumption, cost and sync history; the writer enables WAL. |
 | `data/octopus_energy_live.sqlite3` | Optional legacy alternate named in the Command Centre operations/architecture; validated against the same energy schema floor if present. |
@@ -67,7 +68,8 @@ under its separate app root. On that installation, an authorized operator can
 specify `--hosted-app-root /absolute/path/to/command-centre-app` and point
 `--source-root` at the data-holding checkout. The hosted audit substitutes for
 the local audit source and still appears as `data/command_centre.sqlite3` in the
-snapshot. The remaining paths are unchanged.
+snapshot. Career is read from that same app root's `data/career.sqlite3`; without a hosted root it defaults to
+`~/.local/share/personal-ai/career.sqlite3`. If Command Centre uses `COMMAND_CENTRE_CAREER_DB` or a different audit data directory, pass the effective Career file with `--career-db /absolute/path/to/career.sqlite3`. Pass the same source options to later verification commands when using the default backup destination. The agent reports Career as missing if the selected file does not exist; check this before relying on a snapshot to recover Career data. All other paths are unchanged.
 
 There is no recursive collection of arbitrary files. The agent excludes
 `.env`, credentials, tokens and configuration files, all SQLite sidecars,

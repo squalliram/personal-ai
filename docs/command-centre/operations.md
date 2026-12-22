@@ -154,6 +154,18 @@ if [ ! -f "$audit_db" ] && { [ -n "$audit_override" ] || [ -n "$mortgage_db" ]; 
   printf 'The selected audit database does not exist.\n' >&2
   exit 1
 fi
+career_override=${CAREER_DB_FOR_BACKUP:-${COMMAND_CENTRE_CAREER_DB:-}}
+case "$audit_db" in
+  "$checkout_path"/*) career_default="$HOME/.local/share/personal-ai/career.sqlite3" ;;
+  *) career_default="${audit_db%/*}/career.sqlite3" ;;
+esac
+career_db=$(backup_source_path "${career_override:-$career_default}") || exit 1
+if [ -f "$career_db" ]; then
+  (cd "$backup_dir" && sqlite3 -readonly "$career_db" ".backup career.sqlite3") || exit 1
+elif [ -n "$career_override" ]; then
+  printf 'The selected Career database does not exist.\n' >&2
+  exit 1
+fi
 pair_stage=
 if [ -n "$mortgage_db" ]; then
   pair_stage=$(mktemp -d "$backup_dir/.mortgage-pair.XXXXXXXX") || exit 1
@@ -183,7 +195,7 @@ Run the fallback from each checkout that holds data you need. It does not
 automatically verify its copies or retain history. Before transferring the
 backup, run `sqlite3 -readonly /path/to/copied.sqlite3 'PRAGMA integrity_check;'`
 for each database being transferred, including both files in the printed
-`mortgage-pair.*` directory if this run included Mortgage. Require
+`mortgage-pair.*` directory if this run included Mortgage and `career.sqlite3` if Career has been initialized. For a custom Career source, supply `CAREER_DB_FOR_BACKUP` or `COMMAND_CENTRE_CAREER_DB`; ensure the resulting backup contains `career.sqlite3`. Require
 exactly `ok` from each check; if any check fails, do not replace an existing
 off-machine copy with that backup.
 

@@ -98,9 +98,12 @@
     return { ok: response.ok, status: response.status, data };
   }
 
-  function showLogin(message) {
+  function showLogin(message, broadcast = true) {
+    if (broadcast && (session || message === "")) careerSessionChannel?.postMessage("session-ended");
     session = null; csrf = null;
+    setCareerReloadView(false);
     clearCareerOffline();
+    careerDrafts.clear();
     signInCount += 1;
     holdFailures.clear();
     sessionsNotice = "";
@@ -126,6 +129,7 @@
   }
 
   function showApp(info) {
+    setCareerReloadView(false);
     session = info; csrf = info.csrf_token;
     $("login-view").hidden = true;
     $("app-view").hidden = false;
@@ -460,6 +464,10 @@
   const LOGOUT_DEADLINE_MS = 10000;
   let pendingLogout = Promise.resolve();
   async function logout() {
+    if (careerReloadView) {
+      showLogin("Offline copy cleared. Reconnect to sign out of your server session.");
+      return;
+    }
     const button = $("logout");
     if (button.disabled) return;
     button.disabled = true;
@@ -2867,27 +2875,89 @@
   const CAREER_PROPOSAL = { problem: "Problem", value: "Value", scope: "Scope", acceptance_criteria: "Acceptance criteria",
     dependencies: "Dependencies", effort: "Effort", tests: "Tests" };
   const CAREER_OFFLINE_MS = 30 * 60 * 1000;
+  const CAREER_SNAPSHOT_KEY = "jarvis.career.offline";
   let careerOffline = null;
   let careerOfflineTimer = null;
   let careerShowingOffline = false;
+  let careerSessionChannel = null;
+  let careerReloadView = false;
+  const careerDrafts = new Map();
+
+  function watchCareerSessionEnd() {
+    if (typeof BroadcastChannel === "undefined") return;
+    careerSessionChannel = new BroadcastChannel(`jarvis.career.session:${location.pathname}`);
+    careerSessionChannel.addEventListener("message", (event) => {
+      if (event.data === "session-ended") showLogin("Your session has ended. Sign in again.", false);
+    });
+  }
 
   function clearCareerOffline() {
     clearTimeout(careerOfflineTimer);
     careerOffline = null;
     careerShowingOffline = false;
     sectionViews.delete("career");
+    try { sessionStorage.removeItem(CAREER_SNAPSHOT_KEY); } catch { /* Storage may be disabled. */ }
+  }
+
+  function expireCareerOffline() {
+    const visible = careerShowingOffline && location.hash === "#career";
+    clearCareerOffline();
+    if (careerReloadView) showLogin(LOGIN_ERRORS.network_error);
+    else if (visible) {
+      $("view").replaceChildren();
+      render();
+    }
+  }
+
+  function setCareerOffline(snapshot) {
+    careerOffline = snapshot;
+    careerOfflineTimer = setTimeout(expireCareerOffline, snapshot.until - Date.now());
   }
 
   function cacheCareerOffline(data) {
     clearCareerOffline();
-    const remaining = Math.min(CAREER_OFFLINE_MS, Date.parse(data.expires_at) - Date.now());
-    if (!(remaining > 0)) return;
-    careerOffline = { briefings: data.briefings, shelf: data.shelf, saved: new Date().toISOString(), until: Date.now() + remaining };
-    careerOfflineTimer = setTimeout(() => {
-      const visible = careerShowingOffline && location.hash === "#career";
-      clearCareerOffline();
-      if (visible) render();
-    }, remaining);
+    const until = Math.min(Date.now() + CAREER_OFFLINE_MS, Date.parse(data.expires_at));
+    if (!(until > Date.now())) return;
+    const snapshot = { briefings: data.briefings, shelf: data.shelf, saved: new Date().toISOString(), until };
+    setCareerOffline(snapshot);
+    try {
+      sessionStorage.setItem(CAREER_SNAPSHOT_KEY, JSON.stringify(snapshot));
+      navigator.serviceWorker?.register("career-offline.js").catch(() => {});
+    } catch { /* The in-memory copy is still available. */ }
+  }
+
+  function loadCareerOffline() {
+    try {
+      const snapshot = JSON.parse(sessionStorage.getItem(CAREER_SNAPSHOT_KEY));
+      if (snapshot && snapshot.until > Date.now() && snapshot.until <= Date.now() + CAREER_OFFLINE_MS
+          && Array.isArray(snapshot.briefings) && Array.isArray(snapshot.shelf)) return snapshot;
+    } catch { /* Treat unavailable storage as an empty snapshot. */ }
+    return null;
+  }
+
+  function setCareerReloadView(active) {
+    careerReloadView = active;
+    for (const id of ["nav", "menu-toggle", "permission-badge"]) $(id).hidden = active;
+    $("logout").textContent = active ? "Clear offline copy" : "Sign out";
+    if (!active) return;
+    $("login-view").hidden = true;
+    $("app-view").hidden = false;
+    $("view-title").textContent = "Career";
+    $("view").replaceChildren(careerContent(careerOffline, false, true));
+  }
+
+  async function restoreSession() {
+    const owner = signInCount;
+    const result = await api("api/v1/session");
+    if (owner !== signInCount) return;
+    if (result.ok) showApp(result.data);
+    else if (result.status === 0 && location.hash === "#career") {
+      const snapshot = loadCareerOffline();
+      if (!snapshot) { showLogin(LOGIN_ERRORS.network_error); return; }
+      clearTimeout(careerOfflineTimer);
+      setCareerOffline(snapshot);
+      setCareerReloadView(true);
+    } else showLogin(result.status === 0 ? LOGIN_ERRORS.network_error : "", result.status === 401);
   }
 
   function careerLink(url, title) {
@@ -2904,7 +2974,7 @@
 
   function careerRole(row, history = false) {
     const facts = [["Employer", row.employer], ["Role type", CAREER_ROLE[row.role_type]],
-      ["Fit score", row.fit_score == null ? null : `${row.fit_score}/100`], ["Location", row.location],
+      ["Fit score", row.fit_score == null ? null : `${row.fit_score}/100 · Estimated`], ["Location", row.location],
       ["Work pattern", row.work_pattern], ["Work eligibility", row.work_eligibility],
       ["Last verified", row.last_verified_at ? when(row.last_verified_at) : null]];
     const compensation = [["Base", "base"], ["OTE", "ote"], ["Variable", "variable"], ["Equity", "equity"],
@@ -2913,13 +2983,14 @@
       el("p", { class: "career-state" }, CAREER_VACANCY[row.vacancy] || "Unknown"),
       keyValues(facts.map(([label, value]) => [label, value ?? "Unknown"])),
       el("details", {}, el("summary", {}, "Compensation"),
-        keyValues(compensation.map(([label, key]) => [label, row.compensation[key] ?? "Unknown"]))),
+        keyValues(compensation.map(([label, key]) => [label, row.compensation[key] == null ? "Unknown"
+          : key === "currency" || key === "basis" ? row.compensation[key] : `${row.compensation[key]} · Measured as listed`]))),
       history && el("details", {}, el("summary", {}, "Vacancy status history"),
         careerList(row.status_history.map((entry) => `${CAREER_VACANCY[entry.status]} · recorded ${when(entry.recorded_at)}`))));
   }
 
   function careerEdition(edition) {
-    return el("article", { class: "career-edition" }, el("p", { class: "career-kicker" }, `Week of ${formatLondonDate(edition.week)} · 3–5 min read`),
+    return el("article", { class: "career-edition" }, el("p", { class: "career-kicker" }, `Week of ${formatLondonDate(edition.week)} · 3–5 min read (estimated)`),
       card("Top watch", el("p", { class: "career-lead" }, edition.top_watch.development), el("p", {}, edition.top_watch.why),
         el("p", {}, el("strong", {}, "Suggested action: "), edition.top_watch.action)),
       card("Weekly snapshot", careerList(edition.snapshot)),
@@ -2940,7 +3011,7 @@
     return select;
   }
 
-  async function careerSave(action, body, control, notice, restore) {
+  async function careerSave(action, body, control, notice, restore, saved) {
     const owner = signInCount;
     control.disabled = true;
     notice.textContent = "Saving…";
@@ -2949,7 +3020,10 @@
       if (!session || owner !== signInCount) return;
       if (result.status === 401) { showLogin("Your session has ended. Sign in again."); return; }
       if (result.ok) {
-        if (location.hash === "#career") await render({ notice: "Career record saved." });
+        saved?.();
+        const message = result.data?.audit_recorded === false
+          ? "Career record saved, but its audit entry could not be recorded." : "Career record saved.";
+        if (location.hash === "#career") await render({ notice: message });
       } else {
         if (restore) restore();
         const field = result.data?.field;
@@ -2961,10 +3035,16 @@
   }
 
   function careerForm(title, action, fields, prepare = (values) => values) {
+    const draft = careerDrafts.get(title) || {};
     const controls = fields.map(([key, label, type, optional]) => {
       const control = el(type === "textarea" ? "textarea" : "input", {
         name: key, ...(type === "textarea" ? { rows: "3", maxlength: action ? "21000" : "196608" } : { type }),
         ...(!optional ? { required: "" } : {}),
+      });
+      control.value = draft[key] || "";
+      control.addEventListener("input", () => {
+        const current = careerDrafts.get(title) || {};
+        careerDrafts.set(title, { ...current, [key]: control.value });
       });
       return [key, control, el("label", {}, label, control)];
     });
@@ -2975,7 +3055,10 @@
       event.preventDefault();
       try {
         const input = prepare(Object.fromEntries(controls.map(([key, control]) => [key, control.value.trim()])));
-        careerSave(action || input.action, action ? input : input.body, button, notice);
+        const submitted = careerDrafts.get(title);
+        careerSave(action || input.action, action ? input : input.body, button, notice, null, () => {
+          if (careerDrafts.get(title) === submitted) careerDrafts.delete(title);
+        });
       } catch {
         notice.textContent = "Enter valid JSON matching the Career intake contract.";
       }
@@ -3007,7 +3090,8 @@
       muted("Approval is local. Ready for Devin requires a verified repository label and issue trigger; no proposals are sent automatically."),
       proposals.length ? proposals.map((proposal) => {
         const approve = el("button", { type: "button" }, "Approve proposal");
-        approve.addEventListener("click", () => careerSave("proposal-approval", { id: proposal.id }, approve, notice));
+        approve.addEventListener("click", () =>
+          careerSave("proposal-approval", { id: proposal.id, revision: proposal.revision }, approve, notice));
         return el("details", {}, el("summary", {}, `${proposal.approved_at ? "Approved · awaiting verified pickup" : "Proposed"} — ${proposal.problem}`),
           keyValues(Object.entries(CAREER_PROPOSAL).map(([key, label]) => [label, proposal[key]])),
           el("h3", {}, "Evidence"), careerList(proposal.evidence_links.map((url) => careerLink(url, url))),
@@ -3075,7 +3159,7 @@
     if (!session || owner !== signInCount || request !== renderCount) return;
     if (result.status === 401) { showLogin("Your session has ended. Sign in again."); return; }
     if (result.ok && Array.isArray(result.data?.briefings)) {
-      cacheCareerOffline(result.data);
+      if (!$("logout")?.disabled) cacheCareerOffline(result.data);
       view.append(careerContent(result.data, ["recommend", "execute"].includes(session.permission), false));
     } else if (result.status === 0 && careerOffline && Date.now() < careerOffline.until) {
       careerShowingOffline = true;
@@ -3147,6 +3231,7 @@
   }
 
   async function boot() {
+    watchCareerSessionEnd();
     $("nav-list").append(...SECTIONS.map(([id, label]) =>
       el("li", {}, el("a", { href: `#${id}`, "data-section": id }, label))));
     $("login-form").addEventListener("submit", login);
@@ -3175,13 +3260,17 @@
     });
     if (typeof ResizeObserver !== "undefined") new ResizeObserver(syncTopbarHeight).observe(document.querySelector(".topbar"));
     else window.addEventListener("resize", syncTopbarHeight);
-    window.addEventListener("hashchange", render);
+    window.addEventListener("hashchange", () => {
+      if (careerReloadView && location.hash !== "#career") showLogin(LOGIN_ERRORS.network_error);
+      else render();
+    });
     for (const event of ["online", "offline"]) {
-      window.addEventListener(event, () => { if (session && location.hash === "#career") render(); });
+      window.addEventListener(event, () => {
+        if (event === "online" && careerReloadView) restoreSession();
+        else if (session && location.hash === "#career") render();
+      });
     }
-    const result = await api("api/v1/session");
-    if (result.ok) showApp(result.data);
-    else showLogin(result.status === 0 ? LOGIN_ERRORS.network_error : "");
+    await restoreSession();
   }
 
   document.addEventListener("DOMContentLoaded", boot);

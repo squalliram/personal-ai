@@ -66,6 +66,7 @@ CAREER_ACTIONS = ("opportunities", "briefings", "shelf", "shelf-status", "propos
 ENERGY_CORE = Path(__file__).resolve().parent.parent / "octopus_energy/dashboard.js"
 STATIC_FILES = {
     "/": ("index.html", "text/html; charset=utf-8"),
+    "/career-offline.js": ("career-offline.js", "text/javascript; charset=utf-8"),
     "/static/energy-core.js": (ENERGY_CORE, "text/javascript; charset=utf-8"),
     "/static/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/static/app.css": ("app.css", "text/css; charset=utf-8"),
@@ -1291,7 +1292,8 @@ class CommandCentreApp:
             self.audit.record("career_write", "success", actor="owner", path=request.path)
         except (OSError, sqlite3.Error) as exc:
             print(f"command-centre career_audit_error {type(exc).__name__}", file=sys.stderr)
-        return 200, {"saved": True}, []
+            return 200, {"saved": True, "audit_recorded": False}, []
+        return 200, {"saved": True, "audit_recorded": True}, []
 
     def family(self, request: Request) -> Result:
         now = self._now()

@@ -19,6 +19,7 @@ class Element {
   addEventListener(name, listener) { this[name] = listener; }
   setAttribute(name, value) { this.attributes[name] = value; }
   get textContent() { return this.children.map((child) => child instanceof Element ? child.textContent : child).join(" "); }
+  set textContent(value) { this.replaceChildren(value); }
   nodes(tag) {
     return [...(this.tag === tag ? [this] : []),
       ...this.children.flatMap((child) => child instanceof Element ? child.nodes(tag) : [])];
@@ -26,13 +27,22 @@ class Element {
 }
 
 test("Career renders editorial editions, unknowns, and a read-only offline snapshot", async () => {
+  let now = Date.parse("2027-06-21T12:00:00Z");
+  class TestDate extends Date {
+    constructor(value = now) { super(value); }
+    static now() { return now; }
+  }
+  let timer, renderCount = 0, listener, received;
+  class TestChannel {
+    addEventListener(_name, callback) { listener = callback; }
+  }
   const role = { title: "Fixture role", employer: "Fixture employer", url: "https://jobs.example/role",
     fit_score: 0, role_type: "hybrid_se_fde", vacancy: "listing_live", compensation: { base: "100–120", currency: "GBP" } };
   const edition = { week: "2027-06-21", top_watch: { development: "Fixture shift", why: "Fixture evidence", action: "Fixture action" },
     snapshot: ["One", "Two", "Three"], opportunities: [role], market_signals: ["Fixture signal"],
     skills: [{ name: "Fixture skill", portfolio_task: "Write the fixture test" }] };
   const data = {
-    expires_at: new Date(Date.now() + 30000).toISOString(),
+    expires_at: new Date(now + 30000).toISOString(),
     briefings: [edition, { ...edition, week: "2027-06-14" }, { ...edition, week: "2027-06-07" }],
     shelf: [
       { title: "<fixture article>", url: "https://reading.example/article", relevance: "Fixture relevance",
@@ -41,8 +51,19 @@ test("Career renders editorial editions, unknowns, and a read-only offline snaps
     ],
     opportunities: [], proposals: [], portfolio: [],
   };
-  const context = vm.createContext({ window: {}, Node: Element, URL, data, clearTimeout, setTimeout: () => 1,
-    document: { createElement: (tag) => new Element(tag), createTextNode: String } });
+  const storage = new Map();
+  const nodes = new Map();
+  const context = vm.createContext({ window: {}, Node: Element, URL, data, Date: TestDate, BroadcastChannel: TestChannel,
+    navigator: { serviceWorker: { register: async () => {} } },
+    sessionStorage: {
+      getItem: (key) => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value),
+      removeItem: (key) => storage.delete(key),
+    },
+    location: { hash: "#career", pathname: "/" },
+    clearTimeout: () => { timer = null; }, setTimeout: (callback, delay) => { timer = {callback, delay}; return 1; },
+    recordRender: () => { renderCount += 1; }, recordSignOut: (...args) => { received = args; },
+    document: { createElement: (tag) => new Element(tag), createTextNode: String,
+      getElementById: (id) => { if (!nodes.has(id)) nodes.set(id, new Element(id)); return nodes.get(id); } } });
   vm.runInContext(script.replace('document.addEventListener("DOMContentLoaded", boot);', `
     session = { permission: "read" };
     let fail = false;
@@ -54,11 +75,23 @@ test("Career renders editorial editions, unknowns, and a read-only offline snaps
       return view;
     };
     globalThis.clearOffline = clearCareerOffline;
+    globalThis.reloadOffline = async () => {
+      session = null; careerOffline = null; fail = true;
+      await restoreSession();
+    };
+    globalThis.resetReload = () => { careerReloadView = false; session = { permission: "read" }; };
+    globalThis.enableEditing = () => { session.permission = "recommend"; };
+    render = recordRender;
+    showLogin = recordSignOut;
+    watchCareerSessionEnd();
   `), context);
   const online = await context.renderCareer(false);
   assert.match(online.textContent, /Fixture shift.*Suggested action:.*Fixture action/);
   assert.match(online.textContent, /Listing live—application unverified.*Hybrid SE\/FDE.*0\/100/);
-  assert.match(online.textContent, /Base 100–120 OTE Unknown Variable Unknown Equity Unknown Currency GBP Basis Unknown/);
+  assert.match(online.textContent, /0\/100 · Estimated/);
+  assert.match(online.textContent, /3–5 min read \(estimated\)/);
+  assert.deepEqual(Object.keys(JSON.parse([...storage.values()][0])).sort(), ["briefings", "saved", "shelf", "until"]);
+  assert.match(online.textContent, /Base 100–120 · Measured as listed OTE Unknown Variable Unknown Equity Unknown Currency GBP Basis Unknown/);
   assert.match(online.textContent, /Weekly archive Week of 14 Jun 2027.*Week of 7 Jun 2027/);
   assert.equal(online.nodes("a").find((a) => a.textContent === "Fixture role").attributes.href, "https://jobs.example/role");
   assert.equal(online.nodes("a").some((a) => a.textContent === "Completed fixture"), false);
@@ -73,8 +106,59 @@ test("Career renders editorial editions, unknowns, and a read-only offline snaps
   filter.change();
   assert.match(offline.textContent, /Completed fixture/);
   assert.doesNotMatch(offline.textContent, /Fixture offline summary/);
+  await context.reloadOffline();
+  assert.match(nodes.get("view").textContent, /Offline copy.*Fixture offline summary/);
+  assert.equal(nodes.get("view").nodes("form").length, 0);
+  context.resetReload();
   context.clearOffline();
   assert.match((await context.renderCareer(true)).textContent, /Career records are unavailable/);
+
+  context.enableEditing();
+  const editable = await context.renderCareer(false);
+  const payload = (view) => view.nodes("textarea").find((field) => field.attributes.name === "payload");
+  payload(editable).value = "unsent fixture";
+  payload(editable).input();
+  assert.equal(payload(await context.renderCareer(true)), undefined);
+  assert.equal(payload(await context.renderCareer(false)).value, "unsent fixture");
+  await context.renderCareer(true);
+  assert.equal(timer.delay, 30000);
+  now += 30000;
+  timer.callback();
+  assert.equal(renderCount, 1);
+  assert.match((await context.renderCareer(true)).textContent, /Career records are unavailable/);
+  listener({ data: "session-ended" });
+  assert.deepEqual(received, ["Your session has ended. Sign in again.", false]);
+});
+
+test("Career worker serves only the public shell when offline", async () => {
+  const worker = fs.readFileSync(path.join(__dirname, "../command_centre/static/career-offline.js"), "utf8");
+  const scope = "https://example.test/command-centre/";
+  const entries = new Map();
+  const handlers = {};
+  let offline = false;
+  const context = vm.createContext({ URL, Request, Response,
+    self: { registration: { scope }, addEventListener: (type, handler) => { handlers[type] = handler; } },
+    caches: { open: async () => ({
+      put: async (request, response) => entries.set(request.url, response), match: async (url) => entries.get(url),
+    }) },
+    fetch: async (request) => {
+      if (offline) throw new Error("offline");
+      assert.equal(request.credentials, "omit");
+      const type = request.url.endsWith(".js") ? "text/javascript" : request.url.endsWith(".css") ? "text/css" : "text/html";
+      return new Response(request.url, { headers: { "Content-Type": type } });
+    } });
+  vm.runInContext(worker, context);
+  let pending;
+  handlers.install({ waitUntil: (promise) => { pending = promise; } });
+  await pending;
+  offline = true;
+  assert.equal(entries.size, 4);
+  handlers.fetch({ request: { url: scope + "?fixture", method: "GET", mode: "navigate" },
+    respondWith: (promise) => { pending = promise; } });
+  assert.equal(await (await pending).text(), scope);
+  for (const [url, method] of [["api/v1/career", "GET"], ["api/v1/session", "GET"], ["", "POST"]]) {
+    handlers.fetch({ request: { url: scope + url, method }, respondWith: () => assert.fail("intercepted non-shell request") });
+  }
 });
 
 async function section(id, payloads) {

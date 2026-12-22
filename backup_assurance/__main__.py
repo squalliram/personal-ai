@@ -14,8 +14,9 @@ def main() -> int:
         "--backup-root", type=Path, help="private destination (default: per-checkout directory in home)"
     )
     parser.add_argument(
-        "--hosted-app-root", type=Path, help="read the hosted audit DB from this app's data/audit.sqlite3"
+        "--hosted-app-root", type=Path, help="read default hosted audit and Career databases from this app's data/"
     )
+    parser.add_argument("--career-db", type=Path, help="explicit private Career database path outside the checkout")
     commands = parser.add_subparsers(dest="command", required=True)
     run = commands.add_parser("run", help="publish a backup only after a successful restore drill")
     run.add_argument("--keep", type=int, default=service.DEFAULT_KEEP, help="retention count (default: %(default)s)")
@@ -27,9 +28,13 @@ def main() -> int:
     commands.add_parser("status", help="read-only JSON status of the latest published backup")
     args = parser.parse_args()
     try:
-        root = args.backup_root or service.default_destination(args.source_root, hosted_app=args.hosted_app_root)
+        root = args.backup_root or service.default_destination(
+            args.source_root, hosted_app=args.hosted_app_root, career_db=args.career_db
+        )
         if args.command == "run":
-            result = service.run(args.source_root, root, keep=args.keep, hosted_app=args.hosted_app_root)
+            result = service.run(
+                args.source_root, root, keep=args.keep, hosted_app=args.hosted_app_root, career_db=args.career_db
+            )
         elif args.command == "verify":
             result = service.verify(root, args.backup_id)
         elif args.command == "restore-drill":

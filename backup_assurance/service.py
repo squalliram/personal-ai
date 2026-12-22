@@ -16,7 +16,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import BinaryIO
 
-from .inventory import AUDIT, DATABASES, DATED_REPORT_DIRS, FIXED_REPORTS, HOSTED_AUDIT, is_report
+from .inventory import AUDIT, CAREER, DATABASES, DATED_REPORT_DIRS, FIXED_REPORTS, HOSTED_AUDIT, is_report
 
 MANIFEST = Path("manifest.json")
 REPORT = Path("backup-report.md")
@@ -299,11 +299,13 @@ def _lock(root: Path, *, exclusive: bool = False, create: bool = False) -> Itera
         os.close(fd)
 
 
-def default_destination(source: Path, *, hosted_app: Path | None = None) -> Path:
+def default_destination(source: Path, *, hosted_app: Path | None = None, career_db: Path | None = None) -> Path:
     source = _absolute(source)
     identity = os.fsencode(source)
     if hosted_app is not None:
         identity += b"\0" + os.fsencode(_absolute(hosted_app))
+    if career_db is not None:
+        identity += b"\0career\0" + os.fsencode(_absolute(career_db))
     checkout_id = hashlib.sha256(identity).hexdigest()[:16]
     return Path.home() / "personal-ai-backups" / f"{source.name}-{checkout_id}"
 
@@ -331,11 +333,22 @@ def _prune(root: Path, backup_id: str, files: dict[Path, str], keep: int) -> Non
             _sync_directory(root)
 
 
-def run(source: Path, root: Path, *, keep: int = DEFAULT_KEEP, hosted_app: Path | None = None) -> dict:
+def run(
+    source: Path, root: Path, *, keep: int = DEFAULT_KEEP, hosted_app: Path | None = None, career_db: Path | None = None
+) -> dict:
     if keep < 1:
         raise BackupError("Retention must keep at least one backup")
     source, root = _absolute(source), _absolute(root)
     hosted_app = _absolute(hosted_app) if hosted_app is not None else None
+    career_source = (
+        _absolute(career_db)
+        if career_db is not None
+        else (
+            hosted_app / CAREER if hosted_app is not None else Path.home() / ".local/share/personal-ai/career.sqlite3"
+        )
+    )
+    if career_source.is_relative_to(source) or career_source.is_relative_to(root):
+        raise BackupError("Career database must be outside the checkout and backup destination")
     for origin in (source,) if hosted_app is None else (source, hosted_app):
         _directory(origin)
         if root.is_relative_to(origin) or origin.is_relative_to(root):
@@ -351,10 +364,18 @@ def run(source: Path, root: Path, *, keep: int = DEFAULT_KEEP, hosted_app: Path 
             files = {}
             for relative in DATABASES:
                 original = (
-                    hosted_app / HOSTED_AUDIT if relative == AUDIT and hosted_app is not None else source / relative
+                    career_source
+                    if relative == CAREER
+                    else hosted_app / HOSTED_AUDIT
+                    if relative == AUDIT and hosted_app is not None
+                    else source / relative
                 )
                 try:
-                    _file_info(original)
+                    if relative == CAREER:
+                        with _reader(original) as stream:
+                            _check_file(os.fstat(stream.fileno()), original.name, private=True)
+                    else:
+                        _file_info(original)
                 except FileNotFoundError:
                     continue
                 _backup_database(original, stage / relative)

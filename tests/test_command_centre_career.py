@@ -3,8 +3,9 @@ import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
+from unittest.mock import patch
 
-from command_centre_fixtures import HOST, Client, make_settings
+from command_centre_fixtures import HOST, Client, Clock, make_settings
 
 from command_centre.app import CommandCentreApp
 from command_centre.career import COMPENSATION, database_path
@@ -36,11 +37,14 @@ class CareerTests(unittest.TestCase):
         self.root = Path(temp.name) / "checkout"
         self.root.mkdir()
         self.path = Path(temp.name) / "private" / "career.sqlite3"
+        self.clock = Clock(1_799_052_000)
         self.settings = make_settings(self.root, career_db=self.path)
         self.client = self.new_client()
 
     def new_client(self, settings=None, *, login=True):
-        client = Client(CommandCentreApp(settings or self.settings, allowed_hosts=(HOST,)))
+        client = Client(
+            CommandCentreApp(settings or self.settings, allowed_hosts=(HOST,), clock=self.clock, monotonic=self.clock)
+        )
         if login:
             self.assertEqual(client.login().status, 200)
         return client
@@ -81,6 +85,21 @@ class CareerTests(unittest.TestCase):
         self.assertFalse((self.root / "career.sqlite3").exists())
         self.path.chmod(0o644)
         self.assertEqual(self.client.request("GET", BASE).status, 503)
+
+    def test_interrupted_schema_initialization_is_empty_and_a_later_write_recovers(self):
+        with patch("command_centre.career.SCHEMA", "CREATE TABLE interrupted (id INTEGER); INVALID;"):
+            self.write("opportunities", [role()], 503)
+        self.assertTrue(self.path.exists())
+        self.assertEqual(self.read()["opportunities"], [])
+        self.assertEqual(len(self.read()["shelf"]), 9)
+        self.write("opportunities", [role()])
+        self.assertEqual(len(self.read()["opportunities"]), 1)
+
+    def test_saved_record_reports_an_audit_failure_without_exposing_data(self):
+        with patch.object(self.client.app.audit, "record", side_effect=OSError("private details")):
+            response = self.write("opportunities", [role()])
+        self.assertEqual(response, {"saved": True, "audit_recorded": False})
+        self.assertEqual(len(self.read()["opportunities"]), 1)
 
     def test_dedupe_requisition_then_canonical_employer_url_and_status_history(self):
         self.write("opportunities", [role(url=URL + "/?utm_source=sample&job=1#section")])
@@ -207,9 +226,17 @@ class CareerTests(unittest.TestCase):
         self.write("proposals", proposal)
         [draft] = self.read()["proposals"]
         self.assertIsNone(draft["approved_at"])
-        self.write("proposal-approval", {"id": draft["id"]})
+        approval = {"id": draft["id"], "revision": draft["revision"]}
+        self.write("proposal-approval", approval)
         [approved] = self.read()["proposals"]
         self.assertIsNotNone(approved["approved_at"])
         self.assertNotIn("ready", approved)
-        self.write("proposal-approval", {"id": draft["id"]})
+        self.clock.now += 1
+        self.write("proposal-approval", approval)
         self.assertEqual(self.read()["proposals"], [approved])
+        self.path.unlink()
+        self.write("proposals", {**proposal, "problem": "Replacement proposal"})
+        [replacement] = self.read()["proposals"]
+        self.assertEqual(replacement["id"], draft["id"])
+        self.write("proposal-approval", approval, 409)
+        self.assertIsNone(self.read()["proposals"][0]["approved_at"])

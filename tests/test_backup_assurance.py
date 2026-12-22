@@ -16,8 +16,9 @@ from unittest.mock import patch
 
 from backup_assurance import service
 from backup_assurance.__main__ import main
-from backup_assurance.inventory import AUDIT, DATABASES, HOSTED_AUDIT
+from backup_assurance.inventory import AUDIT, CAREER, DATABASES, HOSTED_AUDIT
 from command_centre.audit import SCHEMA as AUDIT_SCHEMA
+from command_centre.career import SCHEMA as CAREER_SCHEMA
 
 PROJECT = Path(__file__).resolve().parents[1]
 BRIEFING = Path("data/daily_briefing.sqlite3")
@@ -32,6 +33,9 @@ class BackupAssuranceTests(unittest.TestCase):
         self.source = self.workspace / "source"
         self.source.mkdir()
         self.destination = self.workspace / "backups"
+        home = patch("backup_assurance.service.Path.home", return_value=self.workspace / "home")
+        home.start()
+        self.addCleanup(home.stop)
 
     def seed(self, relative=AUDIT, schema=AUDIT_SCHEMA, *, source=None):
         path = (source or self.source) / relative
@@ -58,6 +62,10 @@ class BackupAssuranceTests(unittest.TestCase):
         for database in DATABASES:
             if database == AUDIT:
                 self.seed()
+            elif database == CAREER:
+                self.seed(Path(".local/share/personal-ai/career.sqlite3"), CAREER_SCHEMA, source=Path.home()).chmod(
+                    0o600
+                )
             else:
                 schema_path = "schema.sql"
                 if "energy" in database.name:
@@ -104,6 +112,21 @@ class BackupAssuranceTests(unittest.TestCase):
         self.assertTrue((snapshot / AUDIT).is_file())
         self.assertFalse((snapshot / HOSTED_AUDIT).exists())
         self.assertFalse((self.source / AUDIT).exists())
+
+    def test_recovery_drill_covers_hosted_and_explicit_private_career_databases(self):
+        hosted = self.workspace / "hosted"
+        career = self.seed(CAREER, CAREER_SCHEMA, source=hosted)
+        career.chmod(0o600)
+        with closing(sqlite3.connect(career)) as conn, conn:
+            conn.execute("INSERT INTO portfolio VALUES ('api', 'done')")
+        snapshot = self.run_backup(hosted_app=hosted)
+        self.assertIn(CAREER.as_posix(), service.restore_drill(self.destination)["databases"])
+        with closing(sqlite3.connect(snapshot / CAREER)) as conn:
+            self.assertEqual(conn.execute("SELECT * FROM portfolio").fetchall(), [("api", "done")])
+        custom = career.with_name("career override.sqlite3")
+        career.rename(custom)
+        snapshot = self.run_backup(hosted_app=hosted, career_db=custom)
+        self.assertIn(CAREER.as_posix(), service.verify(self.destination, snapshot.name)["databases"])
 
     def test_online_wal_backup_contains_uncheckpointed_commit(self):
         source = self.seed()

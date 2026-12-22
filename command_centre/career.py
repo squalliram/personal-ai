@@ -8,6 +8,7 @@ import re
 import sqlite3
 from contextlib import closing, contextmanager
 from datetime import date, datetime, timezone
+from hashlib import sha256
 from pathlib import Path
 from urllib.parse import parse_qsl, quote_from_bytes, unquote_to_bytes, urlencode, urlsplit, urlunsplit
 
@@ -221,6 +222,10 @@ def _json(value):
     return json.dumps(value, allow_nan=False, sort_keys=True)
 
 
+def _proposal_revision(record):
+    return sha256(record.encode()).hexdigest()
+
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS opportunities (
     id INTEGER PRIMARY KEY, employer TEXT NOT NULL, requisition TEXT, record TEXT NOT NULL,
@@ -238,6 +243,9 @@ CREATE TABLE IF NOT EXISTS shelf (url TEXT PRIMARY KEY, record TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS proposals (id INTEGER PRIMARY KEY, record TEXT NOT NULL UNIQUE, approved_at TEXT);
 CREATE TABLE IF NOT EXISTS portfolio (task TEXT PRIMARY KEY, status TEXT NOT NULL);
 """
+TABLES = frozenset(
+    ("opportunities", "opportunity_urls", "vacancy_history", "briefings", "shelf", "proposals", "portfolio")
+)
 
 
 class CareerStore:
@@ -257,9 +265,8 @@ class CareerStore:
         if self.path.stat().st_mode & 0o077:
             raise OSError("Career storage has non-private permissions")
         with closing(self._connect()) as conn, conn:
-            conn.executescript(SCHEMA)
             conn.execute("PRAGMA foreign_keys=ON")
-            conn.execute("BEGIN IMMEDIATE")
+            conn.executescript("BEGIN IMMEDIATE;\n" + SCHEMA)
             yield conn
 
     @staticmethod
@@ -325,9 +332,11 @@ class CareerStore:
         elif action == "proposals":
             entry = _proposal(value)
         elif action == "proposal-approval":
-            ident = _object(value, ("id",))["id"]
+            value = _object(value, ("id", "revision"))
+            ident = value["id"]
             if type(ident) is not int or not 0 < ident <= 2**63 - 1:
                 raise Invalid("id")
+            revision = _text(value["revision"], "revision", limit=64)
         elif action == "portfolio":
             value = _object(value, ("task", "status"))
             task = _choice(value["task"], tuple(PORTFOLIO), "task")
@@ -373,10 +382,12 @@ class CareerStore:
             elif action == "proposals":
                 conn.execute("INSERT OR IGNORE INTO proposals(record) VALUES (?)", (_json(entry),))
             elif action == "proposal-approval":
-                if not conn.execute(
-                    "UPDATE proposals SET approved_at=COALESCE(approved_at,?) WHERE id=?", (now, ident)
-                ).rowcount:
+                record = conn.execute("SELECT record FROM proposals WHERE id=?", (ident,)).fetchone()
+                if not record:
                     raise NotFound("proposal")
+                if revision != _proposal_revision(record[0]):
+                    raise Conflict("proposal_revision")
+                conn.execute("UPDATE proposals SET approved_at=COALESCE(approved_at,?) WHERE id=?", (now, ident))
             elif action == "portfolio":
                 conn.execute("REPLACE INTO portfolio VALUES (?,?)", (task, state))
 
@@ -388,6 +399,9 @@ class CareerStore:
                 raise OSError("Career storage has non-private permissions")
             with closing(sqlite3.connect(self.path.as_uri() + "?mode=ro", uri=True)) as conn:
                 conn.execute("BEGIN")
+                tables = {name for (name,) in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+                if not TABLES <= tables:
+                    return self._view(result, shelf, progress)
                 history = {}
                 for ident, status, recorded, verified in conn.execute(
                     "SELECT opportunity_id,status,recorded_at,verified_at FROM vacancy_history ORDER BY id DESC"
@@ -409,12 +423,16 @@ class CareerStore:
                     }
                 )
                 result["proposals"] = [
-                    {**json.loads(record), "id": ident, "approved_at": approved}
+                    {**json.loads(record), "id": ident, "approved_at": approved, "revision": _proposal_revision(record)}
                     for ident, record, approved in conn.execute(
                         "SELECT id,record,approved_at FROM proposals ORDER BY id DESC"
                     )
                 ]
                 progress.update(conn.execute("SELECT task,status FROM portfolio"))
+        return self._view(result, shelf, progress)
+
+    @staticmethod
+    def _view(result, shelf, progress):
         return {
             **result,
             "shelf": list(shelf.values()),

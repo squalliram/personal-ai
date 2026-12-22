@@ -15,9 +15,19 @@ ENERGY_SCHEMA = {
 
 AUDIT = Path("data/command_centre.sqlite3")
 HOSTED_AUDIT = Path("data/audit.sqlite3")
+CAREER = Path("data/career.sqlite3")
 
 DATABASES = {
     AUDIT: {"audit_log": {"id", "at", "actor", "action", "outcome", "detail"}},
+    CAREER: {
+        "opportunities": {"id", "employer", "requisition", "record"},
+        "opportunity_urls": {"url", "opportunity_id"},
+        "vacancy_history": {"id", "opportunity_id", "status", "recorded_at", "verified_at"},
+        "briefings": {"week", "record", "intake"},
+        "shelf": {"url", "record"},
+        "proposals": {"id", "record", "approved_at"},
+        "portfolio": {"task", "status"},
+    },
     Path("data/daily_briefing.sqlite3"): {
         "execution_history": {
             "id",
