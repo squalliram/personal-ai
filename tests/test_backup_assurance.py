@@ -215,6 +215,18 @@ class BackupAssuranceTests(unittest.TestCase):
         with self.assertRaises(sqlite3.DatabaseError):
             service.verify(self.destination)
 
+    def test_deeply_nested_manifest_fails_verification(self):
+        self.seed()
+        snapshot = self.run_backup()
+        depth = sys.getrecursionlimit() * 2
+        (snapshot / service.MANIFEST).write_text('{"sha256":' + "[" * depth + "0" + "]" * depth + "}")
+
+        with self.assertRaisesRegex(service.BackupError, "Invalid backup manifest"):
+            service.verify(self.destination)
+        status = service.status(self.destination)
+        self.assertEqual(status["state"], "verification-failed")
+        self.assertEqual(status["backup_id"], snapshot.name)
+
     def test_private_permissions_required(self):
         self.seed()
         self.destination.mkdir(mode=0o755)
@@ -394,6 +406,18 @@ class BackupAssuranceTests(unittest.TestCase):
         self.assertEqual(set(self.destination.iterdir()), {first, second, stray})
         third = self.run_backup(keep=2)
         self.assertEqual(set(self.destination.iterdir()), {second, third, stray})
+
+    def test_retention_does_not_count_corrupt_snapshots(self):
+        self.seed()
+        self.set_backup_times(0, 1, 2)
+        older = self.run_backup(keep=2)
+        corrupt = self.run_backup(keep=2)
+        (corrupt / service.REPORT).write_text("damaged")
+
+        current = self.run_backup(keep=2)
+
+        self.assertEqual(set(self.destination.iterdir()), {older, corrupt, current})
+        self.assertEqual(service.verify(self.destination, older.name)["state"], "verified")
 
     def test_retention_failure_returns_published_id_and_hides_partial_deletion(self):
         self.seed()

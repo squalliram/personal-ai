@@ -90,9 +90,10 @@ them to public CI.
 ## Retention and limits
 
 `run --keep N` defaults to seven (minimum one). Pruning starts only after a
-newer snapshot passed the drill and was published. Snapshots beyond the
-retention target are preserved if their database coverage isn't included in
-the new snapshot, or if they don't have a recognized, safely readable layout.
+newer snapshot passed the drill and was published. Older snapshots are
+re-verified before counting toward the target; snapshots that fail verification
+are left in place and do not count. Verified snapshots beyond the target are
+preserved if their database coverage isn't included in the new snapshot.
 Dated reports are retained with their snapshot, not archived indefinitely.
 Retention does not manage off-machine copies or old manual backups. If pruning
 fails after publication, `run` still prints the verified backup ID and includes

@@ -309,19 +309,17 @@ def default_destination(source: Path, *, hosted_app: Path | None = None) -> Path
 
 
 def _prune(root: Path, backup_id: str, files: dict[Path, str], keep: int) -> None:
-    remaining = keep
+    remaining = keep - 1
     for older in _snapshot_ids(root):
+        if older >= backup_id:
+            continue
         try:
             previous = _load_manifest(root / older, older)
-            for path in previous:
-                with _reader(root / older / path, private=True):
-                    pass
-        except (BackupError, OSError, ValueError):
+            _verify_files(root / older, previous)
+        except (BackupError, OSError, ValueError, sqlite3.Error):
             continue
         if remaining:
             remaining -= 1
-            continue
-        if older >= backup_id:
             continue
         if (DATABASES.keys() & previous.keys()) <= files.keys():
             retired = root / f".retired-{older}"
