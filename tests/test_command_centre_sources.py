@@ -327,8 +327,13 @@ class ModuleTests(SourceTestCase):
         )
         states = {m["id"]: m["state"] for m in modules}
         self.assertEqual(states["family"], "partial")
-        for missing in ("career", "finance", "health"):
+        self.assertEqual(states["health"], "partial")
+        for missing in ("career", "finance"):
             self.assertEqual(states[missing], "not_implemented")
+        summaries = {m["id"]: m["summary"] for m in modules}
+        self.assertIn("upcoming family commitments", summaries["family"])
+        self.assertIn("Read-only badminton dashboard", summaries["health"])
+        self.assertIn("offline evaluation reports", summaries["agents"])
 
 
 class AgentTests(SourceTestCase):

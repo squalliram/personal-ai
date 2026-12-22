@@ -57,6 +57,8 @@
     const date = new Date(value);
     return Number.isNaN(date.getTime()) ? String(value) : londonTime.format(date);
   }
+  const londonDate = new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/London", dateStyle: "medium" });
+  const formatLondonDate = (value) => (Number.isNaN(Date.parse(value)) ? String(value) : londonDate.format(new Date(value)));
   const money = (v) => (typeof v === "number" ? `£${v.toFixed(2)}` : "Unavailable");
   const kwh = (v) => (typeof v === "number" ? `${v.toFixed(2)} kWh` : "Unavailable");
   const status = (s) => el("span", { class: `status status-${s}` }, STATUS_LABELS[s] || s || "Unknown");
@@ -1381,8 +1383,6 @@
   const sumOf = (rows, key) => (rows.length && rows.every((row) => typeof row[key] === "number")
     ? rows.reduce((total, row) => total + row[key], 0) : null);
   const dayNumber = (iso) => Date.parse(`${iso}T00:00:00Z`) / 86400000;
-  const londonDate = new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/London", dateStyle: "medium" });
-  const fuelSince = (value) => (Number.isNaN(Date.parse(value)) ? String(value) : londonDate.format(new Date(value)));
   const londonToday = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London" }).format(new Date());
 
   function fuelStat(label, value, ...notes) {
@@ -1435,7 +1435,7 @@
       el("header", { class: "fuel-head" }, el("h2", {}, name),
         el("p", { class: "fuel-tariff" }, tariff
           ? [el("span", { class: "muted" }, "Tariff "), el("strong", {}, tariff.tariff_code || "Unavailable"),
-            el("span", { class: "muted" }, tariff.valid_from ? ` · since ${fuelSince(tariff.valid_from)}` : "")]
+            el("span", { class: "muted" }, tariff.valid_from ? ` · since ${formatLondonDate(tariff.valid_from)}` : "")]
           : el("span", { class: "muted" }, "No tariff stored"))),
       el("dl", { class: "fuel-stats" },
         fuelStat("Total, all stored days", fuelKwh(total?.consumption_kwh ?? null), fuelMoney(total?.total_cost_gbp ?? null), period),
@@ -1678,8 +1678,86 @@
       table([["Source", (r) => r.id.replace(/_/g, " ")], ["Status", (r) => status(r.status)]], module.sources, "No data sources.")));
   }
 
+  function moduleList(items, row, empty) {
+    return items.length
+      ? el("ul", { class: "module-list", role: "list" }, items.map((item) => el("li", {}, ...row(item))))
+      : muted(empty);
+  }
+
+  function commitmentTime({ starts_at: start, ends_at: end }) {
+    if (start.includes("T")) return `${when(start)} to ${when(end)}`;
+    const last = new Date(Date.parse(end) - 86400000).toISOString().slice(0, 10);
+    return `${formatLondonDate(start)}${start === last ? "" : ` to ${formatLondonDate(last)}`} · All day`;
+  }
+
+  async function family(view) {
+    const data = await load("api/v1/family");
+    if (!data) return;
+    if (data.state !== "available") {
+      view.append(card("Family Logistics", muted(data.state === "not_configured"
+        ? "No local family database has been set up yet." : "Family logistics data is unavailable right now.")));
+      return;
+    }
+    view.append(
+      card("Upcoming commitments", muted("Next seven days · London time"),
+        moduleList(data.commitments, (item) => [
+          el("strong", {}, item.title),
+          muted(`${commitmentTime(item)} · ${item.category.replace(/_/g, " ")}`),
+        ], "No commitments in the next seven days.")),
+      card("Outstanding checklist",
+        moduleList(data.outstanding, (item) => [
+          el("strong", {}, item.title),
+          muted(item.deadline ? `Due ${formatLondonDate(item.deadline)}` : "No deadline"),
+        ], "No outstanding checklist items.")));
+  }
+
+  function badmintonWeek(title, week) {
+    return [
+      el("h3", {}, title),
+      muted(`${formatLondonDate(week.start)} to ${formatLondonDate(week.through)}`),
+      keyValues([["Recorded sessions", week.session_count], ["Training minutes", week.training_minutes],
+        ["Training load (minutes × RPE)", week.training_load]]),
+    ];
+  }
+
+  function badmintonDrill(trend) {
+    const number = new Intl.NumberFormat("en-GB", { maximumSignificantDigits: 4 });
+    return [
+      el("strong", {}, trend.drill),
+      muted(`${trend.metric.replace(/_/g, " ")} · ${trend.direction}`),
+      el("p", {}, `${number.format(trend.first.mean_value)} ${trend.unit} (${formatLondonDate(trend.first.date)}) → `
+        + `${number.format(trend.latest.mean_value)} ${trend.unit} (${formatLondonDate(trend.latest.date)})`),
+    ];
+  }
+
+  async function health(view) {
+    const data = await load("api/v1/badminton");
+    if (!data) return;
+    if (data.health.status !== "operational") {
+      view.append(card("Badminton Training & Performance", muted(data.health.summary)));
+      return;
+    }
+    const { measured_facts: facts, recommendation } = data;
+    view.append(
+      card("Badminton Training & Performance", muted("Measured facts from recorded sessions · RPE is rate of perceived exertion."),
+        badmintonWeek("Current week", facts.current_week), badmintonWeek("Previous week", facts.previous_week)),
+      card("Comparable drill trends", muted("First and latest comparable daily averages in the last 28 days."),
+        moduleList(facts.drill_trends, badmintonDrill, "No comparable drills recorded.")),
+      card("Next-session suggestion",
+        recommendation.suggestion ? el("p", {}, recommendation.suggestion) : muted("Not enough evidence to suggest a session."),
+        muted(recommendation.reason),
+        recommendation.evidence ? moduleList([recommendation.evidence], badmintonDrill) : null));
+  }
+
+  function agentQualityGate() {
+    return card("Agent Quality Gate",
+      muted("Offline checks use synthetic scenarios for Daily Briefing, Energy and Ask Jarvis. The Ask Jarvis checks cover the request, not live model answers."),
+      el("a", { href: "https://github.com/squalliram/personal-ai/actions/workflows/agent-evals.yml" }, "View CI evaluation reports"));
+  }
+
   async function agentsView(view) {
     await placeholder(view, "agents");
+    view.append(agentQualityGate());
     const data = await load("api/v1/agents");
     if (!data) return;
     for (const agent of data.agents) {
@@ -2773,7 +2851,7 @@
     await show();
   }
 
-  const VIEWS = { overview, inbox, "my-day": myDay, energy, agents: agentsView, integrations, automations: automationsView, settings, instagram };
+  const VIEWS = { overview, inbox, "my-day": myDay, energy, family, health, agents: agentsView, integrations, automations: automationsView, settings, instagram };
 
   let renderCount = 0;
   // A background render runs after fresh data replaced what the section was showing; `notice` reports a partial refresh.
