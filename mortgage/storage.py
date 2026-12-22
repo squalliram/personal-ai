@@ -101,7 +101,10 @@ def write(path: Path, audit_path: Path) -> Iterator[sqlite3.Connection]:
         with conn:
             conn.execute("BEGIN IMMEDIATE")
             # SQLite only guarantees crash-atomic commits across attached stores with disk rollback journals.
-            for schema in ("main", "cc_audit"):
-                if conn.execute(f"PRAGMA {schema}.journal_mode").fetchone()[0] not in ("delete", "truncate", "persist"):
-                    raise sqlite3.OperationalError("mortgage audit requires rollback journals")
+            modes = (
+                conn.execute("PRAGMA main.journal_mode").fetchone()[0],
+                conn.execute("PRAGMA cc_audit.journal_mode").fetchone()[0],
+            )
+            if any(mode not in ("delete", "truncate", "persist") for mode in modes):
+                raise sqlite3.OperationalError("mortgage audit requires rollback journals")
             yield conn
