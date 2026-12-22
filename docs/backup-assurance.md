@@ -87,13 +87,17 @@ newer snapshot passed the drill and was published. Snapshots beyond the
 retention target are preserved if their database coverage isn't included in
 the new snapshot, or if they don't have a recognized, safely readable layout.
 Dated reports are retained with their snapshot, not archived indefinitely.
-Retention does not manage off-machine copies or old manual backups.
+Retention does not manage off-machine copies or old manual backups. If pruning
+fails after publication, `run` still prints the verified backup ID and includes
+a `retention_error` in its JSON, then exits nonzero.
 
 `run` and `restore-drill` take an exclusive destination lock; read-only
 operations use a shared lock. A hard interruption may leave private hidden
-`.incomplete-*` or `.restore-drill-*` directories. They are ignored and can be
-removed by the operator after ensuring no run or drill is active. Size storage
-for the retained backups plus staging and a full scratch copy. Each SQLite
+`.incomplete-*` or `.restore-drill-*` directories. Retention removes a snapshot
+from the published namespace before deleting it, so a failed or interrupted
+deletion may also leave a hidden `.retired-*` directory. These directories are
+ignored and can be removed by the operator after ensuring no run or drill is
+active. Size storage for the retained backups plus staging and a full scratch copy. Each SQLite
 database is consistent independently; the databases and reports are not one
 application-level transaction. Schema checks validate expected tables and core
 columns, not application behavior, every migration or semantic correctness.

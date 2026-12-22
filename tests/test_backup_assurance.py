@@ -14,6 +14,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from backup_assurance import service
+from backup_assurance.__main__ import main
 from backup_assurance.inventory import AUDIT, DATABASES, HOSTED_AUDIT
 from command_centre.audit import SCHEMA as AUDIT_SCHEMA
 
@@ -26,7 +27,7 @@ class BackupAssuranceTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
-        self.workspace = Path(temporary.name)
+        self.workspace = Path(temporary.name).resolve()
         self.source = self.workspace / "source"
         self.source.mkdir()
         self.destination = self.workspace / "backups"
@@ -113,9 +114,15 @@ class BackupAssuranceTests(unittest.TestCase):
         self.assertEqual(list((snapshot / "data").iterdir()), [snapshot / AUDIT])
 
     def test_concurrent_wal_write_does_not_change_pinned_snapshot(self):
+        self.check_concurrent_write("WAL", expected="old")
+
+    def test_concurrent_delete_writer_can_commit_between_backup_steps(self):
+        self.check_concurrent_write("DELETE", expected="new")
+
+    def check_concurrent_write(self, journal_mode, *, expected):
         source = self.seed()
         with closing(sqlite3.connect(source)) as initial:
-            initial.execute("PRAGMA journal_mode=WAL")
+            self.assertEqual(initial.execute(f"PRAGMA journal_mode={journal_mode}").fetchone(), (journal_mode.lower(),))
             initial.executemany(
                 "INSERT INTO audit_log(at,actor,action,outcome,detail) VALUES ('now','owner','login','old',?)",
                 [("x" * 2000,)] * 700,
@@ -157,7 +164,7 @@ class BackupAssuranceTests(unittest.TestCase):
         with closing(sqlite3.connect(source)) as live, closing(sqlite3.connect(snapshot / AUDIT)) as restored:
             query = "SELECT outcome, count(*) FROM audit_log GROUP BY outcome"
             self.assertEqual(live.execute(query).fetchall(), [("new", 700)])
-            self.assertEqual(restored.execute(query).fetchall(), [("old", 700)])
+            self.assertEqual(restored.execute(query).fetchall(), [(expected, 700)])
 
     def test_missing_databases_reported_and_empty_inventory_refused(self):
         self.assertEqual(service.status(self.destination)["state"], "no-backup")
@@ -290,6 +297,43 @@ class BackupAssuranceTests(unittest.TestCase):
         unrelated.mkdir()
         final = self.run_backup(keep=1)
         self.assertEqual(set(self.destination.iterdir()), {final, unrelated})
+
+    def test_retention_failure_returns_published_id_and_hides_partial_deletion(self):
+        self.seed()
+        previous = self.run_backup(keep=1)
+        retired = self.destination / f".retired-{previous.name}"
+        real_rmtree = shutil.rmtree
+
+        def fail_retirement(path, *args, **kwargs):
+            if Path(path) == retired:
+                (retired / service.MANIFEST).unlink()
+                raise PermissionError("simulated partial retirement")
+            return real_rmtree(path, *args, **kwargs)
+
+        args = [
+            "backup_assurance",
+            "--source-root",
+            str(self.source),
+            "--backup-root",
+            str(self.destination),
+            "run",
+            "--keep",
+            "1",
+        ]
+        with (
+            patch.object(shutil, "rmtree", side_effect=fail_retirement),
+            patch.object(sys, "argv", args),
+            patch("builtins.print") as output,
+        ):
+            self.assertEqual(main(), 1)
+        output.assert_called_once()
+        result = json.loads(output.call_args.args[0])
+        self.assertEqual(result["state"], "verified")
+        self.assertIn("simulated partial retirement", result["retention_error"])
+        self.assertNotEqual(result["backup_id"], previous.name)
+        self.assertEqual(service.verify(self.destination)["backup_id"], result["backup_id"])
+        self.assertFalse(previous.exists())
+        self.assertTrue(retired.is_dir())
 
     def test_isolated_restoration_stays_away_from_live_source(self):
         source = self.seed()

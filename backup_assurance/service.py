@@ -123,8 +123,9 @@ def _backup_database(source: Path, target: Path) -> None:
         closing(sqlite3.connect(source.as_uri() + "?mode=ro", uri=True)) as incoming,
         closing(sqlite3.connect(target)) as outgoing,
     ):
-        incoming.execute("BEGIN")
-        incoming.execute("SELECT count(*) FROM sqlite_schema").fetchone()
+        if incoming.execute("PRAGMA journal_mode").fetchone() == ("wal",):
+            incoming.execute("BEGIN")
+            incoming.execute("SELECT count(*) FROM sqlite_schema").fetchone()
         incoming.backup(outgoing, pages=128, progress=progress, sleep=0.05)
         if outgoing.execute("PRAGMA journal_mode=DELETE").fetchone() != ("delete",):
             raise BackupError(f"Cannot make standalone SQLite snapshot: {source.name}")
@@ -297,7 +298,12 @@ def _prune(root: Path, backup_id: str, files: dict[Path, str], keep: int) -> Non
         except (BackupError, OSError, ValueError):
             continue
         if (DATABASES.keys() & previous.keys()) <= files.keys():
-            shutil.rmtree(root / older)
+            retired = root / f".retired-{older}"
+            if os.path.lexists(retired):
+                raise BackupError(f"Retirement already exists for {older}")
+            (root / older).rename(retired)
+            _sync_directory(root)
+            shutil.rmtree(retired)
             _sync_directory(root)
 
 
@@ -361,7 +367,10 @@ def run(source: Path, root: Path, *, keep: int = DEFAULT_KEEP, hosted_app: Path 
                 _sync_directory(Path(directory))
             stage.rename(final)
             _sync_directory(root)
-            _prune(root, backup_id, files, keep)
+            try:
+                _prune(root, backup_id, files, keep)
+            except (BackupError, OSError) as exc:
+                summary["retention_error"] = str(exc)
         finally:
             if stage.exists():
                 shutil.rmtree(stage)
