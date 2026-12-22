@@ -86,6 +86,15 @@ class CareerTests(unittest.TestCase):
         self.path.chmod(0o644)
         self.assertEqual(self.client.request("GET", BASE).status, 503)
 
+    def test_offline_session_handle_is_stable_until_sign_in_again(self):
+        session_url = "/api/v1/session"
+        session = self.client.request("GET", session_url).json()
+        handle = session["session_id"]
+        self.assertEqual(self.read()["session_id"], handle)
+        self.assertNotEqual(handle, session["csrf_token"])
+        self.assertEqual(self.client.login().status, 200)
+        self.assertNotEqual(self.read()["session_id"], handle)
+
     def test_interrupted_schema_initialization_is_empty_and_a_later_write_recovers(self):
         with patch("command_centre.career.SCHEMA", "CREATE TABLE interrupted (id INTEGER); INVALID;"):
             self.write("opportunities", [role()], 503)

@@ -25,6 +25,8 @@ class OperationsBackupTests(unittest.TestCase):
         env.pop("COMMAND_CENTRE_MORTGAGE_DB", None)
         env.pop("MORTGAGE_DB_FOR_BACKUP", None)
         env.pop("BACKUP_WITHOUT_MORTGAGE", None)
+        env.pop("CAREER_DB_FOR_BACKUP", None)
+        env.pop("COMMAND_CENTRE_CAREER_DB", None)
         return {**env, "HOME": str(home), **(environ or {})}
 
     def run_backup(self, home, checkout, environ=None):

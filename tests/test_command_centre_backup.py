@@ -85,7 +85,9 @@ class BackupAssuranceAPITests(unittest.TestCase):
                 db.executescript(SCHEMA)
         with patch.object(service, "datetime", wraps=datetime) as clock:
             clock.now.return_value = instant
-            return service.run(self.source, self.destination, keep=keep)
+            return service.run(
+                self.source, self.destination, keep=keep, career_db=self.destination.parent / "career.sqlite3"
+            )
 
     def test_retries_if_the_selected_snapshot_is_pruned(self):
         previous = self.publish(NOW)["backup_id"]

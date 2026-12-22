@@ -20,6 +20,10 @@ class Element {
   focus() { this.focused = true; }
   scrollIntoView() { this.scrolled = true; }
   setAttribute(name, value) { this.attributes[name] = value; }
+  querySelector(selector) {
+    return selector === ".career[data-offline]"
+      ? this.nodes("div").find((node) => node.className === "career" && "data-offline" in node.attributes) : undefined;
+  }
   get textContent() { return this.children.map((child) => child instanceof Element ? child.textContent : child).join(" "); }
   set textContent(value) { this.replaceChildren(value); }
   nodes(tag) {
@@ -45,6 +49,7 @@ test("Career renders editorial editions, unknowns, and a read-only offline snaps
     snapshot: ["One", "Two", "Three"], opportunities: [role], market_signals: ["Fixture signal"],
     skills: [{ name: "Fixture skill", portfolio_task: "Write the fixture test" }] };
   const data = {
+    session_id: "fixture-generation",
     expires_at: new Date(now + 30000).toISOString(),
     briefings: [edition, { ...edition, week: "2027-06-14" }, { ...edition, week: "2027-06-07" }],
     shelf: [
@@ -55,10 +60,9 @@ test("Career renders editorial editions, unknowns, and a read-only offline snaps
     opportunities: [], proposals: [], portfolio: [],
   };
   const storage = new Map();
-  const sharedStorage = new Map();
+  const sharedStorage = new Map([["jarvis.career.generation:/", data.session_id]]);
   const nodes = new Map();
   const context = vm.createContext({ window: { addEventListener: () => {} }, Node: Element, URL, data, Date: TestDate, BroadcastChannel: TestChannel,
-    crypto: { randomUUID: () => "fixture-generation" },
     localStorage: {
       getItem: (key) => sharedStorage.get(key) ?? null, setItem: (key, value) => sharedStorage.set(key, value),
       removeItem: (key) => sharedStorage.delete(key),
@@ -74,7 +78,7 @@ test("Career renders editorial editions, unknowns, and a read-only offline snaps
     document: { createElement: (tag) => new Element(tag), createTextNode: String,
       getElementById: (id) => { if (!nodes.has(id)) nodes.set(id, new Element(id)); return nodes.get(id); } } });
   vm.runInContext(script.replace('document.addEventListener("DOMContentLoaded", boot);', `
-    session = { permission: "read" };
+    session = { permission: "read", session_id: data.session_id };
     let fail = false;
     api = async () => fail ? {status: 0} : {ok: true, data};
     globalThis.renderCareer = async (offline) => {
@@ -88,7 +92,7 @@ test("Career renders editorial editions, unknowns, and a read-only offline snaps
       session = null; careerOffline = null; fail = true;
       await restoreSession();
     };
-    globalThis.resetReload = () => { careerReloadView = false; session = { permission: "read" }; };
+    globalThis.resetReload = () => { careerReloadView = false; session = { permission: "read", session_id: data.session_id }; };
     globalThis.activateSkip = (event) => skipToContent(event);
     globalThis.enableEditing = () => { session.permission = "recommend"; };
     render = recordRender;
@@ -144,28 +148,44 @@ test("Career renders editorial editions, unknowns, and a read-only offline snaps
   payload(editable).input();
   assert.equal(payload(await context.renderCareer(true)), undefined);
   assert.equal(payload(await context.renderCareer(false)).value, "unsent fixture");
-  await context.renderCareer(true);
+  const expiring = await context.renderCareer(true);
   assert.equal(timer.delay, 30000);
   context.location.hash = "#main";
-  nodes.get("view").append("Displayed private fixture");
+  nodes.get("view").append(...expiring.children);
   now += 30000;
   timer.callback();
   assert.equal(nodes.get("view").textContent, "");
   context.location.hash = "#career";
   assert.equal(renderCount, 1);
   assert.match((await context.renderCareer(true)).textContent, /Career records are unavailable/);
-  listener({ data: "session-ended" });
+  listener({ data: { ended: data.session_id } });
   assert.deepEqual(received, ["Your session has ended. Sign in again.", false]);
 
   now -= 30000;
   await context.renderCareer(false);
   const discarded = [...storage.entries()][0];
+  const generationKey = [...sharedStorage.keys()][0];
+  sharedStorage.set(generationKey, "successor-session");
   context.signOut();
-  assert.equal(sharedStorage.size, 0);
+  assert.equal(sharedStorage.get(generationKey), "successor-session");
   storage.set(...discarded);
   nodes.get("view").replaceChildren();
   await context.reloadOffline();
   assert.doesNotMatch(nodes.get("view").textContent, /Fixture offline summary/);
+  received = undefined;
+  context.resetReload();
+  listener({ data: { ended: "older-session" } });
+  assert.equal(received, undefined);
+
+  sharedStorage.set(generationKey, data.session_id);
+  await context.renderCareer(false);
+  await context.renderCareer(true);
+  context.location.hash = "#instagram";
+  nodes.get("view").replaceChildren("Unsent upload fixture");
+  now += 30000;
+  timer.callback();
+  assert.equal(nodes.get("view").textContent, "Unsent upload fixture");
+  assert.equal(storage.size, 0);
 });
 
 test("Career worker serves only the public shell when offline", async () => {

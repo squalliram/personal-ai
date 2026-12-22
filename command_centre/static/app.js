@@ -99,9 +99,12 @@
   }
 
   function showLogin(message, broadcast = true) {
-    if (broadcast && (session || message === "")) {
-      try { localStorage.removeItem(careerGenerationKey()); } catch { /* Storage may be disabled. */ }
-      careerSessionChannel?.postMessage("session-ended");
+    const ended = session?.session_id || careerOffline?.generation;
+    if (broadcast && ended) {
+      try {
+        if (careerGeneration() === ended) localStorage.removeItem(careerGenerationKey());
+      } catch { /* Storage may be disabled. */ }
+      careerSessionChannel?.postMessage({ ended });
     }
     session = null; csrf = null;
     setCareerReloadView(false);
@@ -134,6 +137,7 @@
   function showApp(info) {
     setCareerReloadView(false);
     session = info; csrf = info.csrf_token;
+    try { localStorage.setItem(careerGenerationKey(), info.session_id); } catch { /* Storage may be disabled. */ }
     $("login-view").hidden = true;
     $("app-view").hidden = false;
     syncTopbarHeight();
@@ -468,7 +472,7 @@
   let pendingLogout = Promise.resolve();
   async function logout() {
     if (careerReloadView) {
-      showLogin("Offline copy cleared. Reconnect to sign out of your server session.");
+      showLogin("Offline copy cleared. Reconnect to sign out of your server session.", false);
       return;
     }
     const button = $("logout");
@@ -2994,15 +2998,8 @@
 
   const careerGenerationKey = () => `jarvis.career.generation:${location.pathname}`;
 
-  function careerGeneration(create = false) {
-    try {
-      const key = careerGenerationKey();
-      const generation = localStorage.getItem(key);
-      if (generation || !create) return generation;
-      const next = crypto.randomUUID();
-      localStorage.setItem(key, next);
-      return next;
-    } catch { return null; }
+  function careerGeneration() {
+    try { return localStorage.getItem(careerGenerationKey()); } catch { return null; }
   }
 
   function watchCareerSessionEnd() {
@@ -3014,7 +3011,8 @@
     if (typeof BroadcastChannel === "undefined") return;
     careerSessionChannel = new BroadcastChannel(`jarvis.career.session:${location.pathname}`);
     careerSessionChannel.addEventListener("message", (event) => {
-      if (event.data === "session-ended") showLogin("Your session has ended. Sign in again.", false);
+      const active = session?.session_id || careerOffline?.generation;
+      if (active && event.data?.ended === active) showLogin("Your session has ended. Sign in again.", false);
     });
   }
 
@@ -3027,9 +3025,9 @@
   }
 
   function expireCareerOffline() {
-    const visible = careerShowingOffline;
+    const visible = careerShowingOffline && $("view").querySelector(".career[data-offline]");
     clearCareerOffline();
-    if (careerReloadView) showLogin(LOGIN_ERRORS.network_error);
+    if (careerReloadView) showLogin(LOGIN_ERRORS.network_error, false);
     else if (visible) {
       $("view").replaceChildren();
       render();
@@ -3086,7 +3084,10 @@
       clearTimeout(careerOfflineTimer);
       setCareerOffline(snapshot);
       setCareerReloadView(true);
-    } else showLogin(result.status === 0 ? LOGIN_ERRORS.network_error : "", result.status === 401);
+    } else {
+      if (result.status === 401 && !careerOffline) careerOffline = loadCareerOffline();
+      showLogin(result.status === 0 ? LOGIN_ERRORS.network_error : "", result.status === 401);
+    }
   }
 
   function skipToContent(event) {
@@ -3098,7 +3099,7 @@
 
   function renderLocation() {
     if (careerReloadView) {
-      if (location.hash !== "#career") showLogin(LOGIN_ERRORS.network_error);
+      if (location.hash !== "#career") showLogin(LOGIN_ERRORS.network_error, false);
     } else render();
   }
 
@@ -3276,7 +3277,7 @@
 
   function careerContent(data, editable, offline) {
     const [latest, ...archive] = data.briefings;
-    return el("div", { class: "career" },
+    return el("div", offline ? { class: "career", "data-offline": "" } : { class: "career" },
       offline && card("Offline copy", muted(`Saved ${when(data.saved)}. Changes are unavailable until you reconnect.`)),
       latest ? careerEdition(latest) : card("Weekly briefing", muted("No weekly briefing has been saved yet.")),
       !offline && careerRoadmap(data.proposals, editable),
@@ -3297,19 +3298,16 @@
   async function career(view) {
     const owner = signInCount;
     const request = renderCount;
-    const generation = careerGeneration(true);
+    const generation = session?.session_id;
     const result = await api("api/v1/career");
     if (!session || owner !== signInCount || request !== renderCount) return;
-    if (generation && generation !== careerGeneration()) {
-      showLogin("Your session has ended. Sign in again.", false);
-      return;
-    }
     if (result.status === 401) { showLogin("Your session has ended. Sign in again."); return; }
     if (result.ok && Array.isArray(result.data?.briefings)) {
-      if (!$("logout")?.disabled) cacheCareerOffline(result.data, generation);
+      if (!$("logout")?.disabled && generation && generation === result.data.session_id
+          && generation === careerGeneration()) cacheCareerOffline(result.data, generation);
       view.append(careerContent(result.data, ["recommend", "execute"].includes(session.permission), false));
     } else if (result.status === 0 && careerOffline && Date.now() < careerOffline.until
-        && (!careerOffline.generation || careerOffline.generation === generation)) {
+        && (!careerOffline.generation || careerOffline.generation === careerGeneration())) {
       careerShowingOffline = true;
       view.append(careerContent(careerOffline, false, true));
     } else {

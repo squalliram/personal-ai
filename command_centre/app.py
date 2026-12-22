@@ -812,6 +812,7 @@ class CommandCentreApp:
             "permission": session.permission.label,
             "permission_levels": [p.label for p in Permission],
             "csrf_token": session.csrf_token,
+            "session_id": session.public_id,
             "expires_at": self._iso(self.sessions.expires_at(session)),
             "idle_timeout_seconds": None if session.remember else self.settings.session_idle_seconds,
             "remembered": session.remember,
@@ -1276,7 +1277,15 @@ class CommandCentreApp:
             data = self._career_store().read()
         except (OSError, sqlite3.Error):
             return _error(503, "career_unavailable")
-        return 200, {**data, "expires_at": self._iso(self.sessions.expires_at(request.session))}, []
+        return (
+            200,
+            {
+                **data,
+                "expires_at": self._iso(self.sessions.expires_at(request.session)),
+                "session_id": request.session.public_id,
+            },
+            [],
+        )
 
     def career_write(self, request: Request) -> Result:
         try:
