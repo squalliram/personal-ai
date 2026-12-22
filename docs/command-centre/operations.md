@@ -97,8 +97,9 @@ cPanel hosting is planned for Phase 6 and needs approval.
 Reports and databases under `reports/` and `data/` are deliberately not in Git.
 Use the [backup and recovery assurance agent](../backup-assurance.md) to make
 verified SQLite snapshots without stopping the apps. The agent keeps the
-per-checkout convention under `~/personal-ai-backups`, but does not manage the older
-manual `.backup` files. A local backup alone does not protect against a lost disk.
+per-checkout convention under `~/personal-ai-backups`, but does not manage the
+standalone SQLite files from the manual fallback. A local backup alone does not
+protect against a lost disk.
 
 ### Manual SQLite backup (legacy fallback)
 
@@ -125,9 +126,22 @@ done
 )
 ```
 
-The fallback does not verify its copies or retain history. See the
-[restore and off-machine verification guide](../backup-assurance.md#restore-and-off-machine-verification)
-for recovery precautions.
+Run the fallback from each checkout that holds data you need. It does not
+verify its copies or retain history. After it finishes, use approved encrypted
+storage to copy the resulting per-checkout backup directory off-machine,
+preserving private permissions, before a later run replaces those files.
+
+On another machine, fetch the copies into a private scratch directory. For each
+copied database, run `sqlite3 -readonly /path/to/copied.sqlite3 'PRAGMA integrity_check;'`
+and require exactly `ok`. Confirm the expected tables and records are present in
+the scratch copies. The manual files have no agent manifest and cannot be
+checked with the agent's `verify` or `restore-drill` commands.
+
+Restore only in an approved recovery window. Stop the relevant apps and other
+database readers and writers, set aside the current database and its sidecars,
+then install the checked standalone copy at the configured database path with
+the correct private ownership and permissions. Never reuse the old WAL or SHM
+files with the restored copy. Smoke-test read-only before resuming writes.
 
 ## Verification
 
