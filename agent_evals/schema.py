@@ -16,6 +16,7 @@ OPERATORS = {
     "absent": {"value"},
     "contains_number": {"value"},
     "absent_number": {"value"},
+    "absent_price": set(),
     "contains_any": {"value"},
     "equals": {"value"},
     "approx": {"value", "tolerance"},
@@ -130,13 +131,14 @@ def _check(row: object, *, live: bool = False) -> None:
     require(isinstance(target, str) and TARGET.fullmatch(target) is not None, "invalid assertion target")
     require((target == "answer") == live, "answer assertions must be live only")
     require(row.keys() == {"op", "target"} | OPERATORS[op], "invalid assertion fields")
+    if op == "absent_price":
+        return
     value = row["value"]
     if op in ("contains", "absent"):
         require(isinstance(value, str) and bool(value.strip()), "expected a non-empty fact")
     elif op in ("contains_number", "absent_number"):
         require(
-            (op == "absent_number" and value is None)
-            or (isinstance(value, str) and NUMERIC_TOKEN.fullmatch(value) is not None),
+            isinstance(value, str) and NUMERIC_TOKEN.fullmatch(value) is not None,
             "expected a numeric token",
         )
     elif op == "contains_any":

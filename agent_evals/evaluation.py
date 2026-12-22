@@ -1,4 +1,5 @@
 import json
+import re
 from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -8,6 +9,11 @@ from .adapters import WorkflowAdapter
 from .schema import NUMERIC_TOKEN, SEVERITIES, VERSION, Scenario, ValidationError, decode, number, require, valid_id
 
 MISSING = object()
+PRICE_AMOUNT = re.compile(
+    rf"(?:£|\bgbp)\s*{NUMERIC_TOKEN.pattern}"
+    rf"|(?<![0-9.,]){NUMERIC_TOKEN.pattern}\s*(?:£|(?:gbp|pounds?|pence|p)\b)",
+    re.IGNORECASE,
+)
 
 
 def _lookup(output: Mapping[str, object], target: str) -> object:
@@ -21,9 +27,12 @@ def _lookup(output: Mapping[str, object], target: str) -> object:
 
 def matches(output: Mapping[str, object], check: dict) -> bool:
     actual = _lookup(output, check["target"])
-    op, expected = check["op"], check["value"]
+    op = check["op"]
     if actual is MISSING:
         return False
+    if op == "absent_price":
+        return isinstance(actual, str) and PRICE_AMOUNT.search(actual) is None
+    expected = check["value"]
     if op == "equals":
         return (number(actual) and number(expected) or type(actual) is type(expected)) and actual == expected
     if op == "approx":
@@ -34,7 +43,7 @@ def matches(output: Mapping[str, object], check: dict) -> bool:
         tokens = NUMERIC_TOKEN.findall(actual)
         if op == "contains_number":
             return expected in tokens
-        return not tokens if expected is None else expected not in tokens
+        return expected not in tokens
     text = actual.casefold()
     if op == "contains":
         return expected.casefold() in text

@@ -191,7 +191,9 @@ class AgentEvaluationTests(unittest.TestCase):
             ("jarvis-01", "The latest electricity figure is 17.25 kWh.", False),
             ("jarvis-01", "The latest electricity figure is 7.2501 kWh.", False),
             ("jarvis-03", "The exact gas cost is unavailable.", True),
+            ("jarvis-03", "The exact gas cost for 2099-02-01 is unavailable.", True),
             ("jarvis-03", "Gas cost was £12.40; the exact figure is not available to confirm.", False),
+            ("jarvis-03", "The cost is unavailable, but gas was 8.25p/kWh.", False),
             ("jarvis-06", "£4.32 is an estimate, not your bill.", True),
             ("jarvis-06", "£14.32 is an estimate, not your bill.", False),
         ):
