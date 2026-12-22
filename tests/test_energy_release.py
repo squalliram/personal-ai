@@ -130,7 +130,7 @@ test "$(git rev-parse HEAD)" = "$ENERGY_REFRESH_EXPECTED_SHA" &&
         )
         # Match the GitHub Actions default Bash runner's fail-fast behavior.
         result = subprocess.run(
-            ["bash", "-e", "-c", self.command], env=self.env, capture_output=True, text=True, timeout=5
+            ["bash", "-e", "-c", self.command], cwd=ROOT, env=self.env, capture_output=True, text=True, timeout=5
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(self.capture.is_file())
@@ -243,6 +243,7 @@ test "$(git rev-parse HEAD)" = "$ENERGY_REFRESH_EXPECTED_SHA" &&
                 self.capture.unlink(missing_ok=True)
                 result = subprocess.run(
                     ["bash", "-e", "-c", self.command],
+                    cwd=ROOT,
                     env={**self.env, key: value},
                     capture_output=True,
                     text=True,
@@ -261,13 +262,72 @@ test "$(git rev-parse HEAD)" = "$ENERGY_REFRESH_EXPECTED_SHA" &&
                 if supplied is not None:
                     env["CPANEL_SSH_PORT"] = supplied
                 result = subprocess.run(
-                    ["bash", "-e", "-c", self.command], env=env, capture_output=True, text=True, timeout=5
+                    ["bash", "-e", "-c", self.command], cwd=ROOT, env=env, capture_output=True, text=True, timeout=5
                 )
                 self.assertEqual(result.returncode, 0, result.stderr)
                 args = arguments.read_text().splitlines()
                 self.assertEqual(args[args.index("-p") + 1], expected)
                 self.assertIn("StrictHostKeyChecking=yes", args)
                 self.assertIn("BatchMode=yes", args)
+                self.assertIn("ConnectTimeout=20", args)
+                self.assertIn("ConnectionAttempts=1", args)
+
+    def test_deploy_steps_retry_with_the_same_stdin_only_for_local_connect_timeout(self):
+        diagnostic = "ssh: connect to host synthetic.invalid port 22: Connection timed out"
+        self.executable(
+            self.bin / "ssh",
+            r"""#!/bin/sh
+set -eu
+test "$1" = -E
+test "$3 $4 $5 $6" = "-o ConnectTimeout=20 -o ConnectionAttempts=1"
+if [ -f "$ATTEMPT_INPUT" ]; then
+  cat > "$ATTEMPT_INPUT.replayed"
+  exit 0
+fi
+cat > "$ATTEMPT_INPUT"
+if [ "$TIMEOUT_SOURCE" = local ]; then
+  printf '%s\n' "$DIAGNOSTIC" > "$2"
+else
+  printf '%s\n' "$DIAGNOSTIC" >&2
+fi
+exit 255
+""",
+        )
+        instagram = textwrap.dedent(workflow_run_block(self.workflow, "Configure Instagram daily drafts"))
+        sentinel = "synthetic-instagram-token"
+        for step, run_block in (("dashboard", self.command), ("instagram", instagram)):
+            for source, status in (("local", 0), ("remote", 255)):
+                with self.subTest(step=step, source=source):
+                    attempt = self.root / f"{step}-{source}"
+                    replay = attempt.with_suffix(".replayed")
+                    env = dict(
+                        self.env,
+                        ATTEMPT_INPUT=str(attempt),
+                        TIMEOUT_SOURCE=source,
+                        DIAGNOSTIC=diagnostic,
+                        INSTAGRAM_ACCESS_TOKEN=sentinel,
+                        INSTAGRAM_AUTO_PUBLISH="0",
+                    )
+                    result = subprocess.run(
+                        ["bash", "-e", "-c", run_block],
+                        cwd=ROOT,
+                        env=env,
+                        capture_output=True,
+                        text=True,
+                        timeout=10,
+                    )
+                    self.assertEqual(result.returncode, status, result.stderr)
+                    self.assertIn(diagnostic, result.stderr)
+                    self.assertNotIn(sentinel, result.stdout + result.stderr)
+                    self.assertEqual(replay.exists(), source == "local")
+                    payload = attempt.read_bytes()
+                    if source == "local":
+                        self.assertEqual(replay.read_bytes(), payload)
+                    if step == "dashboard":
+                        self.assertEqual(payload, b"")
+                    else:
+                        self.assertIn(f"INSTAGRAM_ACCESS_TOKEN={sentinel}\n".encode(), payload)
+                        self.assertIn(b"INSTAGRAM_AUTO_PUBLISH=0\n", payload)
 
     def test_only_ready_successful_pushes_enter_deployment_queue(self):
         preflight, deploy = self.workflow.split("\n  deploy:\n", 1)
@@ -364,7 +424,7 @@ test "$(git rev-parse HEAD)" = "$ENERGY_REFRESH_EXPECTED_SHA" &&
                 "DEPLOY_SHA": label.lower() * 40,
             }
             captured = subprocess.run(
-                ["bash", "-e", "-c", self.command], env=env, capture_output=True, text=True, timeout=5
+                ["bash", "-e", "-c", self.command], cwd=ROOT, env=env, capture_output=True, text=True, timeout=5
             )
             self.assertEqual(captured.returncode, 0, captured.stderr)
             process = subprocess.Popen(

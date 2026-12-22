@@ -524,7 +524,8 @@ MODULES = (
     ("energy", "Energy", "available", 1, ("octopus_energy",),
      "Measured consumption, estimated costs, stored tariffs and statistical anomalies. Actual bills are not integrated."),
     ("career", "Career", "available", 3, (), "Private career briefings, opportunity pipeline, and reading shelf. No external job connector."),
-    ("finance", "Finance", "not_implemented", 3, ("finance",), "No Finance dashboard yet. Mortgage readiness is available at /api/v1/mortgage."),
+    ("finance", "Finance", "partial", 3, ("finance",),
+     "Read-only Mortgage Product Switch Readiness: recorded mortgage details, deadlines and unranked quote estimates."),
     ("family", "Family", "partial", 3, ("family",),
      "Read-only dashboard for upcoming family commitments and outstanding checklist items."),
     ("health", "Health", "partial", 3, ("health_fitness",),
@@ -534,7 +535,8 @@ MODULES = (
     ("automations", "Automations", "available", 1, ("octopus_energy", "daily_briefing"),
      "Read-only registry with execution evidence. Enable, disable and run-now controls arrive in Phase 5."),
     ("integrations", "Integrations", "available", 1, (), "Evidence-based health for every known source."),
-    ("settings", "Settings", "available", 1, (), "Session, permission level and audit log."),
+    ("settings", "Settings", "available", 1, (),
+     "Session, permission level, audit log and read-only local Backup & Recovery Assurance."),
 )  # fmt: skip
 
 

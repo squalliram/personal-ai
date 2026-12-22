@@ -329,11 +329,13 @@ class ModuleTests(SourceTestCase):
         self.assertEqual(states["family"], "partial")
         self.assertEqual(states["health"], "partial")
         self.assertEqual(states["career"], "available")
-        self.assertEqual(states["finance"], "not_implemented")
+        self.assertEqual(states["finance"], "partial")
         summaries = {m["id"]: m["summary"] for m in modules}
         self.assertIn("upcoming family commitments", summaries["family"])
         self.assertIn("Read-only badminton dashboard", summaries["health"])
         self.assertIn("offline evaluation reports", summaries["agents"])
+        self.assertIn("Mortgage Product Switch Readiness", summaries["finance"])
+        self.assertIn("local Backup & Recovery Assurance", summaries["settings"])
 
 
 class AgentTests(SourceTestCase):

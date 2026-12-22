@@ -617,6 +617,7 @@
   // Data cache: a section whose data is already here renders at once, then refreshes in the background.
   const CACHE_SHOW_MS = 10 * 60 * 1000; // older data is never shown; the section loads afresh
   const CACHE_FRESH_MS = 15 * 1000; // younger data is not re-fetched in the background
+  const BACKUP_STATUS_PATH = "api/v1/backup-assurance";
   const PREFETCH = ["api/v1/energy", "api/v1/energy/dashboard", "api/v1/instagram/drafts", "api/v1/modules", "api/v1/agents",
     "api/v1/automations", "api/v1/integrations", "api/v1/passkeys", "api/v1/overview"];
   const cache = new Map(); // path -> { json, at }
@@ -632,10 +633,10 @@
     sectionViews.clear();
   }
 
-  function fetchData(path) {
+  function fetchData(path, options) {
     if (inflight.has(path)) return inflight.get(path);
     const epoch = cacheEpoch;
-    const request = api(path).then((result) => {
+    const request = api(path, options).then((result) => {
       if (epoch === cacheEpoch && inflight.get(path) === request) {
         inflight.delete(path);
         if (result.ok) cache.set(path, { json: JSON.stringify(result.data), at: Date.now() });
@@ -1653,10 +1654,12 @@
 
   async function settings(view) {
     const [jobs, agentData, instagramData, sessionsSection, passkeys, audit] = await Promise.all([
-      load("api/v1/automations"), load("api/v1/agents"), load("api/v1/instagram/drafts"), sessionsCard(), passkeyCard(), auditCard()]);
+      load("api/v1/automations"), load("api/v1/agents"), load("api/v1/instagram/drafts"), sessionsCard(), passkeyCard(),
+      auditCard()]);
     if (!session) return;
     const unavailable = "Could not be loaded right now.";
     const canDecide = ["recommend", "execute"].includes(session.permission);
+    const backup = cache.get(BACKUP_STATUS_PATH);
     view.append(
       card("Session", keyValues([["Permission", session.permission.toUpperCase()], ["Session expires", when(session.expires_at)],
         session.remembered ? ["Remembered device", "Yes, until the session expires or you sign out"]
@@ -1664,6 +1667,8 @@
       el("ul", {}, el("li", {}, "READ: retrieve and analyse data."),
         el("li", {}, "RECOMMEND: suggest changes and prepare drafts."),
         el("li", {}, "EXECUTE: perform explicitly approved operations. No execute operations exist yet."))),
+      el("div", { id: "settings-backup" }, backup && Date.now() - backup.at < CACHE_SHOW_MS
+        ? backupCard(JSON.parse(backup.json)) : backupCard(null, "Loading local backup status…")),
       sessionsSection,
       passkeys,
       preferencesCard(),
@@ -1693,6 +1698,107 @@
     return items.length
       ? el("ul", { class: "module-list", role: "list" }, items.map((item) => el("li", {}, ...row(item))))
       : muted(empty);
+  }
+
+  const gbp = new Intl.NumberFormat("en-GB", { style: "currency", currency: "GBP" });
+  const mortgageMoney = (pence) => pence == null ? null : gbp.format(pence / 100);
+  const mortgagePercent = (value) => value == null ? null : `${value}%`;
+  const words = (value) => value?.replace(/_/g, " ");
+
+  function mortgageQuote(quote, comparison) {
+    const fees = mortgageMoney(quote.fees_pence);
+    const limitations = [...comparison.comparison_flags, comparison.projection_limit].filter(Boolean);
+    return [
+      el("strong", {}, quote.provider),
+      muted(`Recorded ${formatLondonDate(quote.quote_date)} · ${words(quote.structure) || "Structure unknown"}`),
+      keyValues([["Quoted rate (measured)", mortgagePercent(quote.rate_percent)], ["Monthly payment (measured)", mortgageMoney(quote.payment_pence)],
+        ["Fees (measured)", fees === null ? null : `${fees} · ${quote.fees_treatment || "treatment unknown"}`],
+        ["Offer valid until", quote.offer_valid_until ? formatLondonDate(quote.offer_valid_until) : null],
+        ["Estimated scheduled payments", mortgageMoney(comparison.estimated_scheduled_payment_total_pence)],
+        ["Estimated end balance", mortgageMoney(comparison.estimated_end_balance_pence)]]),
+      quote.conditions ? el("p", {}, quote.conditions) : null,
+      limitations.length ? muted(`Limitations: ${limitations.map(words).join("; ")}.`) : null,
+    ];
+  }
+
+  async function finance(view) {
+    const data = await load("api/v1/mortgage");
+    const title = "Mortgage Product Switch Readiness";
+    if (data?.state !== "available") {
+      view.append(card(title, muted(data?.state === "not_configured"
+        ? "No local mortgage database has been set up yet." : "Mortgage readiness is unavailable right now.")));
+      return;
+    }
+    view.append(card(title, muted(`Recorded data as of ${formatLondonDate(data.as_of)} · London date`),
+      data.profiles.length ? null : muted("No mortgage profiles recorded as of this date.")));
+    for (const { profile, basis: startingBasis, quotes, comparisons, deadlines } of data.profiles) {
+      const byQuote = new Map(comparisons.map((comparison) => [comparison.quote_id, comparison]));
+      const balanceDate = startingBasis.balance_observed_on;
+      view.append(card("Current mortgage",
+        muted("Measured figures reflect recorded mortgage and quote data, not live lender information."),
+        el("div", { class: "mortgage-details" }, keyValues([
+          ["Provider", profile.provider], ["Product", profile.product_type],
+          ["Recorded monthly payment (measured)", mortgageMoney(profile.payment_pence)],
+          ["Recorded balance (measured)", mortgageMoney(startingBasis.balance_pence)],
+          ["Balance snapshot", balanceDate
+            ? `${formatLondonDate(balanceDate)}${startingBasis.balance_state === "stale" ? " · Stale" : ""}`
+            : "No balance recorded"],
+          ["Inferred remaining term", `${startingBasis.remaining_term_months} months`],
+          ["Estimated loan to value", mortgagePercent(startingBasis.estimated_ltv_percent)]])),
+        el("h3", {}, "Deadlines"),
+        moduleList(deadlines, (item) => [
+          el("strong", {}, item.kind === "product_expiry" ? "Product expiry" : item.title),
+          muted(`Due ${formatLondonDate(item.due_on)} · ${words(item.state)}`),
+        ], "No deadlines recorded."),
+        el("h3", {}, "Recorded quotes"),
+        muted(`Unranked estimates over ${data.horizon_months} months. Not a switching recommendation.`),
+        moduleList(quotes, (quote) => mortgageQuote(quote, byQuote.get(quote.id)), "No quotes recorded.")));
+    }
+    if (data.profiles.length) {
+      view.append(card("Comparison assumptions", moduleList(data.assumptions, (item) => [
+        el("p", {}, item.replace(/^All money is GBP in pence\./, "Amounts shown in GBP.")),
+      ])));
+    }
+  }
+
+  function backupCard(data, unavailable) {
+    const title = "Backup & Recovery Assurance";
+    const scope = [
+      muted("Local-only · Off-machine recovery has not been verified."),
+      muted("Shows only the Command Centre backup destination. Managed deployments use the agent’s default destination."),
+    ];
+    if (data?.state === "no-backup") return card(title, muted("No published local backup found."), scope);
+    if (data?.state !== "published") return card(title, unavailable ? muted(unavailable) : [
+      muted("Backup status is unavailable right now. This does not mean the backup failed."),
+      muted("Use Backup Assurance CLI status or verify to check the backup."),
+    ], scope);
+    const stamp = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})\.\d{6}Z$/.exec(data.backup_id);
+    const latest = stamp ? when(`${stamp[1]}-${stamp[2]}-${stamp[3]}T${stamp[4]}:${stamp[5]}:${stamp[6]}Z`) : "Unavailable";
+    const snapshot = keyValues([["Latest snapshot (London)", latest]]);
+    return card(title, muted("Published after a local restore drill. Current file integrity is not checked here."), snapshot, scope,
+      keyValues([["Measured report count in manifest", data.report_count]]),
+      el("h3", {}, "Databases listed in the manifest"),
+      moduleList(data.databases, (name) => [el("code", {}, name)], "No databases listed."),
+      el("h3", {}, "Databases missing from this backup"),
+      moduleList(data.missing_databases, (name) => [el("code", {}, name)], "No allowlisted databases missing."));
+  }
+
+  function backupStatusDeadline() {
+    if (typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function") return AbortSignal.timeout(5000);
+    if (typeof AbortController === "undefined") return undefined;
+    const controller = new AbortController();
+    setTimeout(() => controller.abort(), 5000);
+    return controller.signal;
+  }
+
+  async function refreshBackupCard(container) {
+    const cached = cache.get(BACKUP_STATUS_PATH);
+    if (cached && Date.now() - cached.at < CACHE_FRESH_MS) return;
+    const epoch = cacheEpoch;
+    const result = await fetchData(BACKUP_STATUS_PATH, { signal: backupStatusDeadline() });
+    if (epoch !== cacheEpoch || !container.isConnected) return;
+    if (result.status === 401) { showLogin("Your session has ended. Sign in again."); return; }
+    container.replaceChildren(backupCard(result.ok ? result.data : null));
   }
 
   function commitmentTime({ starts_at: start, ends_at: end }) {
@@ -3170,7 +3276,7 @@
     }
   }
 
-  const VIEWS = { overview, inbox, "my-day": myDay, energy, career, family, health, agents: agentsView, integrations, automations: automationsView, settings, instagram };
+  const VIEWS = { overview, inbox, "my-day": myDay, energy, career, finance, family, health, agents: agentsView, integrations, automations: automationsView, settings, instagram };
 
   let renderCount = 0;
   // A background render runs after fresh data replaced what the section was showing; `notice` reports a partial refresh.
@@ -3200,7 +3306,7 @@
     const view = document.createDocumentFragment();
     await (VIEWS[section[0]] ? VIEWS[section[0]](view, { background }) : placeholder(view, section[0]));
     clearTimeout(loading);
-    if (current !== renderCount) return;
+    if (current !== renderCount || !session) return;
     if (background && section[0] === "energy" && energyRefreshOwner !== null) return; // a refresh began while this render loaded
     const editing = document.activeElement && $("view").contains(document.activeElement) && document.activeElement.matches("input, textarea, select");
     // Unsent uploads and changed music choices would be lost if the form were rebuilt.
@@ -3224,6 +3330,8 @@
     if ($("view-status").textContent === "Loading…") $("view-status").textContent = "";
     if (options && options.notice) $("view-status").textContent = options.notice;
     sectionViews.set(section[0], { nodes, title, status: $("view-status").textContent });
+    const backupPanel = section[0] === "settings" && $("settings-backup");
+    if (backupPanel) void refreshBackupCard(backupPanel);
     if (section[0] !== "overview" && $("view-title").textContent !== section[1]) $("view-title").textContent = section[1];
     $("nav").classList.remove("open");
     $("menu-toggle").setAttribute("aria-expanded", "false");

@@ -34,7 +34,9 @@ def load(name):
 
 
 HOST = load("deploy_host")
-TRANSPORT = load("run_deploy")
+TRANSPORT = load("ssh_transport")
+with patch.dict(sys.modules, ssh_transport=TRANSPORT):
+    RUNNER = load("run_deploy")
 
 
 def registry(app=None):
@@ -175,6 +177,7 @@ class ReleaseTests(unittest.TestCase):
         self.assertTrue((self.app / "data/sessions.sqlite3").is_file())
         config = (self.app / "command-centre.env").read_text()
         self.assertIn(f"COMMAND_CENTRE_ENERGY_DB={self.energy}", config)
+        self.assertIn(f"COMMAND_CENTRE_BACKUP_SOURCE_ROOT={self.checkout}", config)
         self.assertIn(f"COMMAND_CENTRE_CHECKOUT={self.app}/releases/{SHA}", config)
         self.assertFalse(any("merge" in args or "checkout" in args or "reset" in args for args in self.commands))
         self.assertEqual(self.selector.call_args_list[1].args[0], "create")
@@ -421,7 +424,7 @@ class TransportTests(unittest.TestCase):
         }
         with patch.dict(os.environ, env, clear=True), patch.object(TRANSPORT.subprocess, "run") as run:
             run.return_value.returncode = 0
-            self.assertEqual(TRANSPORT.main(), 0)
+            self.assertEqual(RUNNER.main(), 0)
         argv = run.call_args.args[0]
         for sentinel in ("private-test-sentinel", "ingest-test-sentinel", "telegram-test-sentinel"):
             self.assertNotIn(sentinel, " ".join(argv))

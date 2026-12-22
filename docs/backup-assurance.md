@@ -37,8 +37,8 @@ in both JSON and Markdown. Copied dashboard reports must parse as JSON objects.
 If a present file cannot be read, copied or verified, the run fails instead of
 silently skipping it.
 
-`status` is a read-only JSON interface for future Command Centre integration,
-also available as `backup_assurance.service.status(backup_root)`. It reports the
+`status` is a read-only JSON interface, also available as
+`backup_assurance.service.status(backup_root)`. It reports the
 latest snapshot's ID, verification state, database coverage and report count.
 It rechecks hashes and SQLite, so call it outside request latency-sensitive
 paths for large backups. It does not fall back to an older snapshot if the
@@ -48,6 +48,20 @@ must be inspected by its explicit ID. A present but invalid manifest still
 fails verification. `verify` and `restore-drill` accept a specific snapshot ID
 after the command; otherwise they use the latest. A verification failure exits
 nonzero. A missing destination is `no-backup` for `status`.
+
+Command Centre's Settings tab displays the latest published snapshot's manifest
+via the authenticated `GET /api/v1/backup-assurance` route. This read does not
+hold the backup destination lock, open the payload files or verify current
+file integrity. Use CLI `status` or `verify` to recheck integrity.
+Local Command Centre uses the default
+destination for its checkout unless you set `COMMAND_CENTRE_BACKUP_ROOT` to the
+private destination used by the agent. The hosted deploy uses the agent's
+default destination for the stable data checkout and hosted app root,
+independent of the versioned release directory. The managed deploy regenerates
+its configuration; for a custom hosted `--backup-root`, check that destination
+with the CLI rather than the Settings tab.
+The tab does not run backups or restore drills and does not verify off-machine
+recovery.
 
 ## Allowlisted sources
 

@@ -19,6 +19,7 @@ from typing import BinaryIO
 from .inventory import AUDIT, CAREER, DATABASES, DATED_REPORT_DIRS, FIXED_REPORTS, HOSTED_AUDIT, is_report
 
 MANIFEST = Path("manifest.json")
+STATUS_MANIFEST_LIMIT = 1024 * 1024
 REPORT = Path("backup-report.md")
 STAMP = "%Y%m%dT%H%M%S.%fZ"
 SIDECARS = ("-wal", "-shm", "-journal")
@@ -212,10 +213,16 @@ def _check_layout(root: Path, names: set[Path]) -> None:
             raise BackupError("Backup contents do not match the manifest")
 
 
-def _load_manifest(root: Path, backup_id: str) -> dict[Path, str]:
+def _load_manifest(root: Path, backup_id: str, *, metadata_only: bool = False) -> dict[Path, str]:
     with _reader(root / MANIFEST, private=True) as stream:
         try:
-            data = json.load(stream)
+            if metadata_only:
+                content = stream.read(STATUS_MANIFEST_LIMIT + 1)
+                if len(content) > STATUS_MANIFEST_LIMIT:
+                    raise BackupError("Backup manifest exceeds the status size limit")
+                data = json.loads(content)
+            else:
+                data = json.load(stream)
         except RecursionError as exc:
             raise BackupError("Invalid backup manifest") from exc
     if not isinstance(data, dict) or data.get("version") != 1 or data.get("backup_id") != backup_id:
@@ -231,7 +238,8 @@ def _load_manifest(root: Path, backup_id: str) -> dict[Path, str]:
     files = {Path(name): digest for name, digest in entries.items()}
     if not DATABASES.keys() & files.keys():
         raise BackupError("Backup manifest contains no databases")
-    _check_layout(root, {MANIFEST, *files})
+    if not metadata_only:
+        _check_layout(root, {MANIFEST, *files})
     return files
 
 
@@ -486,3 +494,23 @@ def status(root: Path) -> dict:
             raise
         return _summary(selected, state="verification-failed")
     return _summary(None, state="no-backup")
+
+
+def published_status(root: Path) -> dict:
+    root = _absolute(root)
+    try:
+        _directory(root, private=True)
+    except FileNotFoundError:
+        return _summary(None, state="no-backup")
+    selected = _select(root, None)
+    if selected is None:
+        return _summary(None, state="no-backup")
+    try:
+        files = _load_manifest(root / selected, selected, metadata_only=True)
+    except FileNotFoundError:
+        replacement = _select(root, None)
+        if replacement is None or replacement == selected:
+            raise
+        selected = replacement
+        files = _load_manifest(root / selected, selected, metadata_only=True)
+    return _summary(selected, files, state="published")
