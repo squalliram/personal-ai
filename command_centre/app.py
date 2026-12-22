@@ -952,14 +952,15 @@ class CommandCentreApp:
                 self._assistant_failed("rate_limited", "Website Jarvis hit its limit of 30 questions an hour")
             return _error(429, "rate_limited", [("Retry-After", "600")])
         data = self._collect()
-        context = assistant.build_context(
-            now=data["now"], data=data, instagram=sources.instagram_drafts(self.settings), agents=sources.agents()
+        system, message = assistant.build_request(
+            question,
+            now=data["now"],
+            data=data,
+            instagram=sources.instagram_drafts(self.settings),
+            agents=sources.agents(),
         )
-        message = assistant.user_message(question, context)
         primary, primary_client = providers[0]
-        key = hashlib.sha256(
-            json.dumps([actor, primary, primary_client.text_model, assistant.SYSTEM_PROMPT, message]).encode()
-        ).digest()
+        key = hashlib.sha256(json.dumps([actor, primary, primary_client.text_model, system, message]).encode()).digest()
         cached = self._assistant_answer
         if cached and cached[0] == key and 0 <= self.monotonic() - cached[1] < assistant.ANSWER_CACHE_SECONDS:
             self.audit.record(
@@ -969,7 +970,7 @@ class CommandCentreApp:
         for name, client in providers:
             limit = assistant.WORKERS_ANSWER_TOKENS if name == "cloudflare" else assistant.MAX_ANSWER_TOKENS
             try:
-                answer = client.chat_text(assistant.SYSTEM_PROMPT, message, max_tokens=limit)
+                answer = client.chat_text(system, message, max_tokens=limit)
             except openai_client.AIError:
                 self.audit.record("assistant", "failure", actor=actor, client=request.client, provider=name)
                 continue
