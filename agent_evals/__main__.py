@@ -76,7 +76,7 @@ def main(argv: list[str] | None = None) -> int:
     except OSError:
         print("Could not write evaluation output.", file=sys.stderr)
         return 2
-    if args.live and not baseline:
+    if args.live and baseline_path is None:
         return int(any(not result.passed for result in results))
     return int(any(row.critical_regression for row in comparisons))
 

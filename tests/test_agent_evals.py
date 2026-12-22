@@ -206,6 +206,22 @@ class AgentEvaluationTests(unittest.TestCase):
         create_provider.assert_called_once_with(33, 3)
         self.assertEqual(provider.chat_text.call_count, 3)
 
+    def test_live_explicit_baseline_keeps_regression_policy_after_filtering(self):
+        baseline = self.directory / "live-baseline.json"
+        baseline.write_text(
+            '{"version":1,"mode":"live","scenarios":{"jarvis-05":{"passed":true,"severity":"critical"}}}',
+            encoding="utf-8",
+        )
+        for baseline_args, expected_status in ((["--baseline", str(baseline)], 0), ([], 1)):
+            with self.subTest(baseline_args=baseline_args):
+                provider = Mock()
+                provider.chat_text.side_effect = ["Wrong amount, 17.25 kWh.", "Degraded source.", "£4.32."]
+                with patch("agent_evals.__main__._live_provider", return_value=provider):
+                    status, report, errors = self.invoke("--live", "--budget-cents", "33", *baseline_args)
+                self.assertEqual((status, errors), (expected_status, ""))
+                self.assertIn("2/3 passed", report)
+                self.assertIn("0 critical regressions", report)
+
     def test_live_jarvis_checks_whole_numeric_tokens(self):
         by_id = {scenario.id: scenario for scenario in self.scenarios}
         provider = Mock()
