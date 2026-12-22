@@ -227,6 +227,14 @@ def _verify_files(root: Path, files: dict[Path, str]) -> None:
             raise BackupError(f"SHA-256 mismatch: {relative}")
         if relative in DATABASES:
             _validate_database(root / relative, DATABASES[relative])
+        elif relative.suffix == ".json":
+            with _reader(root / relative, private=True) as stream:
+                try:
+                    report = json.load(stream)
+                except ValueError as exc:
+                    raise BackupError(f"Invalid JSON report: {relative}") from exc
+            if not isinstance(report, dict):
+                raise BackupError(f"Invalid JSON report: {relative}")
 
 
 def _drill(source: Path, work_root: Path, backup_id: str) -> dict[Path, str]:

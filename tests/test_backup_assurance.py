@@ -67,7 +67,7 @@ class BackupAssuranceTests(unittest.TestCase):
             Path("reports/energy/dashboard/status.json"),
         }
         for report in expected_reports:
-            self.write(report, "generated report")
+            self.write(report, "{}" if report.suffix == ".json" else "generated report")
         ignored = (
             ".env",
             "credentials.json",
@@ -291,6 +291,16 @@ class BackupAssuranceTests(unittest.TestCase):
             self.run_backup(keep=1)
         self.assertEqual(list(self.destination.iterdir()), [first])
         self.assertEqual(service.verify(self.destination)["backup_id"], first.name)
+
+    def test_partial_dashboard_json_prevents_publication_and_pruning(self):
+        self.seed()
+        relative = Path("reports/energy/dashboard/data.json")
+        self.write(relative, '{"days": []}')
+        first = self.run_backup(keep=1)
+        self.write(relative, '{"days": [')
+        with self.assertRaisesRegex(service.BackupError, "Invalid JSON report: .*data.json"):
+            self.run_backup(keep=1)
+        self.assertEqual(list(self.destination.iterdir()), [first])
 
     def test_retention_preserves_old_inventory_until_covered(self):
         self.seed()

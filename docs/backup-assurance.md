@@ -30,8 +30,9 @@ publishes the snapshot. A snapshot contains the database and report paths
 listed below, `manifest.json` (SHA-256 for every payload file and the generated
 `backup-report.md`), and the Markdown report. A run with no allowlisted
 databases fails; absent databases on an otherwise successful run are reported
-in both JSON and Markdown. If a present file cannot be read, copied or verified,
-the run fails instead of silently skipping it.
+in both JSON and Markdown. Copied dashboard reports must parse as JSON objects.
+If a present file cannot be read, copied or verified, the run fails instead of
+silently skipping it.
 
 `status` is a read-only JSON interface for future Command Centre integration,
 also available as `backup_assurance.service.status(backup_root)`. It reports the
