@@ -84,7 +84,7 @@ def _items(value, low, high, field):
     return value
 
 
-def _url(value, field="url"):
+def _url(value, field="url", *, keep_fragment=False):
     value = _text(value, field, limit=2048)
     if any(char.isspace() or char == "\\" for char in value):
         raise Invalid(field)
@@ -107,7 +107,7 @@ def _url(value, field="url"):
             if not k.lower().startswith("utm_") and k.lower() not in TRACKERS
         )
     )
-    fragment = parts.fragment if parts.fragment.startswith(("/", "!")) else ""
+    fragment = parts.fragment if keep_fragment or parts.fragment.startswith(("/", "!")) else ""
     canonical = urlunsplit((parts.scheme, netloc, parts.path.rstrip("/") or "/", query, fragment))
     return value, canonical
 
@@ -179,7 +179,7 @@ def briefing(value):
 
 def _shelf(value):
     value = _object(value, ("title", "url", "relevance", "related"), optional=("summary", "status"))
-    url, canonical = _url(value["url"])
+    url, canonical = _url(value["url"], keep_fragment=True)
     return canonical, {
         "url": url,
         "title": _text(value["title"], "title", limit=200),
@@ -312,7 +312,7 @@ class CareerStore:
             canonical, entry = _shelf(value)
         elif action == "shelf-status":
             value = _object(value, ("url", "status"))
-            _, canonical = _url(value["url"])
+            _, canonical = _url(value["url"], keep_fragment=True)
             state = _choice(value["status"], STATES, "status")
         elif action == "proposals":
             entry = _proposal(value)

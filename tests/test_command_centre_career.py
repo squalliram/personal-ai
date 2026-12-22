@@ -149,6 +149,16 @@ class CareerTests(unittest.TestCase):
         self.assertEqual(view["briefings"][1]["opportunities"][0]["title"], "Corrected archive title")
         self.assertEqual(view["briefings"][1]["opportunities"][0]["vacancy"], "verified_open")
 
+    def test_reading_bookmarks_to_different_sections_keep_separate_progress(self):
+        resource = {"title": "Example guide", "relevance": "Example practice", "related": "Testing"}
+        self.write("shelf", {**resource, "url": URL + "#first"})
+        self.write("shelf", {**resource, "url": URL + "#second"})
+        self.write("shelf-status", {"url": URL + "?utm_source=sample#first", "status": "done"})
+        self.assertEqual(
+            {item["url"]: item["status"] for item in self.read()["shelf"] if item["url"].startswith(URL)},
+            {URL + "#first": "done", URL + "#second": "to_read"},
+        )
+
     def test_reading_progress_and_explicit_proposal_approval_do_not_trigger_external_work(self):
         resource = {
             "title": "Example guide",
