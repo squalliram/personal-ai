@@ -88,6 +88,8 @@ test("Career renders editorial editions, unknowns, and a read-only offline snaps
       await restoreSession();
     };
     globalThis.resetReload = () => { careerReloadView = false; session = { permission: "read" }; };
+    globalThis.skipToContent = () => { location.hash = "#main"; renderLocation(); };
+    globalThis.returnToCareer = () => { location.hash = "#career"; };
     globalThis.enableEditing = () => { session.permission = "recommend"; };
     render = recordRender;
     const originalLogin = showLogin;
@@ -121,6 +123,12 @@ test("Career renders editorial editions, unknowns, and a read-only offline snaps
   await context.reloadOffline();
   assert.match(nodes.get("view").textContent, /Offline copy.*Fixture offline summary/);
   assert.equal(nodes.get("view").nodes("form").length, 0);
+  context.skipToContent();
+  assert.equal(received, undefined);
+  assert.match(nodes.get("view").textContent, /Fixture offline summary/);
+  await context.reloadOffline();
+  assert.match(nodes.get("view").textContent, /Fixture offline summary/);
+  context.returnToCareer();
   context.resetReload();
   context.clearOffline();
   assert.match((await context.renderCareer(true)).textContent, /Career records are unavailable/);
@@ -141,6 +149,7 @@ test("Career renders editorial editions, unknowns, and a read-only offline snaps
   listener({ data: "session-ended" });
   assert.deepEqual(received, ["Your session has ended. Sign in again.", false]);
 
+  now -= 30000;
   await context.renderCareer(false);
   const discarded = [...storage.entries()][0];
   context.signOut();

@@ -3080,13 +3080,23 @@
     const result = await api("api/v1/session");
     if (owner !== signInCount) return;
     if (result.ok) showApp(result.data);
-    else if (result.status === 0 && location.hash === "#career") {
+    else if (result.status === 0 && isCareerOfflineLocation()) {
       const snapshot = loadCareerOffline();
       if (!snapshot) { showLogin(LOGIN_ERRORS.network_error); return; }
       clearTimeout(careerOfflineTimer);
       setCareerOffline(snapshot);
       setCareerReloadView(true);
     } else showLogin(result.status === 0 ? LOGIN_ERRORS.network_error : "", result.status === 401);
+  }
+
+  function isCareerOfflineLocation() {
+    return location.hash === "#career" || location.hash === "#main";
+  }
+
+  function renderLocation() {
+    if (careerReloadView) {
+      if (!isCareerOfflineLocation()) showLogin(LOGIN_ERRORS.network_error);
+    } else if (location.hash !== "#main") render();
   }
 
   function careerLink(url, title) {
@@ -3397,10 +3407,7 @@
     });
     if (typeof ResizeObserver !== "undefined") new ResizeObserver(syncTopbarHeight).observe(document.querySelector(".topbar"));
     else window.addEventListener("resize", syncTopbarHeight);
-    window.addEventListener("hashchange", () => {
-      if (careerReloadView && location.hash !== "#career") showLogin(LOGIN_ERRORS.network_error);
-      else render();
-    });
+    window.addEventListener("hashchange", renderLocation);
     for (const event of ["online", "offline"]) {
       window.addEventListener(event, () => {
         if (event === "online" && careerReloadView) restoreSession();
