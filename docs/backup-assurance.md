@@ -57,7 +57,9 @@ Local Command Centre uses the default
 destination for its checkout unless you set `COMMAND_CENTRE_BACKUP_ROOT` to the
 private destination used by the agent. The hosted deploy uses the agent's
 default destination for the stable data checkout and hosted app root,
-independent of the versioned release directory.
+independent of the versioned release directory. The managed deploy regenerates
+its configuration; for a custom hosted `--backup-root`, check that destination
+with the CLI rather than the Settings tab.
 The tab does not run backups or restore drills and does not verify off-machine
 recovery.
 

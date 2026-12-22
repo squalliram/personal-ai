@@ -484,5 +484,12 @@ def published_status(root: Path) -> dict:
     selected = _select(root, None)
     if selected is None:
         return _summary(None, state="no-backup")
-    files = _load_manifest(root / selected, selected, metadata_only=True)
+    try:
+        files = _load_manifest(root / selected, selected, metadata_only=True)
+    except FileNotFoundError:
+        replacement = _select(root, None)
+        if replacement is None or replacement == selected:
+            raise
+        selected = replacement
+        files = _load_manifest(root / selected, selected, metadata_only=True)
     return _summary(selected, files, state="published")

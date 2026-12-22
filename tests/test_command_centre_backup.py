@@ -4,7 +4,7 @@ import sqlite3
 import tempfile
 import unittest
 from contextlib import closing
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
 
@@ -46,13 +46,7 @@ class BackupAssuranceAPITests(unittest.TestCase):
         self.assertFalse(self.destination.exists())
 
     def test_reads_published_manifest_without_locking_or_verifying_payloads(self):
-        source_db = self.source / AUDIT
-        source_db.parent.mkdir()
-        with closing(sqlite3.connect(source_db)) as db:
-            db.executescript(SCHEMA)
-        with patch.object(service, "datetime", wraps=datetime) as clock:
-            clock.now.return_value = NOW
-            published = service.run(self.source, self.destination)
+        published = self.publish(NOW)
         backup_db = self.destination / published["backup_id"] / AUDIT
         before = checksum(backup_db)
         self.assertEqual(self.client.login().status, 200)
@@ -79,9 +73,31 @@ class BackupAssuranceAPITests(unittest.TestCase):
         self.assertEqual(service.status(self.destination)["state"], "verification-failed")
 
         manifest = backup_db.parent.parent / service.MANIFEST
-        with manifest.open("r+b") as stream:
-            stream.truncate(service.STATUS_MANIFEST_LIMIT + 1)
+        with manifest.open("ab") as stream:
+            stream.write(b" " * service.STATUS_MANIFEST_LIMIT)
         self.assertEqual(self.client.request("GET", ROUTE).status, 503)
+
+    def publish(self, instant, *, keep=service.DEFAULT_KEEP):
+        source_db = self.source / AUDIT
+        source_db.parent.mkdir(exist_ok=True)
+        if not source_db.exists():
+            with closing(sqlite3.connect(source_db)) as db:
+                db.executescript(SCHEMA)
+        with patch.object(service, "datetime", wraps=datetime) as clock:
+            clock.now.return_value = instant
+            return service.run(self.source, self.destination, keep=keep)
+
+    def test_retries_if_the_selected_snapshot_is_pruned(self):
+        previous = self.publish(NOW)["backup_id"]
+        latest = self.publish(NOW + timedelta(seconds=1), keep=1)["backup_id"]
+        self.assertFalse((self.destination / previous).exists())
+        self.assertEqual(self.client.login().status, 200)
+        select = service._select
+        with patch.object(service, "_select", side_effect=[previous, select(self.destination, None)]) as selected:
+            response = self.client.request("GET", ROUTE)
+        self.assertEqual(response.status, 200)
+        self.assertEqual(response.json()["backup_id"], latest)
+        self.assertEqual(selected.call_count, 2)
 
     def test_unavailable_destination_does_not_leak_details(self):
         self.destination.touch()

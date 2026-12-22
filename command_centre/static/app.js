@@ -77,14 +77,6 @@
     return el("dl", { class: "kv" }, entries.map(([k, v]) => el("div", {}, el("dt", {}, k), el("dd", {}, v ?? "Unavailable"))));
   }
 
-  function requestDeadline(ms) {
-    if (typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function") return AbortSignal.timeout(ms);
-    if (typeof AbortController === "undefined") return undefined;
-    const controller = new AbortController();
-    setTimeout(() => controller.abort(), ms);
-    return controller.signal;
-  }
-
   async function api(path, options) {
     const opts = options || {};
     const headers = { Accept: "application/json" };
@@ -1760,7 +1752,10 @@
 
   function backupCard(data, unavailable = "Backup status is unavailable right now.") {
     const title = "Backup & Recovery Assurance";
-    const scope = muted("Local-only · Off-machine recovery has not been verified.");
+    const scope = [
+      muted("Local-only · Off-machine recovery has not been verified."),
+      muted("Shows only the Command Centre backup destination. Managed deployments use the agent’s default destination."),
+    ];
     if (data?.state === "no-backup") return card(title, muted("No published local backup found."), scope);
     if (data?.state !== "published") return card(title, muted(unavailable), scope);
     const stamp = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})\.\d{6}Z$/.exec(data.backup_id);
@@ -1774,11 +1769,19 @@
       moduleList(data.missing_databases, (name) => [el("code", {}, name)], "No allowlisted databases missing."));
   }
 
+  function backupStatusDeadline() {
+    if (typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function") return AbortSignal.timeout(5000);
+    if (typeof AbortController === "undefined") return undefined;
+    const controller = new AbortController();
+    setTimeout(() => controller.abort(), 5000);
+    return controller.signal;
+  }
+
   async function refreshBackupCard(container) {
     const cached = cache.get(BACKUP_STATUS_PATH);
     if (cached && Date.now() - cached.at < CACHE_FRESH_MS) return;
     const epoch = cacheEpoch;
-    const result = await fetchData(BACKUP_STATUS_PATH, { signal: requestDeadline(5000) });
+    const result = await fetchData(BACKUP_STATUS_PATH, { signal: backupStatusDeadline() });
     if (epoch !== cacheEpoch || !container.isConnected) return;
     if (result.status === 401) { showLogin("Your session has ended. Sign in again."); return; }
     container.replaceChildren(backupCard(result.ok ? result.data : null));
@@ -1972,7 +1975,13 @@
     holdRequests.set(key, request);
     const definite = (r) => r.ok || [400, 401, 404, 409].includes(r.status);
     // A request that hangs counts as unanswered, so the retries and the unknown-state warning still happen.
-    const deadline = () => requestDeadline(15000);
+    const deadline = () => {
+      if (typeof AbortSignal !== "undefined" && AbortSignal.timeout) return AbortSignal.timeout(15000);
+      if (typeof AbortController === "undefined") return undefined;
+      const controller = new AbortController();
+      setTimeout(() => controller.abort(), 15000);
+      return controller.signal;
+    };
     request.promise = (async () => {
       // Saved before sending, so a reload while this is in flight resends it rather than trusting the old state.
       const saved = rememberHold(draft.draft_id, { token, body });
@@ -2981,7 +2990,7 @@
     const view = document.createDocumentFragment();
     await (VIEWS[section[0]] ? VIEWS[section[0]](view, { background }) : placeholder(view, section[0]));
     clearTimeout(loading);
-    if (current !== renderCount) return;
+    if (current !== renderCount || !session) return;
     if (background && section[0] === "energy" && energyRefreshOwner !== null) return; // a refresh began while this render loaded
     const editing = document.activeElement && $("view").contains(document.activeElement) && document.activeElement.matches("input, textarea, select");
     // Unsent uploads and changed music choices would be lost if the form were rebuilt.
@@ -3005,7 +3014,8 @@
     if ($("view-status").textContent === "Loading…") $("view-status").textContent = "";
     if (options && options.notice) $("view-status").textContent = options.notice;
     sectionViews.set(section[0], { nodes, title, status: $("view-status").textContent });
-    if (section[0] === "settings") void refreshBackupCard($("settings-backup"));
+    const backupPanel = section[0] === "settings" && $("settings-backup");
+    if (backupPanel) void refreshBackupCard(backupPanel);
     if (section[0] !== "overview" && $("view-title").textContent !== section[1]) $("view-title").textContent = section[1];
     $("nav").classList.remove("open");
     $("menu-toggle").setAttribute("aria-expanded", "false");

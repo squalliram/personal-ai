@@ -24,18 +24,24 @@ class Element {
   }
 }
 
-async function section(id, payloads, {refresh = true, abortSignal = AbortSignal, timer = setTimeout} = {}) {
+async function section(id, payloads, {refresh = true, abortSignal = AbortSignal, timer = setTimeout, viaRender = false} = {}) {
   const context = vm.createContext({
-    window: {}, Node: Element, document: { createElement: (tag) => new Element(tag), createTextNode: String },
-    requests: [], payloads, view: new Element("main"), AbortSignal: abortSignal, AbortController, setTimeout: timer,
+    window: {}, Node: Element, location: {hash: `#${id}`}, document: {
+      createElement: (tag) => new Element(tag), createTextNode: String, querySelectorAll: () => [],
+      createDocumentFragment: () => new Element("fragment"), getElementById: () => ({}),
+    },
+    requests: [], payloads, view: new Element("main"), AbortSignal: abortSignal, AbortController, setTimeout: timer, clearTimeout,
   });
   const boot = 'document.addEventListener("DOMContentLoaded", boot);';
   assert.ok(script.includes(boot));
   vm.runInContext(script.replace(boot, `
     globalThis.views = VIEWS;
+    globalThis.renderView = render;
     load = async (path) => {
       requests.push(path);
-      return payloads[path];
+      const data = await payloads[path];
+      if (data?.status === 401) { session = null; return null; }
+      return data;
     };
     session = { permission: "read", remembered: true };
     sessionsCard = passkeyCard = auditCard = preferencesCard = () => null;
@@ -45,7 +51,8 @@ async function section(id, payloads, {refresh = true, abortSignal = AbortSignal,
       return {ok: Boolean(data), data};
     };
   `), context);
-  await context.views[id](context.view);
+  if (viaRender) await context.renderView();
+  else await context.views[id](context.view);
   const mountBackup = async () => {
     const panel = context.view.nodes("div").find((node) => node.attributes.id === "settings-backup");
     panel.isConnected = true;
@@ -209,6 +216,7 @@ test("Settings renders independently of backup status and then shows the local m
   assert.match(backup.textContent, /Backup & Recovery Assurance.*Published after a local restore drill.*Current file integrity is not checked here/);
   assert.match(backup.textContent, /Latest snapshot \(London\).*9 Jun 2027.*09:00/);
   assert.match(backup.textContent, /Local-only · Off-machine recovery has not been verified/);
+  assert.match(backup.textContent, /Managed deployments use the agent’s default destination/);
   assert.match(backup.textContent, /Measured report count in manifest 2.*Databases listed in the manifest data\/command_centre.sqlite3.*Databases missing from this backup data\/instagram.sqlite3/);
   for (const tag of ["form", "button", "input"]) assert.equal(backup.nodes(tag).length, 0);
 });
@@ -230,4 +238,10 @@ test("Settings loads backup status without AbortSignal.timeout", async () => {
   assert.deepEqual(timers, [5000]);
   assert.ok(requests.includes("api/v1/backup-assurance"));
   assert.match(view.textContent, /No published local backup found/);
+});
+
+test("Settings does not start a backup request if a dependency ends the session", async () => {
+  const { requests } = await section("settings", {"api/v1/automations": {status: 401}}, {refresh: false, viaRender: true});
+  assert.ok(requests.includes("api/v1/automations"));
+  assert.ok(!requests.includes("api/v1/backup-assurance"));
 });
