@@ -94,7 +94,19 @@ cPanel hosting is planned for Phase 6 and needs approval.
 
 ## Back up your data
 
-Reports and databases under `reports/` and `data/` are deliberately not in Git, so a lost disk means lost history. Use the SQLite backup API rather than copying live database files. **If this run includes Mortgage, first stop Command Centre and any other writers to its mortgage and audit databases.** The two files are copied separately and must not change between the copies.
+Reports and databases under `reports/` and `data/` are deliberately not in Git.
+Use the [backup and recovery assurance agent](../backup-assurance.md) to make
+verified SQLite snapshots without stopping the apps. The agent keeps the
+per-checkout convention under `~/personal-ai-backups`, but does not manage manual
+backups or include Mortgage. Use the manual procedure below for Mortgage. A
+local backup alone does not protect against a lost disk.
+
+### Manual SQLite backup (legacy fallback)
+
+Use the SQLite backup API rather than copying live database files. **If this
+run includes Mortgage, first stop Command Centre and any other writers to its
+mortgage and audit databases.** The two files are copied separately and must
+not change between the copies.
 
 ```sh
 (
@@ -167,7 +179,38 @@ fi
 )
 ```
 
-Run it from each checkout that holds data you care about (this branch and the main checkout). Copy `~/personal-ai-backups` somewhere off the machine. Restore by stopping the app, replacing the file and restarting.
+Run the fallback from each checkout that holds data you need. It does not
+automatically verify its copies or retain history. Before transferring the
+backup, run `sqlite3 -readonly /path/to/copied.sqlite3 'PRAGMA integrity_check;'`
+for each database being transferred, including both files in the printed
+`mortgage-pair.*` directory if this run included Mortgage. Require
+exactly `ok` from each check; if any check fails, do not replace an existing
+off-machine copy with that backup.
+
+Use approved encrypted storage to copy the checked files off-machine,
+preserving private permissions, before a later run replaces the local files.
+Keep a Mortgage pair together in its named directory.
+On another machine, fetch the copies into a private scratch directory and
+repeat the integrity checks against the fetched files. Confirm the expected
+tables and records are present there. The manual files have no agent manifest
+and cannot be checked with the agent's `verify` or `restore-drill` commands.
+
+Restore only in an approved recovery window. Stop the relevant apps and other
+database readers and writers, set aside the current database and its sidecars,
+then install the checked standalone copy at the configured database path with
+the correct private ownership and permissions. Never reuse the old WAL or SHM
+files with the restored copy. Smoke-test read-only before resuming writes.
+If you restored the Command Centre audit database, keep the Telegram webhook
+disabled while reconciling update IDs. For the same bot, compare the
+`telegram_updates.update_id` values in the preserved pre-restore audit database
+and the checked recovery copy. In the approved restore window, merge the IDs
+missing from the recovery copy before putting it into service. If the
+pre-restore database is unavailable or unreadable, the webhook CLI can report
+the pending update count but cannot identify which updates were already
+handled. Re-enabling the webhook preserves pending updates, so leave it
+disabled until the owner decides whether to accept possible duplicate replies.
+See the
+[recovery precautions](../backup-assurance.md#restore-and-off-machine-verification).
 
 The local defaults are `data/mortgage.sqlite3` and `data/command_centre.sqlite3`. The command honors exported `COMMAND_CENTRE_MORTGAGE_DB` and `COMMAND_CENTRE_AUDIT_DB`; for overrides only in `.env`, set `MORTGAGE_DB_FOR_BACKUP` and `AUDIT_DB_FOR_BACKUP` explicitly. On an approved hosted installation, run from the stable checkout (not the active release directory) and set both backup overrides to the absolute live paths. The standard hosted mortgage database is beside the persistent audit database.
 
