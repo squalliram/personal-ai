@@ -255,7 +255,7 @@ class CareerStore:
             yield conn
 
     @staticmethod
-    def _upsert(conn, canonical, row, now):
+    def _record(conn, canonical, row, now, *, archive_only=False):
         employer = " ".join(row["employer"].casefold().split())
         req = row["requisition_id"]
         by_req = (
@@ -280,6 +280,8 @@ class CareerStore:
             and (req not in (None, old["requisition_id"]) or employer != " ".join(old["employer"].casefold().split()))
         ):
             raise Conflict("opportunity_identity")
+        if archive_only:
+            return {**row, "id": previous[0]} if previous else row
         if previous:
             row = {**row, "requisition_id": req or old["requisition_id"]}
             ident = previous[0]
@@ -327,13 +329,23 @@ class CareerStore:
 
         with self._write() as conn:
             if action in ("opportunities", "briefings"):
+                archive_only = False
                 if action == "briefings":
                     intake = _json([entry, values])
                     old = conn.execute("SELECT intake FROM briefings WHERE week=?", (entry["week"],)).fetchone()
                     if old and old[0] == intake:
                         return
-                rows = [self._upsert(conn, canonical, row, now) for canonical, row in values]
-                if len({row["id"] for row in rows}) != len(rows):
+                    latest = conn.execute("SELECT MAX(week) FROM briefings").fetchone()[0]
+                    archive_only = latest is not None and entry["week"] <= latest
+                urls = {canonical for canonical, _ in values}
+                requisitions = [
+                    (" ".join(row["employer"].casefold().split()), row["requisition_id"])
+                    for _, row in values
+                    if row["requisition_id"]
+                ]
+                rows = [self._record(conn, canonical, row, now, archive_only=archive_only) for canonical, row in values]
+                ids = [row["id"] for row in rows if "id" in row]
+                if len(urls) != len(rows) or len(set(requisitions)) != len(requisitions) or len(set(ids)) != len(ids):
                     raise Conflict("duplicate_opportunity")
                 if action == "briefings":
                     entry["opportunities"] = rows

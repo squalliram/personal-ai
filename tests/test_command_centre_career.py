@@ -134,6 +134,21 @@ class CareerTests(unittest.TestCase):
         self.assertEqual(self.read()["briefings"], view["briefings"])
         self.assertEqual(self.read()["opportunities"], view["opportunities"])
 
+    def test_editing_an_earlier_edition_does_not_reopen_a_live_opportunity(self):
+        first = edition("2027-01-04", role(vacancy="verified_open", last_verified_at="2027-01-04T09:00:00+00:00"))
+        self.write("briefings", first)
+        self.write("briefings", edition("2027-01-11", role(vacancy="closed_stale")))
+        live = self.read()["opportunities"]
+        first["top_watch"]["development"] = "Corrected headline"
+        self.write("briefings", first)
+        first["opportunities"][0]["title"] = "Corrected archive title"
+        self.write("briefings", first)
+        view = self.read()
+        self.assertEqual(view["opportunities"], live)
+        self.assertEqual(view["briefings"][1]["top_watch"]["development"], "Corrected headline")
+        self.assertEqual(view["briefings"][1]["opportunities"][0]["title"], "Corrected archive title")
+        self.assertEqual(view["briefings"][1]["opportunities"][0]["vacancy"], "verified_open")
+
     def test_reading_progress_and_explicit_proposal_approval_do_not_trigger_external_work(self):
         resource = {
             "title": "Example guide",
