@@ -64,6 +64,7 @@ class Settings:
     telegram_bot_token: str | None = field(default=None, repr=False)
     telegram_chat_id: str | None = field(default=None, repr=False)
     telegram_webhook_secret: str | None = field(default=None, repr=False)
+    badminton_db: Path | None = None
 
 
 def load_settings(root: Path = ROOT, environ: Mapping[str, str] | None = None) -> Settings:
@@ -112,6 +113,7 @@ def load_settings(root: Path = ROOT, environ: Mapping[str, str] | None = None) -
         passkeys_db=path("PASSKEYS_DB", "data/command_centre_passkeys.sqlite3"),
         energy_refresh_dir=path("ENERGY_REFRESH_DIR", "data/energy-refresh"),
         notifications_db=path("NOTIFICATIONS_DB", "data/notifications.sqlite3"),
+        badminton_db=path("BADMINTON_DB", "data/badminton.sqlite3"),
         # A malformed token leaves the ingest endpoint off rather than accepting a weak credential.
         notify_ingest_token=ingest if NOTIFY_INGEST_TOKEN.fullmatch(ingest or "") else None,
         telegram_bot_token=bot_token,

@@ -17,6 +17,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from badminton.reports import build_report, report_start
+from badminton.storage import read_sessions
 from instagram_agent import content_plan as instagram_content_plan
 from instagram_agent import learnings as instagram_learnings
 from instagram_agent import music as instagram_music
@@ -82,6 +84,26 @@ def _health(
         "summary": summary,
         "evidence": evidence,
         "checked_at": now.isoformat(timespec="seconds"),
+    }
+
+
+def badminton_summary(settings: Settings, now: datetime, *, goal: str | None = None) -> dict:
+    today = now.astimezone(LONDON).date()
+    records = []
+    state, summary = "not_configured", "No badminton training database yet."
+    if settings.badminton_db is not None:
+        try:
+            with closing(connect_read_only(settings.badminton_db)) as conn:
+                records = read_sessions(conn, report_start(today), today)
+        except FileNotFoundError:
+            pass
+        except (sqlite3.Error, OSError, ValueError):
+            state, summary = "degraded", "Badminton training database could not be read."
+        else:
+            state, summary = "operational", "Badminton training database is readable."
+    return {
+        **build_report(records, today, goal=goal),
+        "health": _health("badminton", "Badminton", "badminton", "sqlite", state, summary, now),
     }
 
 
@@ -358,7 +380,7 @@ NOT_IMPLEMENTED = (
         "family",
         "No family calendar, school or travel source exists in this repository.",
     ),
-    ("health_fitness", "Health and fitness", "health", "No badminton, swimming, sleep or nutrition source exists."),
+    ("health_fitness", "General health and fitness", "health", "No swimming, sleep or nutrition source exists."),
     (
         "caldav",
         "CalDAV calendar",
@@ -419,7 +441,8 @@ MODULES = (
     ("career", "Career", "not_implemented", 3, ("career",), "No job-monitoring workflow exists yet."),
     ("finance", "Finance", "not_implemented", 3, ("finance",), "No mortgage or finance source exists yet."),
     ("family", "Family", "not_implemented", 3, ("family",), "No family source exists yet."),
-    ("health", "Health", "not_implemented", 3, ("health_fitness",), "No health or fitness source exists yet."),
+    ("health", "Health", "not_implemented", 3, ("health_fitness",),
+     "No Health dashboard yet. Badminton training is available through the local Command Centre API."),
     ("agents", "AI Agents", "partial", 5, ("daily_briefing", "octopus_energy"),
      "Registry of the agents defined in agents/. Execution evidence appears under Automations. Agents cannot be started from here yet."),
     ("automations", "Automations", "available", 1, ("octopus_energy", "daily_briefing"),

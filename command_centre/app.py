@@ -28,6 +28,11 @@ from urllib.parse import parse_qs
 from zoneinfo import ZoneInfo
 
 import notifications
+from badminton.models import Session as BadmintonSession
+from badminton.models import ValidationError as BadmintonValidationError
+from badminton.recommendations import validate_goal
+from badminton.sessions import log_session as log_badminton_session
+from badminton.storage import DuplicateSessionError
 from instagram_agent import clips as instagram_clips
 from instagram_agent import cloudflare_client, openai_client
 from instagram_agent import content_plan as instagram_content_plan
@@ -354,6 +359,8 @@ class CommandCentreApp:
             ("GET", "/api/v1/energy/refresh"): Route(self.energy_refresh_status, Permission.READ),
             ("POST", "/api/v1/energy/refresh"): Route(self.energy_refresh, Permission.RECOMMEND, csrf=True),
             ("GET", "/api/v1/briefing/runs"): Route(self.briefing_runs, Permission.READ),
+            ("GET", "/api/v1/badminton"): Route(self.badminton_summary, Permission.READ),
+            ("POST", "/api/v1/badminton/sessions"): Route(self.badminton_log_session, Permission.RECOMMEND, csrf=True),
             ("GET", "/api/v1/audit"): Route(self.audit_log, Permission.READ),
             ("GET", "/api/v1/audit/export"): Route(self.audit_export, Permission.READ),
             ("GET", "/api/v1/sessions"): Route(self.session_list, Permission.READ),
@@ -1089,6 +1096,37 @@ class CommandCentreApp:
             return _error(400, "invalid_parameters")
         snapshot = sources.briefing_snapshot(self.settings, int(raw))
         return 200, snapshot, []
+
+    def badminton_summary(self, request: Request) -> Result:
+        try:
+            goal = request.query("goal")
+            validate_goal(goal)
+        except ValueError:
+            return _error(400, "invalid_parameters")
+        return 200, sources.badminton_summary(self.settings, self._now(), goal=goal), []
+
+    def badminton_log_session(self, request: Request) -> Result:
+        path = self.settings.badminton_db
+        if path is None:
+            return _error(503, "badminton_unavailable")
+        try:
+            body, error = _json_body(request.environ, limit=48 * 1024)
+        except RecursionError:
+            return _error(400, "invalid_request")
+        if error is not None:
+            return error
+        try:
+            record = log_badminton_session(BadmintonSession.from_payload(body), path=path, now=self._now())
+        except BadmintonValidationError as exc:
+            return 400, {"error": "invalid_badminton_session", "field": str(exc)}, []
+        except DuplicateSessionError:
+            self.audit.record("badminton_session", "duplicate", actor="owner")
+            return _error(409, "duplicate_badminton_session")
+        except (OSError, sqlite3.Error):
+            self.audit.record("badminton_session", "unavailable", actor="owner")
+            return _error(503, "badminton_unavailable")
+        self.audit.record("badminton_session", "success", actor="owner", session_id=record.id)
+        return 201, {"id": record.id, "recorded_at": record.recorded_at}, []
 
     def _audit_action(self, request: Request) -> tuple[str | None, bool]:
         action = request.query("action") or None
