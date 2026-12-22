@@ -21,8 +21,9 @@ different private destination. Do not share an explicit destination between
 different source checkouts or source configurations. Destinations must be
 outside the source roots, owned by the invoking user, and private (directories
 `0700`, files `0600`). Use a filesystem with directory locks, atomic rename and
-directory fsync; the agent rejects symlinks in the paths it uses. Use the real
-path (for example, `pwd -P`) if an ancestor is a symlink.
+directory fsync. Local durability still depends on whether that storage
+honors fsync across power loss. The agent rejects symlinks in the paths it uses.
+Use the real path (for example, `pwd -P`) if an ancestor is a symlink.
 
 Snapshots use UTC IDs such as `20261212T153405.123456Z`. `run` stages the backup,
 checks that it can restore the files to a disposable directory, and only then
@@ -105,9 +106,12 @@ columns, not application behavior, every migration or semantic correctness.
 
 ## Restore and off-machine verification
 
-1. **Copy off-machine.** Use your approved encrypted mechanism to copy an
-   entire published ID directory (preserving the name and private modes) to
-   independently recoverable storage. Maintain independent retention there.
+1. **Copy off-machine.** Coordinate with anyone who runs the agent: finish
+   the copy before another `run` against the same backup root can prune the
+   selected ID. External copy tools do not hold the agent's destination lock.
+   Use your approved encrypted mechanism to copy the entire published ID
+   directory (preserving its name and private modes) to independently
+   recoverable storage. Maintain independent retention there.
 2. **Test what you copied.** On another machine, fetch/decrypt that copy into
    a private parent directory and run
    `python3.12 -m backup_assurance --backup-root /private/fetched restore-drill ID`.

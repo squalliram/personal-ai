@@ -10,6 +10,7 @@ import tempfile
 import threading
 import unittest
 from contextlib import closing
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
 
@@ -318,6 +319,9 @@ class BackupAssuranceTests(unittest.TestCase):
 
     def test_retention_failure_returns_published_id_and_hides_partial_deletion(self):
         self.seed()
+        clock = patch.object(service, "datetime", wraps=datetime)
+        clock.start().now.side_effect = [datetime(2026, 1, 1, 0, 0, second, tzinfo=timezone.utc) for second in (0, 1)]
+        self.addCleanup(clock.stop)
         previous = self.run_backup(keep=1)
         retired = self.destination / f".retired-{previous.name}"
         real_rmtree = shutil.rmtree
