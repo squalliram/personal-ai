@@ -127,15 +127,18 @@ done
 ```
 
 Run the fallback from each checkout that holds data you need. It does not
-verify its copies or retain history. After it finishes, use approved encrypted
-storage to copy the resulting per-checkout backup directory off-machine,
-preserving private permissions, before a later run replaces those files.
+automatically verify its copies or retain history. Before transferring the
+backup, run `sqlite3 -readonly /path/to/copied.sqlite3 'PRAGMA integrity_check;'`
+for every database in the resulting per-checkout backup directory. Require
+exactly `ok` from each check; if any check fails, do not replace an existing
+off-machine copy with that backup.
 
-On another machine, fetch the copies into a private scratch directory. For each
-copied database, run `sqlite3 -readonly /path/to/copied.sqlite3 'PRAGMA integrity_check;'`
-and require exactly `ok`. Confirm the expected tables and records are present in
-the scratch copies. The manual files have no agent manifest and cannot be
-checked with the agent's `verify` or `restore-drill` commands.
+Use approved encrypted storage to copy the checked directory off-machine,
+preserving private permissions, before a later run replaces the local files.
+On another machine, fetch the copies into a private scratch directory and
+repeat the integrity checks against the fetched files. Confirm the expected
+tables and records are present there. The manual files have no agent manifest
+and cannot be checked with the agent's `verify` or `restore-drill` commands.
 
 Restore only in an approved recovery window. Stop the relevant apps and other
 database readers and writers, set aside the current database and its sidecars,
@@ -143,9 +146,15 @@ then install the checked standalone copy at the configured database path with
 the correct private ownership and permissions. Never reuse the old WAL or SHM
 files with the restored copy. Smoke-test read-only before resuming writes.
 If you restored the Command Centre audit database, keep the Telegram webhook
-disabled until you reconcile its update deduplication state against external
-state. Updates already handled after the backup may be missing from the
-restored database and could be answered again if Telegram retries them. See the
+disabled while reconciling update IDs. For the same bot, compare the
+`telegram_updates.update_id` values in the preserved pre-restore audit database
+and the checked recovery copy. In the approved restore window, merge the IDs
+missing from the recovery copy before putting it into service. If the
+pre-restore database is unavailable or unreadable, the webhook CLI can report
+the pending update count but cannot identify which updates were already
+handled. Re-enabling the webhook preserves pending updates, so leave it
+disabled until the owner decides whether to accept possible duplicate replies.
+See the
 [recovery precautions](../backup-assurance.md#restore-and-off-machine-verification).
 
 ## Verification
