@@ -78,7 +78,7 @@ CREATE TABLE IF NOT EXISTS milestone_completions (
 
 
 @contextmanager
-def write(path: Path) -> Iterator[sqlite3.Connection]:
+def write(path: Path, audit_path: Path) -> Iterator[sqlite3.Connection]:
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.is_symlink():
         raise OSError("refusing a symlinked mortgage database")
@@ -89,10 +89,19 @@ def write(path: Path) -> Iterator[sqlite3.Connection]:
             raise OSError("invalid mortgage database") from None
     else:
         os.close(fd)
-    with closing(sqlite3.connect(path, timeout=5)) as conn:
+    if audit_path.is_symlink():
+        raise OSError("refusing a symlinked audit database")
+    with closing(sqlite3.connect(path.absolute().as_uri(), timeout=5, uri=True)) as conn:
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys=ON")
         conn.executescript(SCHEMA)
+        conn.execute("ATTACH DATABASE ? AS cc_audit", (audit_path.absolute().as_uri() + "?mode=rw",))
+        conn.execute("PRAGMA main.synchronous=FULL")
+        conn.execute("PRAGMA cc_audit.synchronous=FULL")
         with conn:
             conn.execute("BEGIN IMMEDIATE")
+            # SQLite only guarantees crash-atomic commits across attached stores with disk rollback journals.
+            for schema in ("main", "cc_audit"):
+                if conn.execute(f"PRAGMA {schema}.journal_mode").fetchone()[0] not in ("delete", "truncate", "persist"):
+                    raise sqlite3.OperationalError("mortgage audit requires rollback journals")
             yield conn

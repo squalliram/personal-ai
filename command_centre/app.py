@@ -1088,8 +1088,16 @@ class CommandCentreApp:
             if error:
                 return error
             data = validate(body, self._now().date())
-            with mortgage_storage.write(self.mortgage_db) as conn:
+            with mortgage_storage.write(self.mortgage_db, self.audit.path) as conn:
                 saved = insert(conn, data)
+                self.audit.record(
+                    "mortgage_write",
+                    "success",
+                    actor="owner",
+                    connection=conn,
+                    path=request.path,
+                    **{key: value for key, value in saved.items() if key.endswith("_id")},
+                )
         except mortgage_models.InputError as exc:
             return 400, {"error": "invalid_parameters", "detail": str(exc)}, []
         except RecursionError:
@@ -1100,7 +1108,6 @@ class CommandCentreApp:
             return _error(409, "duplicate_record")
         except (OSError, sqlite3.Error):
             return _error(503, "unavailable")
-        self._audit_mortgage("mortgage_write", "success", request.path)
         return 201, saved, []
 
     def _audit_mortgage(self, action: str, outcome: str, path: str) -> None:

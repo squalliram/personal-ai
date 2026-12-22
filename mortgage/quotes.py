@@ -105,7 +105,7 @@ def preview(body: object, today: date) -> dict:
 
 
 def add(conn: sqlite3.Connection, data: dict) -> dict:
-    profiles.require_profile(conn, data["profile_id"])
+    data = {**data, "profile_id": profiles.require_profile(conn, data["profile_id"])}
     identity = {key: data[key] for key in QUOTE_COLUMNS}
     for key in ("provider", "conditions"):
         if identity[key] is not None:
@@ -122,12 +122,13 @@ def add(conn: sqlite3.Connection, data: dict) -> dict:
     return {"quote_id": cursor.lastrowid}
 
 
-def dated(conn: sqlite3.Connection, profile_id: int, as_of: date) -> list[dict]:
+def dated(conn: sqlite3.Connection, profile_id: str, as_of: date) -> list[dict]:
     return [
         dict(row)
         for row in conn.execute(
             f"SELECT id,{','.join(QUOTE_COLUMNS)},source_ref,entry_method,recorded_at FROM quotes "
-            "WHERE profile_id=? AND quote_date<=? ORDER BY quote_date DESC,id DESC",
+            "WHERE profile_id=(SELECT id FROM profiles WHERE reminder_ref=?) AND quote_date<=? "
+            "ORDER BY quote_date DESC,id DESC",
             (profile_id, as_of.isoformat()),
         )
     ]

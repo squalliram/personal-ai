@@ -43,28 +43,31 @@ def balance_input(body: object, today: date) -> dict:
     }
 
 
-def require_profile(conn: sqlite3.Connection, profile_id: int) -> None:
-    if conn.execute("SELECT id FROM profiles WHERE id=?", (profile_id,)).fetchone() is None:
+def require_profile(conn: sqlite3.Connection, profile_id: str) -> int:
+    row = conn.execute("SELECT id FROM profiles WHERE reminder_ref=?", (profile_id,)).fetchone()
+    if row is None:
         raise models.NotFoundError("profile")
+    return row["id"]
 
 
 def add_revision(conn: sqlite3.Connection, data: dict) -> dict:
     profile_id = data["profile_id"]
     if profile_id is None:
-        profile_id = conn.execute("INSERT INTO profiles DEFAULT VALUES").lastrowid
+        key = conn.execute("INSERT INTO profiles DEFAULT VALUES").lastrowid
+        profile_id = conn.execute("SELECT reminder_ref FROM profiles WHERE id=?", (key,)).fetchone()[0]
     else:
-        require_profile(conn, profile_id)
+        key = require_profile(conn, profile_id)
     cursor = conn.execute(
         "INSERT INTO profile_revisions(profile_id,effective_date,property_value_pence,term_months,provider,"
         "product_type,payment_pence,product_expiry) VALUES (:profile_id,:effective_date,:property_value_pence,"
         ":term_months,:provider,:product_type,:payment_pence,:product_expiry)",
-        {**data, "profile_id": profile_id},
+        {**data, "profile_id": key},
     )
     return {"profile_id": profile_id, "revision_id": cursor.lastrowid}
 
 
 def add_balance(conn: sqlite3.Connection, data: dict) -> dict:
-    require_profile(conn, data["profile_id"])
+    data = {**data, "profile_id": require_profile(conn, data["profile_id"])}
     existing = conn.execute(
         "SELECT balance_pence FROM balance_snapshots WHERE profile_id=:profile_id AND observed_on=:observed_on "
         "ORDER BY id DESC LIMIT 1",
@@ -87,7 +90,10 @@ def current_profiles(conn: sqlite3.Connection, as_of: date) -> list[dict]:
     return [
         dict(row)
         for row in conn.execute(
-            "SELECT revision.* FROM profiles p JOIN profile_revisions revision ON revision.id=("
+            "SELECT revision.id,p.reminder_ref AS profile_id,revision.effective_date,revision.property_value_pence,"
+            "revision.term_months,revision.provider,revision.product_type,revision.payment_pence,"
+            "revision.product_expiry,revision.recorded_at "
+            "FROM profiles p JOIN profile_revisions revision ON revision.id=("
             "SELECT id FROM profile_revisions WHERE profile_id=p.id AND effective_date<=? "
             "ORDER BY effective_date DESC,id DESC LIMIT 1) ORDER BY p.id",
             (as_of.isoformat(),),
@@ -95,14 +101,18 @@ def current_profiles(conn: sqlite3.Connection, as_of: date) -> list[dict]:
     ]
 
 
-def history(conn: sqlite3.Connection, profile_id: int, as_of: date) -> tuple[list[dict], list[dict]]:
+def history(conn: sqlite3.Connection, profile_id: str, as_of: date) -> tuple[list[dict], list[dict]]:
     params = (profile_id, as_of.isoformat())
     balances = conn.execute(
-        "SELECT * FROM balance_snapshots WHERE profile_id=? AND observed_on<=? ORDER BY observed_on DESC,id DESC",
+        "SELECT b.* FROM balance_snapshots b JOIN profiles p ON p.id=b.profile_id "
+        "WHERE p.reminder_ref=? AND observed_on<=? ORDER BY observed_on DESC,b.id DESC",
         params,
     )
     revisions = conn.execute(
-        "SELECT * FROM profile_revisions WHERE profile_id=? AND effective_date<=? ORDER BY effective_date DESC,id DESC",
+        "SELECT r.* FROM profile_revisions r JOIN profiles p ON p.id=r.profile_id "
+        "WHERE p.reminder_ref=? AND effective_date<=? ORDER BY effective_date DESC,r.id DESC",
         params,
     )
-    return [dict(row) for row in balances], [dict(row) for row in revisions]
+    return [{**row, "profile_id": profile_id} for row in balances], [
+        {**row, "profile_id": profile_id} for row in revisions
+    ]

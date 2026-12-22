@@ -35,8 +35,10 @@ def integer(value: object, minimum: int, maximum: int) -> int:
     return value
 
 
-def record_id(value: object) -> int:
-    return integer(value, 1, 2**63 - 1)
+def record_id(value: object) -> str:
+    if not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{32}", value):
+        raise InputError("invalid record ID")
+    return value
 
 
 def pence(value: object, *, minimum: int = 0) -> int:

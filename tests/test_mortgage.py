@@ -2,14 +2,12 @@
 
 from __future__ import annotations
 
-import io
 import sqlite3
 import tempfile
 import unittest
-from contextlib import closing, redirect_stderr
+from contextlib import closing
 from datetime import date, datetime, timezone
 from pathlib import Path
-from unittest.mock import patch
 
 from command_centre_fixtures import PASSWORD_HASH, Client, Clock, checksum, make_app, make_settings
 
@@ -197,20 +195,34 @@ class MortgageAPITests(unittest.TestCase):
         for query in ("horizon_months=0", "horizon_months=12&horizon_months=6", "as_of=2026-06-16"):
             self.assertEqual(self.client.request("GET", "/api/v1/mortgage", query=query).status, 400)
 
-    def test_post_commit_audit_failure_still_returns_saved_profile(self):
-        error_log = io.StringIO()
-        with (
-            patch.object(
-                self.client.app.audit,
-                "record",
-                side_effect=sqlite3.OperationalError("sensitive storage detail"),
-            ),
-            redirect_stderr(error_log),
-        ):
-            identifier = self.profile()
+    def test_audit_failure_rolls_back_profile_write(self):
+        audit = self.client.app.audit
+        previous = audit.recent()
+        with closing(sqlite3.connect(audit.path)) as conn, conn:
+            conn.execute(
+                "CREATE TRIGGER refuse_mortgage_audit BEFORE INSERT ON audit_log "
+                "WHEN NEW.action='mortgage_write' BEGIN SELECT RAISE(ABORT, 'audit failure'); END"
+            )
+        failed = self.post("/profiles", PROFILE)
+        self.assertEqual((failed.status, failed.json()), (503, {"error": "unavailable"}))
+        self.assertEqual(self.read()["profiles"], [])
+        with closing(sqlite3.connect(self.database)) as conn:
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM profiles").fetchone()[0], 0)
+        self.assertEqual(audit.recent(), previous)
+        with closing(sqlite3.connect(audit.path)) as conn, conn:
+            conn.execute("DROP TRIGGER refuse_mortgage_audit")
+        identifier = self.profile()
         profiles = self.read()["profiles"]
         self.assertEqual([entry["profile"]["profile_id"] for entry in profiles], [identifier])
-        self.assertEqual(error_log.getvalue(), "command-centre mortgage_write audit_failure\n")
+        self.assertEqual(audit.recent(1)[0]["detail"]["profile_id"], identifier)
+
+    def test_wal_audit_cannot_accept_mortgage_writes(self):
+        audit = self.client.app.audit
+        with closing(sqlite3.connect(audit.path)) as conn:
+            self.assertEqual(conn.execute("PRAGMA journal_mode=WAL").fetchone()[0], "wal")
+        failed = self.post("/profiles", PROFILE)
+        self.assertEqual((failed.status, failed.json()), (503, {"error": "unavailable"}))
+        self.assertEqual(self.read()["profiles"], [])
 
     def test_dated_snapshots_and_profile_revisions_retain_history(self):
         identifier = self.profile()
@@ -230,6 +242,8 @@ class MortgageAPITests(unittest.TestCase):
         )
         self.assertEqual(profile["balance_history"][0]["correction_reason"], "Statement corrected")
         self.assertTrue(all(row["recorded_at"] for row in profile["balance_history"]))
+        for record in [profile["profile"], *profile["profile_history"], *profile["balance_history"]]:
+            self.assertEqual(record["profile_id"], identifier)
         self.assertEqual([row["property_value_pence"] for row in profile["profile_history"]], [10_000_000, 12_000_000])
         self.assertEqual(checksum(self.database), before)
         self.assertEqual(self.database.stat().st_mode & 0o777, 0o600)
@@ -391,5 +405,20 @@ class MortgageAPITests(unittest.TestCase):
         old_ids = record_events("Old milestone")
         with closing(sqlite3.connect(saved)) as backup, closing(sqlite3.connect(self.database)) as target:
             backup.backup(target)
-        self.assertEqual(record_events("Different milestone"), old_ids)
+        new_ids = record_events("Different milestone")
+        self.assertNotEqual(new_ids[0], old_ids[0])
+        self.assertNotEqual(new_ids[1], old_ids[1])
+        stale_profile, stale_milestone = old_ids
+        self.assertEqual(self.post("/profiles", {**PROFILE, "profile_id": stale_profile}).status, 404)
+        self.assertEqual(self.balance(stale_profile).status, 404)
+        self.assertEqual(self.quote(stale_profile).status, 404)
+        self.assertEqual(
+            self.post(
+                "/milestones",
+                {"profile_id": stale_profile, "title": "Stale", "due_on": "2026-06-15", "confirmed": True},
+            ).status,
+            404,
+        )
+        self.assertEqual(self.post("/milestones/complete", {"milestone_id": stale_milestone}).status, 404)
+        self.assertEqual(self.post("/milestones/complete", {"milestone_id": new_ids[1]}).status, 201)
         self.assertEqual(self.client.request("GET", "/api/v1/notifications").json()["total"], 5)

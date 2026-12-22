@@ -32,24 +32,29 @@ def completion_input(body: object, today: date) -> dict:
 
 
 def add(conn: sqlite3.Connection, data: dict) -> dict:
-    profiles.require_profile(conn, data["profile_id"])
+    key = profiles.require_profile(conn, data["profile_id"])
     cursor = conn.execute(
         "INSERT INTO milestones(profile_id,title,due_on) VALUES (:profile_id,:title,:due_on) "
         "ON CONFLICT(profile_id,title,due_on) DO NOTHING",
-        data,
+        {**data, "profile_id": key},
     )
     if not cursor.rowcount:
         raise models.ConflictError("duplicate milestone")
-    return {"milestone_id": cursor.lastrowid}
+    return {
+        "milestone_id": conn.execute("SELECT reminder_ref FROM milestones WHERE id=?", (cursor.lastrowid,)).fetchone()[
+            0
+        ]
+    }
 
 
 def complete(conn: sqlite3.Connection, data: dict) -> dict:
-    if conn.execute("SELECT id FROM milestones WHERE id=:milestone_id", data).fetchone() is None:
+    row = conn.execute("SELECT id FROM milestones WHERE reminder_ref=:milestone_id", data).fetchone()
+    if row is None:
         raise models.NotFoundError("milestone")
     if not conn.execute(
         "INSERT INTO milestone_completions(milestone_id,completed_on) VALUES (:milestone_id,:completed_on) "
         "ON CONFLICT(milestone_id) DO NOTHING",
-        data,
+        {**data, "milestone_id": row["id"]},
     ).rowcount:
         raise models.ConflictError("milestone already completed")
     return data
@@ -67,18 +72,14 @@ def _event(kind: str, due_on: str, as_of: date, **detail) -> dict:
     }
 
 
-def timeline(conn: sqlite3.Connection, profile: dict, as_of: date, *, with_reminder_refs: bool = False) -> list[dict]:
+def timeline(conn: sqlite3.Connection, profile: dict, as_of: date) -> list[dict]:
     profile_id = profile["profile_id"]
     expiry = _event("product_expiry", profile["product_expiry"], as_of, profile_id=profile_id)
-    if with_reminder_refs:
-        expiry["reminder_ref"] = conn.execute("SELECT reminder_ref FROM profiles WHERE id=?", (profile_id,)).fetchone()[
-            0
-        ]
     events = [expiry]
     milestones = conn.execute(
-        "SELECT m.id,m.title,m.due_on,m.reminder_ref,c.completed_on FROM milestones m "
+        "SELECT m.title,m.due_on,m.reminder_ref,c.completed_on FROM milestones m "
         "LEFT JOIN milestone_completions c ON c.milestone_id=m.id AND c.completed_on<=? "
-        "WHERE m.profile_id=? ORDER BY m.due_on,m.id",
+        "WHERE m.profile_id=(SELECT id FROM profiles WHERE reminder_ref=?) ORDER BY m.due_on,m.id",
         (as_of.isoformat(), profile_id),
     )
     for row in milestones:
@@ -87,12 +88,10 @@ def timeline(conn: sqlite3.Connection, profile: dict, as_of: date, *, with_remin
             row["due_on"],
             as_of,
             profile_id=profile_id,
-            milestone_id=row["id"],
+            milestone_id=row["reminder_ref"],
             title=row["title"],
             completed_on=row["completed_on"],
         )
-        if with_reminder_refs:
-            event["reminder_ref"] = row["reminder_ref"]
         events.append(event)
     return sorted(events, key=lambda event: event["due_on"])
 
@@ -101,7 +100,7 @@ def candidates(conn: sqlite3.Connection, today: date) -> list[dict]:
     return [
         event
         for profile in profiles.current_profiles(conn, today)
-        for event in timeline(conn, profile, today, with_reminder_refs=True)
+        for event in timeline(conn, profile, today)
         if event["state"] != "completed" and event["days_remaining"] <= REMINDER_DAYS
     ]
 
@@ -111,9 +110,9 @@ def notify_due(events: list[dict], inbox: Path, *, notify=notifications.notify) 
     for event in events:
         phase = "overdue" if event["state"] == "overdue" else "due"
         identity = (
-            f"expiry:{event['reminder_ref']}:{event['due_on']}"
+            f"expiry:{event['profile_id']}:{event['due_on']}"
             if event["kind"] == "product_expiry"
-            else f"milestone:{event['reminder_ref']}"
+            else f"milestone:{event['milestone_id']}"
         )
         if (
             notify(
