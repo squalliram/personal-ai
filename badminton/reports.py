@@ -37,6 +37,13 @@ def build_report(
     )
     monday = today - timedelta(days=today.weekday())
     trends = drill_trends(recent)
+    recommendation = next_session(trends, goal=goal)
+    if evidence := recommendation["evidence"]:
+        recorded_at = {record.id: record.recorded_at for record in recent}
+        for day in (evidence["first"], evidence["latest"]):
+            day["sessions"] = [
+                {"id": session_id, "recorded_at": recorded_at[session_id]} for session_id in day["session_ids"]
+            ]
     return {
         "as_of": last,
         "measured_facts": {
@@ -47,7 +54,7 @@ def build_report(
             "drill_trends": [asdict(trend) for trend in trends],
             "recent_sessions": [_recent_session(record) for record in recent[:10]],
         },
-        "recommendation": next_session(trends, goal=goal),
+        "recommendation": recommendation,
     }
 
 
@@ -93,8 +100,12 @@ def render_markdown(report: dict) -> str:
     lines.extend(["", "## Next-session suggestion", ""])
     evidence = recommendation["evidence"]
     if evidence:
-        ids = (*evidence["first"]["session_ids"], *evidence["latest"]["session_ids"])
-        lines.extend([recommendation["suggestion"], "", f"Evidence: sessions {', '.join(map(str, ids))}."])
+        citations = ", ".join(
+            f"{session['id']} (recorded {session['recorded_at']})"
+            for day in (evidence["first"], evidence["latest"])
+            for session in day["sessions"]
+        )
+        lines.extend([recommendation["suggestion"], "", f"Evidence: sessions {citations}."])
     else:
         lines.append("Insufficient evidence for a suggestion.")
     lines.append(recommendation["reason"])

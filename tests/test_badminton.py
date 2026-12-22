@@ -197,7 +197,11 @@ class BadmintonTests(unittest.TestCase):
         self.assertEqual(recommendation["status"], "suggested")
         self.assertEqual(recommendation["evidence"]["first"]["session_ids"], (earlier.id,))
         self.assertEqual(recommendation["evidence"]["latest"]["session_ids"], (later.id,))
-        self.assertIn(f"Evidence: sessions {earlier.id}, {later.id}.", render_markdown(result))
+        self.assertIn(
+            f"Evidence: sessions {earlier.id} (recorded {earlier.recorded_at}), "
+            f"{later.id} (recorded {later.recorded_at}).",
+            render_markdown(result),
+        )
         goal = build_report(self.list(), TODAY, goal="footwork_drill_time")["recommendation"]
         self.assertEqual(goal["evidence"]["metric"], "footwork_drill_time")
         self.assertEqual(
@@ -208,6 +212,7 @@ class BadmintonTests(unittest.TestCase):
         empty = build_report([], TODAY)
         self.assertIsNone(empty["recommendation"]["suggestion"])
         self.assertIn("Insufficient evidence", render_markdown(empty))
+        self.assertNotIn("Evidence: sessions", render_markdown(empty))
         measurement = Measurement("serve_accuracy", "short_serve", 75, "percent")
         self.log(session_date="2026-05-18", measurements=(measurement,))  # one day outside the window
         self.log(measurements=(measurement, measurement))
