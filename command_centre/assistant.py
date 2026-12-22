@@ -54,7 +54,11 @@ def build_context(*, now: datetime, data: dict, instagram: dict, agents: list[di
     snapshot = {
         "now": now.isoformat(timespec="minutes"),
         "timezone": "Europe/London",
-        "sources": [{"name": i["name"], "status": i["status"], "summary": i["summary"]} for i in data["integrations"]],
+        "sources": [
+            {"name": i["name"], "status": i["status"], "summary": i["summary"]}
+            for i in data["integrations"]
+            if i.get("id") != "family"
+        ],
         "automations": [
             {
                 "name": j["name"],

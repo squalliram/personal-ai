@@ -8,6 +8,9 @@ data/energy-refresh/
 data/instagram/
 # Private mortgage records (SQLite patterns above) and original quote documents.
 data/mortgage-documents/
+# Private family notices, input snapshots and reports.
+data/family/
+reports/family/*.md
 __pycache__/
 reports/daily/*.md
 .env
