@@ -100,6 +100,7 @@
 
   function showLogin(message) {
     session = null; csrf = null;
+    clearCareerOffline();
     signInCount += 1;
     holdFailures.clear();
     sessionsNotice = "";
@@ -462,6 +463,8 @@
     const button = $("logout");
     if (button.disabled) return;
     button.disabled = true;
+    if (careerShowingOffline && location.hash === "#career") $("view").replaceChildren();
+    clearCareerOffline();
     const { vault, voiceGreeting } = prefs();
     if (voiceGreeting) speak(VAULT.lock.caption);
     const controller = new AbortController();
@@ -2857,7 +2860,233 @@
     await show();
   }
 
-  const VIEWS = { overview, inbox, "my-day": myDay, energy, family, health, agents: agentsView, integrations, automations: automationsView, settings, instagram };
+  const CAREER_STATES = { to_read: "To read", in_progress: "In progress", done: "Done" };
+  const CAREER_VACANCY = { verified_open: "Verified open", listing_live: "Listing live—application unverified",
+    closed_stale: "Closed or stale", unknown: "Unknown" };
+  const CAREER_ROLE = { hybrid_se_fde: "Hybrid SE/FDE", engineering_fde: "Engineering-led FDE", other: "Other", unknown: "Unknown" };
+  const CAREER_PROPOSAL = { problem: "Problem", value: "Value", scope: "Scope", acceptance_criteria: "Acceptance criteria",
+    dependencies: "Dependencies", effort: "Effort", tests: "Tests" };
+  const CAREER_OFFLINE_MS = 30 * 60 * 1000;
+  let careerOffline = null;
+  let careerOfflineTimer = null;
+  let careerShowingOffline = false;
+
+  function clearCareerOffline() {
+    clearTimeout(careerOfflineTimer);
+    careerOffline = null;
+    careerShowingOffline = false;
+    sectionViews.delete("career");
+  }
+
+  function cacheCareerOffline(data) {
+    clearCareerOffline();
+    const remaining = Math.min(CAREER_OFFLINE_MS, Date.parse(data.expires_at) - Date.now());
+    if (!(remaining > 0)) return;
+    careerOffline = { briefings: data.briefings, shelf: data.shelf, saved: new Date().toISOString(), until: Date.now() + remaining };
+    careerOfflineTimer = setTimeout(() => {
+      const visible = careerShowingOffline && location.hash === "#career";
+      clearCareerOffline();
+      if (visible) render();
+    }, remaining);
+  }
+
+  function careerLink(url, title) {
+    try {
+      const parsed = new URL(url);
+      if (["https:", "http:"].includes(parsed.protocol) && !parsed.username && !parsed.password) {
+        return el("a", { href: parsed.href, target: "_blank", rel: "noopener noreferrer" }, title);
+      }
+    } catch { /* Display invalid source URLs as text only. */ }
+    return title;
+  }
+
+  const careerList = (items) => items.length ? el("ul", {}, items.map((item) => el("li", {}, item))) : muted("None recorded.");
+
+  function careerRole(row, history = false) {
+    const facts = [["Employer", row.employer], ["Role type", CAREER_ROLE[row.role_type]],
+      ["Fit score", row.fit_score == null ? null : `${row.fit_score}/100`], ["Location", row.location],
+      ["Work pattern", row.work_pattern], ["Work eligibility", row.work_eligibility],
+      ["Last verified", row.last_verified_at ? when(row.last_verified_at) : null]];
+    const compensation = [["Base", "base"], ["OTE", "ote"], ["Variable", "variable"], ["Equity", "equity"],
+      ["Currency", "currency"], ["Basis", "basis"]];
+    return el("article", { class: "career-item" }, el("h3", {}, careerLink(row.url, row.title)),
+      el("p", { class: "career-state" }, CAREER_VACANCY[row.vacancy] || "Unknown"),
+      keyValues(facts.map(([label, value]) => [label, value ?? "Unknown"])),
+      el("details", {}, el("summary", {}, "Compensation"),
+        keyValues(compensation.map(([label, key]) => [label, row.compensation[key] ?? "Unknown"]))),
+      history && el("details", {}, el("summary", {}, "Vacancy status history"),
+        careerList(row.status_history.map((entry) => `${CAREER_VACANCY[entry.status]} · recorded ${when(entry.recorded_at)}`))));
+  }
+
+  function careerEdition(edition) {
+    return el("article", { class: "career-edition" }, el("p", { class: "career-kicker" }, `Week of ${formatLondonDate(edition.week)} · 3–5 min read`),
+      card("Top watch", el("p", { class: "career-lead" }, edition.top_watch.development), el("p", {}, edition.top_watch.why),
+        el("p", {}, el("strong", {}, "Suggested action: "), edition.top_watch.action)),
+      card("Weekly snapshot", careerList(edition.snapshot)),
+      card("Best opportunities", el("ol", { class: "career-ranked" },
+        edition.opportunities.map((row) => el("li", {}, careerRole(row))))),
+      el("div", { class: "career-pair" },
+        card("Market signals", careerList(edition.market_signals)),
+        card("Skills to build", careerList(edition.skills.map((item) =>
+          el("span", {}, el("strong", {}, item.name), ` — ${item.portfolio_task}`))))));
+  }
+
+  const careerOption = (value, label, chosen) =>
+    el("option", { value, ...(value === chosen ? { selected: "" } : {}) }, label);
+
+  function careerStatePicker(title, selection, apply, states = CAREER_STATES) {
+    const select = el("select", { "aria-label": title }, Object.entries(states).map(([key, label]) => careerOption(key, label, selection)));
+    select.addEventListener("change", () => apply(select.value, select));
+    return select;
+  }
+
+  async function careerSave(action, body, control, notice, restore) {
+    const owner = signInCount;
+    control.disabled = true;
+    notice.textContent = "Saving…";
+    try {
+      const result = await api(`api/v1/career/${action}`, { method: "POST", body });
+      if (!session || owner !== signInCount) return;
+      if (result.status === 401) { showLogin("Your session has ended. Sign in again."); return; }
+      if (result.ok) {
+        if (location.hash === "#career") await render({ notice: "Career record saved." });
+      } else {
+        if (restore) restore();
+        const field = result.data?.field;
+        notice.textContent = field ? `Could not save: check ${field.replaceAll("_", " ")}.` : "Could not save. Try again when connected.";
+      }
+    } finally {
+      control.disabled = false;
+    }
+  }
+
+  function careerForm(title, action, fields, prepare = (values) => values) {
+    const controls = fields.map(([key, label, type, optional]) => {
+      const control = el(type === "textarea" ? "textarea" : "input", {
+        name: key, ...(type === "textarea" ? { rows: "3", maxlength: action ? "21000" : "196608" } : { type }),
+        ...(!optional ? { required: "" } : {}),
+      });
+      return [key, control, el("label", {}, label, control)];
+    });
+    const button = el("button", { type: "submit" }, "Save");
+    const notice = el("p", { role: "status", class: "muted" });
+    const form = el("form", { class: "career-form" }, controls.map(([, , label]) => label), button, notice);
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      try {
+        const input = prepare(Object.fromEntries(controls.map(([key, control]) => [key, control.value.trim()])));
+        careerSave(action || input.action, action ? input : input.body, button, notice);
+      } catch {
+        notice.textContent = "Enter valid JSON matching the Career intake contract.";
+      }
+    });
+    return el("details", {}, el("summary", {}, title), form);
+  }
+
+  function careerShelf(resources, editable) {
+    const notice = el("p", { role: "status", class: "muted" });
+    const list = el("div", { class: "career-items" });
+    const filter = (state) => list.replaceChildren(...resources.filter((resource) => !state || resource.status === state).map((item) =>
+      el("article", { class: "career-item" }, el("h3", {}, careerLink(item.url, item.title)), el("p", {}, item.relevance),
+        muted(`Related: ${item.related}`),
+        item.summary && el("details", {}, el("summary", {}, "Article summary"), el("p", {}, item.summary)),
+        editable ? careerStatePicker(`Reading status: ${item.title}`, item.status, (value, select) =>
+          careerSave("shelf-status", { url: item.url, status: value }, select, notice, () => { select.value = item.status; }))
+          : el("p", { class: "career-state" }, CAREER_STATES[item.status]))));
+    filter("");
+    return card("Reading shelf", careerStatePicker("Filter reading shelf", "", filter, { "": "All reading statuses", ...CAREER_STATES }),
+      list, notice, editable && careerForm("Save a reading resource", "shelf", [
+        ["title", "Title", "text"], ["url", "Link", "url"], ["relevance", "One-line relevance", "text"],
+        ["related", "Related skill or project", "text"], ["summary", "Offline summary (optional)", "textarea", true],
+      ], ({ summary, ...input }) => ({ ...input, summary: summary || null })));
+  }
+
+  function careerRoadmap(proposals, editable) {
+    const notice = el("p", { role: "status", class: "muted" });
+    return card("Devin roadmap",
+      muted("Approval is local. Ready for Devin requires a verified repository label and issue trigger; no proposals are sent automatically."),
+      proposals.length ? proposals.map((proposal) => {
+        const approve = el("button", { type: "button" }, "Approve proposal");
+        approve.addEventListener("click", () => careerSave("proposal-approval", { id: proposal.id }, approve, notice));
+        return el("details", {}, el("summary", {}, `${proposal.approved_at ? "Approved · awaiting verified pickup" : "Proposed"} — ${proposal.problem}`),
+          keyValues(Object.entries(CAREER_PROPOSAL).map(([key, label]) => [label, proposal[key]])),
+          el("h3", {}, "Evidence"), careerList(proposal.evidence_links.map((url) => careerLink(url, url))),
+          editable && !proposal.approved_at && approve);
+      }) : muted("No roadmap proposals yet."),
+      editable && careerForm("Draft a roadmap proposal", "proposals", [
+        ...Object.entries(CAREER_PROPOSAL).map(([key, label]) => [key, label, "textarea"]),
+        ["evidence_links", "Evidence links (one URL per line)", "textarea"],
+      ], ({ evidence_links, ...input }) => ({ ...input, evidence_links: evidence_links.split(/\r?\n/).map((line) => line.trim()).filter(Boolean) })),
+      notice);
+  }
+
+  function careerPortfolio(progress, editable) {
+    const notice = el("p", { role: "status", class: "muted" });
+    const states = { ...CAREER_STATES, to_read: "Not started" };
+    return card("AI Delivery Engineer portfolio", careerList(progress.map((item) =>
+      el("div", { class: "career-progress" }, item.title, editable
+        ? careerStatePicker(`Progress: ${item.title}`, item.status, (value, select) =>
+          careerSave("portfolio", { task: item.task, status: value }, select, notice, () => { select.value = item.status; }), states)
+        : el("span", { class: "career-state" }, states[item.status])))), notice);
+  }
+
+  function careerDownload(data) {
+    const button = el("button", { type: "button" }, "Download offline copy");
+    button.addEventListener("click", () => {
+      const copy = el("main", {}, el("h1", {}, "Career Intelligence"),
+        el("p", {}, "Private offline copy · This snapshot will not update automatically."),
+        data.briefings.map(careerEdition), card("Reading shelf", data.shelf.map((item) =>
+          el("article", {}, el("h3", {}, careerLink(item.url, item.title)), el("p", {}, item.relevance),
+            el("p", {}, item.summary), el("p", {}, `Related: ${item.related} · ${CAREER_STATES[item.status]}`)))));
+      const markup = new XMLSerializer().serializeToString(copy);
+      const file = new Blob([`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="no-referrer"><title>Career Intelligence</title><style>body{max-width:52rem;margin:auto;padding:1rem;font:1rem/1.5 system-ui;color:#182232}section{padding:.75rem 0;border-top:1px solid #ccd4dd}dt{font-weight:bold}dd{margin:0}a{overflow-wrap:anywhere}summary{cursor:pointer}</style>${markup}</html>`], { type: "text/html" });
+      const url = URL.createObjectURL(file);
+      el("a", { href: url, download: "career-intelligence-private.html" }).click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    });
+    return el("details", {}, el("summary", {}, "Offline options"),
+      muted("This tab keeps a temporary copy. A download contains private data and stays on this device after sign-out."), button);
+  }
+
+  function careerContent(data, editable, offline) {
+    const [latest, ...archive] = data.briefings;
+    return el("div", { class: "career" },
+      offline && card("Offline copy", muted(`Saved ${when(data.saved)}. Changes are unavailable until you reconnect.`)),
+      latest ? careerEdition(latest) : card("Weekly briefing", muted("No weekly briefing has been saved yet.")),
+      !offline && careerRoadmap(data.proposals, editable),
+      careerShelf(data.shelf, editable),
+      card("Weekly archive", archive.length ? archive.map((edition) =>
+        el("details", {}, el("summary", {}, `Week of ${formatLondonDate(edition.week)}`), careerEdition(edition)))
+        : muted("Previous editions will appear here, newest first.")),
+      !offline && careerPortfolio(data.portfolio, editable),
+      !offline && card("Opportunity pipeline", data.opportunities.length
+        ? el("details", {}, el("summary", {}, `All tracked roles (${data.opportunities.length})`),
+          el("div", { class: "career-items" }, data.opportunities.map((row) => careerRole(row, true))))
+        : muted("No opportunities recorded yet."),
+      editable && careerForm("Import an opportunity batch or weekly briefing", null, [["payload", "Intake JSON", "textarea"]],
+        ({ payload }) => { const body = JSON.parse(payload); return { action: Array.isArray(body) ? "opportunities" : "briefings", body }; })),
+      careerDownload(data));
+  }
+
+  async function career(view) {
+    const owner = signInCount;
+    const request = renderCount;
+    const result = await api("api/v1/career");
+    if (!session || owner !== signInCount || request !== renderCount) return;
+    if (result.status === 401) { showLogin("Your session has ended. Sign in again."); return; }
+    if (result.ok && Array.isArray(result.data?.briefings)) {
+      cacheCareerOffline(result.data);
+      view.append(careerContent(result.data, ["recommend", "execute"].includes(session.permission), false));
+    } else if (result.status === 0 && careerOffline && Date.now() < careerOffline.until) {
+      careerShowingOffline = true;
+      view.append(careerContent(careerOffline, false, true));
+    } else {
+      clearCareerOffline();
+      view.append(card("Career Intelligence", muted("Career records are unavailable. Connect to load the latest briefing.")));
+    }
+  }
+
+  const VIEWS = { overview, inbox, "my-day": myDay, energy, career, family, health, agents: agentsView, integrations, automations: automationsView, settings, instagram };
 
   let renderCount = 0;
   // A background render runs after fresh data replaced what the section was showing; `notice` reports a partial refresh.
@@ -2947,6 +3176,9 @@
     if (typeof ResizeObserver !== "undefined") new ResizeObserver(syncTopbarHeight).observe(document.querySelector(".topbar"));
     else window.addEventListener("resize", syncTopbarHeight);
     window.addEventListener("hashchange", render);
+    for (const event of ["online", "offline"]) {
+      window.addEventListener(event, () => { if (session && location.hash === "#career") render(); });
+    }
     const result = await api("api/v1/session");
     if (result.ok) showApp(result.data);
     else showLogin(result.status === 0 ? LOGIN_ERRORS.network_error : "");

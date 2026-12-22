@@ -15,6 +15,8 @@ class Element {
     this.attributes = {};
   }
   append(...children) { this.children.push(...children); }
+  replaceChildren(...children) { this.children = children; }
+  addEventListener(name, listener) { this[name] = listener; }
   setAttribute(name, value) { this.attributes[name] = value; }
   get textContent() { return this.children.map((child) => child instanceof Element ? child.textContent : child).join(" "); }
   nodes(tag) {
@@ -22,6 +24,58 @@ class Element {
       ...this.children.flatMap((child) => child instanceof Element ? child.nodes(tag) : [])];
   }
 }
+
+test("Career renders editorial editions, unknowns, and a read-only offline snapshot", async () => {
+  const role = { title: "Fixture role", employer: "Fixture employer", url: "https://jobs.example/role",
+    fit_score: 0, role_type: "hybrid_se_fde", vacancy: "listing_live", compensation: { base: "100–120", currency: "GBP" } };
+  const edition = { week: "2027-06-21", top_watch: { development: "Fixture shift", why: "Fixture evidence", action: "Fixture action" },
+    snapshot: ["One", "Two", "Three"], opportunities: [role], market_signals: ["Fixture signal"],
+    skills: [{ name: "Fixture skill", portfolio_task: "Write the fixture test" }] };
+  const data = {
+    expires_at: new Date(Date.now() + 30000).toISOString(),
+    briefings: [edition, { ...edition, week: "2027-06-14" }, { ...edition, week: "2027-06-07" }],
+    shelf: [
+      { title: "<fixture article>", url: "https://reading.example/article", relevance: "Fixture relevance",
+        related: "Fixture skill", summary: "Fixture offline summary", status: "to_read" },
+      { title: "Completed fixture", url: "javascript:alert(1)", relevance: "Fixture guide", related: "Fixture project", status: "done" },
+    ],
+    opportunities: [], proposals: [], portfolio: [],
+  };
+  const context = vm.createContext({ window: {}, Node: Element, URL, data, clearTimeout, setTimeout: () => 1,
+    document: { createElement: (tag) => new Element(tag), createTextNode: String } });
+  vm.runInContext(script.replace('document.addEventListener("DOMContentLoaded", boot);', `
+    session = { permission: "read" };
+    let fail = false;
+    api = async () => fail ? {status: 0} : {ok: true, data};
+    globalThis.renderCareer = async (offline) => {
+      fail = offline;
+      const view = document.createElement("main");
+      await VIEWS.career(view);
+      return view;
+    };
+    globalThis.clearOffline = clearCareerOffline;
+  `), context);
+  const online = await context.renderCareer(false);
+  assert.match(online.textContent, /Fixture shift.*Suggested action:.*Fixture action/);
+  assert.match(online.textContent, /Listing live—application unverified.*Hybrid SE\/FDE.*0\/100/);
+  assert.match(online.textContent, /Base 100–120 OTE Unknown Variable Unknown Equity Unknown Currency GBP Basis Unknown/);
+  assert.match(online.textContent, /Weekly archive Week of 14 Jun 2027.*Week of 7 Jun 2027/);
+  assert.equal(online.nodes("a").find((a) => a.textContent === "Fixture role").attributes.href, "https://jobs.example/role");
+  assert.equal(online.nodes("a").some((a) => a.textContent === "Completed fixture"), false);
+  assert.equal(online.nodes("form").length, 0);
+
+  const offline = await context.renderCareer(true);
+  assert.match(offline.textContent, /Offline copy.*Changes are unavailable/);
+  assert.match(offline.textContent, /<fixture article>.*Fixture offline summary.*To read/);
+  assert.doesNotMatch(offline.textContent, /Devin roadmap|Opportunity pipeline/);
+  const filter = offline.nodes("select").find((node) => node.attributes["aria-label"] === "Filter reading shelf");
+  filter.value = "done";
+  filter.change();
+  assert.match(offline.textContent, /Completed fixture/);
+  assert.doesNotMatch(offline.textContent, /Fixture offline summary/);
+  context.clearOffline();
+  assert.match((await context.renderCareer(true)).textContent, /Career records are unavailable/);
+});
 
 async function section(id, payloads) {
   const context = vm.createContext({

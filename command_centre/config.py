@@ -69,6 +69,7 @@ class Settings:
     badminton_db: Path | None = None
     family_db: Path | None = None
     mortgage_db: Path | None = None
+    career_db: Path | None = None
 
 
 def load_settings(root: Path = ROOT, environ: Mapping[str, str] | None = None) -> Settings:
@@ -126,6 +127,7 @@ def load_settings(root: Path = ROOT, environ: Mapping[str, str] | None = None) -
         notifications_db=path("NOTIFICATIONS_DB", "data/notifications.sqlite3"),
         badminton_db=optional_path("BADMINTON_DB") or audit_db.with_name("badminton.sqlite3"),
         mortgage_db=mortgage_db,
+        career_db=optional_path("CAREER_DB"),
         # A malformed token leaves the ingest endpoint off rather than accepting a weak credential.
         notify_ingest_token=ingest if NOTIFY_INGEST_TOKEN.fullmatch(ingest or "") else None,
         telegram_bot_token=bot_token,
