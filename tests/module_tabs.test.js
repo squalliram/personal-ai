@@ -61,11 +61,15 @@ test("Career renders editorial editions, unknowns, and a read-only offline snaps
   };
   const storage = new Map();
   const sharedStorage = new Map([["jarvis.career.generation:/", data.session_id]]);
+  let storageBlocked = false;
   const nodes = new Map();
   const events = new EventTarget();
   const context = vm.createContext({ window: events, Node: Element, URL, data, Date: TestDate, BroadcastChannel: TestChannel,
     localStorage: {
-      getItem: (key) => sharedStorage.get(key) ?? null, setItem: (key, value) => sharedStorage.set(key, value),
+      getItem: (key) => {
+        if (storageBlocked) throw new Error("Storage blocked");
+        return sharedStorage.get(key) ?? null;
+      }, setItem: (key, value) => sharedStorage.set(key, value),
       removeItem: (key) => sharedStorage.delete(key),
     },
     navigator: { serviceWorker: { register: async () => {} } },
@@ -207,6 +211,13 @@ test("Career renders editorial editions, unknowns, and a read-only offline snaps
   timer.callback();
   assert.equal(nodes.get("view").textContent, "Unsent upload fixture");
   assert.equal(storage.size, 0);
+  now -= 30000;
+  storageBlocked = true;
+  context.location.hash = "#career";
+  await context.renderCareer(false);
+  assert.match((await context.renderCareer(true)).textContent, /Fixture offline summary/);
+  assert.equal(storage.size, 0);
+  storageBlocked = false;
   sharedStorage.set(generationKey, data.session_id);
   await context.rejectRestoredSession();
   assert.equal(sharedStorage.has(generationKey), false);
