@@ -115,6 +115,15 @@ class CareerTests(unittest.TestCase):
         self.assertEqual(same["status_history"], current["status_history"])
         self.write("opportunities", [role(vacancy="verified_open")], 400)
 
+    def test_verification_timestamps_accept_utc_suffix_and_short_fraction(self):
+        for value, normalized in (
+            ("2027-01-04T09:30:00Z", "2027-01-04T09:30:00+00:00"),
+            ("2027-01-04T10:30:00.1+01:00", "2027-01-04T09:30:00.100000+00:00"),
+        ):
+            with self.subTest(value=value):
+                self.write("opportunities", [role(vacancy="verified_open", last_verified_at=value)])
+                self.assertEqual(self.read()["opportunities"][0]["last_verified_at"], normalized)
+
     def test_archive_is_atomic_chronological_and_independent_of_the_live_pipeline(self):
         first = edition("2027-01-04")
         self.write("briefings", first)

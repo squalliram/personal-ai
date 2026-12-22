@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sqlite3
 from contextlib import closing, contextmanager
 from datetime import date, datetime, timezone
@@ -116,7 +117,11 @@ def _timestamp(value):
     if value is None:
         return None
     try:
-        stamp = datetime.fromisoformat(_text(value, "last_verified_at", limit=40))
+        text = _text(value, "last_verified_at", limit=40)
+        if text.endswith("Z"):
+            text = text[:-1] + "+00:00"
+        text = re.sub(r"[.,]([0-9]+)(?=[+-]|$)", lambda match: "." + match[1][:6].ljust(6, "0"), text)
+        stamp = datetime.fromisoformat(text)
         if stamp.tzinfo is not None:
             return stamp.astimezone(timezone.utc).isoformat()
     except (ValueError, OverflowError):
