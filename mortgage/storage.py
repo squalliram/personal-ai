@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import json
 import os
 import sqlite3
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
 from pathlib import Path
+from uuid import uuid4
 
 DATABASE = Path("data/mortgage.sqlite3")
 STAMP = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')"
@@ -74,7 +76,18 @@ CREATE TABLE IF NOT EXISTS milestone_completions (
     completed_on TEXT NOT NULL,
     recorded_at TEXT NOT NULL DEFAULT ({STAMP})
 );
+CREATE TABLE IF NOT EXISTS write_receipts (
+    id TEXT NOT NULL PRIMARY KEY,
+    record_ids TEXT NOT NULL
+);
 """
+
+
+def record_receipt(conn: sqlite3.Connection, saved: dict) -> str:
+    receipt_id = uuid4().hex
+    record_ids = {key: value for key, value in saved.items() if key.endswith("_id")}
+    conn.execute("INSERT INTO write_receipts(id,record_ids) VALUES(?,?)", (receipt_id, json.dumps(record_ids)))
+    return receipt_id
 
 
 @contextmanager

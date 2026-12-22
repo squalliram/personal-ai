@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 import tempfile
 import unittest
@@ -208,13 +209,45 @@ class MortgageAPITests(unittest.TestCase):
         self.assertEqual(self.read()["profiles"], [])
         with closing(sqlite3.connect(self.database)) as conn:
             self.assertEqual(conn.execute("SELECT COUNT(*) FROM profiles").fetchone()[0], 0)
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM write_receipts").fetchone()[0], 0)
         self.assertEqual(audit.recent(), previous)
         with closing(sqlite3.connect(audit.path)) as conn, conn:
             conn.execute("DROP TRIGGER refuse_mortgage_audit")
         identifier = self.profile()
         profiles = self.read()["profiles"]
         self.assertEqual([entry["profile"]["profile_id"] for entry in profiles], [identifier])
-        self.assertEqual(audit.recent(1)[0]["detail"]["profile_id"], identifier)
+        detail = audit.recent(1)[0]["detail"]
+        self.assertEqual(set(detail), {"path", "receipt_id"})
+        with closing(sqlite3.connect(self.database)) as conn:
+            (record_ids,) = conn.execute(
+                "SELECT record_ids FROM write_receipts WHERE id=?", (detail["receipt_id"],)
+            ).fetchone()
+        self.assertEqual(json.loads(record_ids)["profile_id"], identifier)
+
+    def test_mortgage_only_restore_does_not_reuse_audit_receipt(self):
+        profile_id = self.profile()
+        audit = self.client.app.audit
+        saved = self.root / "pre-balance.sqlite3"
+        with closing(sqlite3.connect(self.database)) as source, closing(sqlite3.connect(saved)) as backup:
+            source.backup(backup)
+        first = self.balance(profile_id)
+        self.assertEqual(first.status, 201)
+        first_receipt = audit.recent(1)[0]["detail"]["receipt_id"]
+        with closing(sqlite3.connect(saved)) as backup, closing(sqlite3.connect(self.database)) as target:
+            backup.backup(target)
+        second = self.balance(profile_id, 6_100_000)
+        self.assertEqual(second.status, 201)
+        self.assertEqual(second.json()["snapshot_id"], first.json()["snapshot_id"])
+        second_entry, first_entry = audit.recent(2)
+        self.assertEqual(first_entry["detail"]["receipt_id"], first_receipt)
+        second_receipt = second_entry["detail"]["receipt_id"]
+        self.assertNotEqual(second_receipt, first_receipt)
+        with closing(sqlite3.connect(self.database)) as conn:
+            self.assertIsNone(conn.execute("SELECT id FROM write_receipts WHERE id=?", (first_receipt,)).fetchone())
+            (record_ids,) = conn.execute(
+                "SELECT record_ids FROM write_receipts WHERE id=?", (second_receipt,)
+            ).fetchone()
+        self.assertEqual(json.loads(record_ids), second.json())
 
     def test_wal_audit_cannot_accept_mortgage_writes(self):
         audit = self.client.app.audit
