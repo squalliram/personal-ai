@@ -1700,8 +1700,8 @@
     return [
       el("strong", {}, quote.provider),
       muted(`Recorded ${formatLondonDate(quote.quote_date)} · ${words(quote.structure) || "Structure unknown"}`),
-      keyValues([["Quoted rate", mortgagePercent(quote.rate_percent)], ["Monthly payment", mortgageMoney(quote.payment_pence)],
-        ["Fees", fees === null ? null : `${fees} · ${quote.fees_treatment || "treatment unknown"}`],
+      keyValues([["Quoted rate (measured)", mortgagePercent(quote.rate_percent)], ["Monthly payment (measured)", mortgageMoney(quote.payment_pence)],
+        ["Fees (measured)", fees === null ? null : `${fees} · ${quote.fees_treatment || "treatment unknown"}`],
         ["Offer valid until", quote.offer_valid_until ? formatLondonDate(quote.offer_valid_until) : null],
         ["Estimated scheduled payments", mortgageMoney(comparison.estimated_scheduled_payment_total_pence)],
         ["Estimated end balance", mortgageMoney(comparison.estimated_end_balance_pence)]]),
@@ -1727,8 +1727,8 @@
         muted("Measured figures reflect recorded mortgage and quote data, not live lender information."),
         el("div", { class: "mortgage-details" }, keyValues([
           ["Provider", profile.provider], ["Product", profile.product_type],
-          ["Recorded monthly payment", mortgageMoney(profile.payment_pence)],
-          ["Recorded balance", mortgageMoney(startingBasis.balance_pence)],
+          ["Recorded monthly payment (measured)", mortgageMoney(profile.payment_pence)],
+          ["Recorded balance (measured)", mortgageMoney(startingBasis.balance_pence)],
           ["Balance snapshot", balanceDate
             ? `${formatLondonDate(balanceDate)}${startingBasis.balance_state === "stale" ? " · Stale" : ""}`
             : "No balance recorded"],
@@ -1750,14 +1750,17 @@
     }
   }
 
-  function backupCard(data, unavailable = "Backup status is unavailable right now.") {
+  function backupCard(data, unavailable) {
     const title = "Backup & Recovery Assurance";
     const scope = [
       muted("Local-only · Off-machine recovery has not been verified."),
       muted("Shows only the Command Centre backup destination. Managed deployments use the agent’s default destination."),
     ];
     if (data?.state === "no-backup") return card(title, muted("No published local backup found."), scope);
-    if (data?.state !== "published") return card(title, muted(unavailable), scope);
+    if (data?.state !== "published") return card(title, unavailable ? muted(unavailable) : [
+      muted("Backup status is unavailable right now. This does not mean the backup failed."),
+      muted("Use Backup Assurance CLI status or verify to check the backup."),
+    ], scope);
     const stamp = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})\.\d{6}Z$/.exec(data.backup_id);
     const latest = stamp ? when(`${stamp[1]}-${stamp[2]}-${stamp[3]}T${stamp[4]}:${stamp[5]}:${stamp[6]}Z`) : "Unavailable";
     const snapshot = keyValues([["Latest snapshot (London)", latest]]);

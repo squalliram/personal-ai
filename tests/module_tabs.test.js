@@ -178,12 +178,12 @@ test("Finance distinguishes recorded mortgage terms from unranked estimates and 
   }});
   assert.deepEqual(requests, ["api/v1/mortgage"]);
   assert.match(view.textContent, /Mortgage Product Switch Readiness.*9 Jun 2027 · London date/);
-  assert.match(view.textContent, /Recorded balance £60,000.00 Balance snapshot 1 Apr 2027 · Stale/);
+  assert.match(view.textContent, /Recorded monthly payment \(measured\) £700\.00 Recorded balance \(measured\) £60,000\.00 Balance snapshot 1 Apr 2027 · Stale/);
   assert.match(view.textContent, /Measured figures reflect recorded mortgage and quote data/);
   assert.match(view.textContent, /Inferred remaining term 120 months/);
   assert.match(view.textContent, /Product expiry Due 14 Jun 2027 · upcoming/);
   assert.match(view.textContent, /Unranked estimates over 12 months.*Not a switching recommendation/);
-  assert.match(view.textContent, /Fixture lender <Ltd>.*Quoted rate 0.00% Monthly payment £500.00 Fees £0.00 · upfront/);
+  assert.match(view.textContent, /Fixture lender <Ltd>.*Quoted rate \(measured\) 0\.00% Monthly payment \(measured\) £500\.00 Fees \(measured\) £0\.00 · upfront/);
   assert.match(view.textContent, /Estimated scheduled payments £6,000.00 Estimated end balance Unavailable.*unsupported projection terms/);
   assert.match(view.textContent, /Fixture model assumption/);
   assert.match(view.textContent, /Amounts shown in GBP\. Quotes are not ranked and their conditions and structures may differ/);
@@ -226,6 +226,7 @@ test("Settings does not present manifest inventory when the backup is missing or
   assert.match(await backup({state: "no-backup"}), /No published local backup found/);
   const unavailable = await backup(null);
   assert.match(unavailable, /Backup status is unavailable/);
+  assert.match(unavailable, /This does not mean the backup failed.*Use Backup Assurance CLI status or verify/);
   assert.doesNotMatch(unavailable, /report count|Databases listed/);
 });
 
