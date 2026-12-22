@@ -94,7 +94,7 @@ cPanel hosting is planned for Phase 6 and needs approval.
 
 ## Back up your data
 
-Reports and databases under `reports/` and `data/` are deliberately not in Git, so a lost disk means lost history. To back up a SQLite database safely while it may be in use, use the online backup API rather than copying the file:
+Reports and databases under `reports/` and `data/` are deliberately not in Git, so a lost disk means lost history. Use the SQLite backup API rather than copying live database files. **If this run includes Mortgage, first stop Command Centre and any other writers to its mortgage and audit databases.** The two files are copied separately and must not change between the copies.
 
 ```sh
 (
@@ -108,33 +108,48 @@ mkdir -p -m 700 "$backup_dir" && chmod 700 "$backup_dir" || exit 1
 for backup in "$backup_dir"/*.sqlite3; do
   [ ! -e "$backup" ] || chmod 600 "$backup" || exit 1
 done
-for db in command_centre daily_briefing octopus_energy octopus_energy_live; do
+backup_source_path() {
+  case "$1" in
+    "~"*)
+      expanded=$(python3 -c 'from pathlib import Path; import sys; print(Path(sys.argv[1]).expanduser())' "$1") || return 1
+      set -- "$expanded" ;;
+  esac
+  case "$1" in
+    /*) printf '%s\n' "$1" ;;
+    *) printf '%s/%s\n' "$checkout_path" "$1" ;;
+  esac
+}
+mortgage_override=${MORTGAGE_DB_FOR_BACKUP:-${COMMAND_CENTRE_MORTGAGE_DB:-}}
+mortgage_db=$(backup_source_path "${mortgage_override:-data/mortgage.sqlite3}") || exit 1
+audit_override=${AUDIT_DB_FOR_BACKUP:-${COMMAND_CENTRE_AUDIT_DB:-}}
+audit_db=$(backup_source_path "${audit_override:-data/command_centre.sqlite3}") || exit 1
+if [ -n "$mortgage_override" ] && [ ! -f "$mortgage_db" ]; then
+  printf 'The selected mortgage database does not exist.\n' >&2
+  exit 1
+fi
+if [ -f "$audit_db" ]; then
+  (cd "$backup_dir" && sqlite3 -readonly "$audit_db" ".backup command_centre.sqlite3") || exit 1
+elif [ -n "$audit_override" ] || [ -f "$mortgage_db" ]; then
+  printf 'The selected audit database does not exist.\n' >&2
+  exit 1
+fi
+if [ -f "$mortgage_db" ]; then
+  (cd "$backup_dir" && sqlite3 -readonly "$mortgage_db" ".backup mortgage.sqlite3") || exit 1
+fi
+for db in daily_briefing octopus_energy octopus_energy_live; do
   if [ -f "data/$db.sqlite3" ]; then
     source_db="$checkout_path/data/$db.sqlite3"
     (cd "$backup_dir" && sqlite3 "$source_db" ".backup $db.sqlite3") || exit 1
   fi
 done
-mortgage_override=${MORTGAGE_DB_FOR_BACKUP:-${COMMAND_CENTRE_MORTGAGE_DB:-}}
-mortgage_db=${mortgage_override:-data/mortgage.sqlite3}
-case "$mortgage_db" in
-  "~"*) mortgage_db=$(python3 -c 'from pathlib import Path; import sys; print(Path(sys.argv[1]).expanduser())' "$mortgage_db") || exit 1 ;;
-esac
-case "$mortgage_db" in
-  /*) ;;
-  *) mortgage_db="$checkout_path/$mortgage_db" ;;
-esac
-if [ -f "$mortgage_db" ]; then
-  (cd "$backup_dir" && sqlite3 -readonly "$mortgage_db" ".backup mortgage.sqlite3") || exit 1
-elif [ -n "$mortgage_override" ]; then
-  printf 'The selected mortgage database does not exist.\n' >&2
-  exit 1
-fi
 )
 ```
 
 Run it from each checkout that holds data you care about (this branch and the main checkout). Copy `~/personal-ai-backups` somewhere off the machine. Restore by stopping the app, replacing the file and restarting.
 
-The local mortgage default is `data/mortgage.sqlite3`. The command honors an exported `COMMAND_CENTRE_MORTGAGE_DB`; if the override is only in `.env`, set `MORTGAGE_DB_FOR_BACKUP` to that path before running the command. On an approved hosted installation, run from the stable checkout (not the active release directory) and set `MORTGAGE_DB_FOR_BACKUP` to the absolute path of `mortgage.sqlite3` beside the persistent audit database. Use a private backup destination; the copy contains financial records. Restore `mortgage.sqlite3` to the original configured path with the app stopped.
+The local defaults are `data/mortgage.sqlite3` and `data/command_centre.sqlite3`. The command honors exported `COMMAND_CENTRE_MORTGAGE_DB` and `COMMAND_CENTRE_AUDIT_DB`; for overrides only in `.env`, set `MORTGAGE_DB_FOR_BACKUP` and `AUDIT_DB_FOR_BACKUP` explicitly. On an approved hosted installation, run from the stable checkout (not the active release directory) and set both backup overrides to the absolute live paths. The standard hosted mortgage database is beside the persistent audit database.
+
+Use a private destination; the copy contains financial records. Keep the two backup files from **one successful run** together and discard incomplete copies from failed runs. For a full rollback restore both files to their original configured paths with all writers stopped. Restoring the audit file also rolls back unrelated Command Centre audit history. If you choose a mortgage-only restore to preserve that newer audit history, entries for mortgage writes after the backup will not match any receipts in the restored store.
 
 ## Verification
 

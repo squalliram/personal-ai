@@ -19,6 +19,8 @@ class OperationsBackupTests(unittest.TestCase):
 
     def backup_env(self, home, environ=None):
         env = os.environ.copy()
+        env.pop("COMMAND_CENTRE_AUDIT_DB", None)
+        env.pop("AUDIT_DB_FOR_BACKUP", None)
         env.pop("COMMAND_CENTRE_MORTGAGE_DB", None)
         env.pop("MORTGAGE_DB_FOR_BACKUP", None)
         return {**env, "HOME": str(home), **(environ or {})}
@@ -90,22 +92,44 @@ class OperationsBackupTests(unittest.TestCase):
                 with sqlite3.connect(source) as conn:
                     conn.execute("CREATE TABLE sample (value TEXT)")
                     conn.execute("INSERT INTO sample VALUES (?)", (value,))
+            local_audit = checkout / "data/command_centre.sqlite3"
+            hosted_audit = home / "hosted audit.sqlite3"
+            for source, value in ((local_audit, "local audit"), (hosted_audit, "hosted audit")):
+                with sqlite3.connect(source) as conn:
+                    conn.execute("CREATE TABLE sample (value TEXT)")
+                    conn.execute("INSERT INTO sample VALUES (?)", (value,))
 
             backup = self.destination(home, checkout) / "mortgage.sqlite3"
-            for env, value in (
-                ({}, "local"),
-                ({"MORTGAGE_DB_FOR_BACKUP": str(hosted)}, "hosted"),
-                ({"COMMAND_CENTRE_MORTGAGE_DB": "~/custom mortgage.sqlite3"}, "custom"),
+            for env, value, audit_value in (
+                ({}, "local", "local audit"),
+                (
+                    {"MORTGAGE_DB_FOR_BACKUP": str(hosted), "AUDIT_DB_FOR_BACKUP": str(hosted_audit)},
+                    "hosted",
+                    "hosted audit",
+                ),
+                (
+                    {
+                        "COMMAND_CENTRE_MORTGAGE_DB": "~/custom mortgage.sqlite3",
+                        "COMMAND_CENTRE_AUDIT_DB": "~/hosted audit.sqlite3",
+                    },
+                    "custom",
+                    "hosted audit",
+                ),
             ):
                 result = self.run_backup(home, checkout, env)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(stat.S_IMODE(backup.stat().st_mode), 0o600)
                 with sqlite3.connect(backup) as conn:
                     self.assertEqual(conn.execute("SELECT value FROM sample").fetchone(), (value,))
+                with sqlite3.connect(backup.with_name("command_centre.sqlite3")) as conn:
+                    self.assertEqual(conn.execute("SELECT value FROM sample").fetchone(), (audit_value,))
 
             missing = self.run_backup(home, checkout, {"MORTGAGE_DB_FOR_BACKUP": "missing.sqlite3"})
             self.assertNotEqual(missing.returncode, 0)
             self.assertIn("The selected mortgage database does not exist.", missing.stderr)
+            missing_audit = self.run_backup(home, checkout, {"AUDIT_DB_FOR_BACKUP": "missing.sqlite3"})
+            self.assertNotEqual(missing_audit.returncode, 0)
+            self.assertIn("The selected audit database does not exist.", missing_audit.stderr)
 
     def test_failed_or_empty_checksum_does_not_create_backup_directory(self):
         for output, status in (("12345 10", 1), ("", 0), ("", 1)):
