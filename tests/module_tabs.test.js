@@ -108,13 +108,27 @@ test("Career renders editorial editions, unknowns, and a read-only offline snaps
     };
     globalThis.restore = restoreSession;
     globalThis.startLogout = () => {
-      let finish;
+      let finish, finishVault, seal;
+      const sealed = new Promise((resolve) => { seal = resolve; });
+      const previous = api;
       api = () => new Promise((resolve) => { finish = resolve; });
-      playVault = (_mode, pending) => pending;
+      playVault = (_mode, pending) => pending.then((result) => new Promise((resolve) => {
+        finishVault = () => resolve(result);
+        seal();
+      }));
       savePrefs = () => {};
       prefs = () => ({ vault: true, voiceGreeting: false });
       const pending = logout();
-      return { pending, finish };
+      return {
+        pending,
+        finish: async (result) => {
+          api = previous;
+          finish(result);
+          await sealed;
+          finishVault();
+          await pending;
+        },
+      };
     };
     globalThis.reloadOffline = async () => {
       session = null; careerOffline = null; fail = true;
@@ -131,9 +145,11 @@ test("Career renders editorial editions, unknowns, and a read-only offline snaps
     globalThis.signOut = () => originalLogin("You have signed out.");
     globalThis.rejectRestoredSession = async () => {
       session = null; careerOffline = null;
+      const previous = api;
       api = async () => ({ status: 401 });
       showLogin = originalLogin;
       await restoreSession();
+      api = previous;
     };
     watchCareerSessionEnd();
     let pendingRender;
@@ -270,17 +286,28 @@ test("Career renders editorial editions, unknowns, and a read-only offline snaps
   assert.equal(posted.ended, data.session_id);
   context.resetReload();
   sharedStorage.set(generationKey, data.session_id);
+  context.rememberSession();
+  context.enableEditing();
+  const beforeLogout = await context.renderCareer(false);
+  payload(beforeLogout).value = "draft before logout";
+  payload(beforeLogout).input();
+  assert.equal(storage.size, 1);
   const lastPost = posted;
   const logout = context.startLogout();
-  assert.equal(sharedStorage.get(generationKey), data.session_id);
-  assert.equal(posted, lastPost);
-  logout.finish({ status: 0 });
-  await logout.pending;
-  assert.equal(sharedStorage.get(generationKey), data.session_id);
-  assert.equal(posted, lastPost);
+  assert.equal(sharedStorage.has(generationKey), false);
+  assert.equal(storage.size, 0);
+  assert.notEqual(posted, lastPost);
+  assert.equal(posted.discardOffline, data.session_id);
+  assert.equal(posted.ended, undefined);
+  listener({ data: posted });
+  await logout.finish({ status: 0 });
+  assert.equal(sharedStorage.has(generationKey), false);
+  assert.equal(posted.discardOffline, data.session_id);
+  assert.doesNotMatch((await context.renderCareer(true)).textContent, /Fixture offline summary/);
+  sharedStorage.set(generationKey, data.session_id);
+  assert.equal(payload(await context.renderCareer(false)).value, "draft before logout");
   const retry = context.startLogout();
-  retry.finish({ ok: true, status: 200, data: { authenticated: false, audit_recorded: false } });
-  await retry.pending;
+  await retry.finish({ ok: true, status: 200, data: { authenticated: false, audit_recorded: false } });
   assert.equal(sharedStorage.has(generationKey), false);
   assert.notEqual(posted, lastPost);
   assert.equal(posted.ended, data.session_id);
