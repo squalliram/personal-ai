@@ -62,6 +62,7 @@ test("Career renders editorial editions, unknowns, and a read-only offline snaps
   const storage = new Map();
   const sharedStorage = new Map([["jarvis.career.generation:/", data.session_id]]);
   let storageBlocked = false;
+  let writeBlocked = false;
   const nodes = new Map();
   const events = new EventTarget();
   const context = vm.createContext({ window: events, Node: Element, URL, data, Date: TestDate, BroadcastChannel: TestChannel,
@@ -69,7 +70,10 @@ test("Career renders editorial editions, unknowns, and a read-only offline snaps
       getItem: (key) => {
         if (storageBlocked) throw new Error("Storage blocked");
         return sharedStorage.get(key) ?? null;
-      }, setItem: (key, value) => sharedStorage.set(key, value),
+      }, setItem: (key, value) => {
+        if (writeBlocked) throw new Error("Storage writes blocked");
+        sharedStorage.set(key, value);
+      },
       removeItem: (key) => sharedStorage.delete(key),
     },
     navigator: { serviceWorker: { register: async () => {} } },
@@ -93,6 +97,14 @@ test("Career renders editorial editions, unknowns, and a read-only offline snaps
       return view;
     };
     globalThis.clearOffline = clearCareerOffline;
+    globalThis.rememberSession = () => rememberCareerSession(data.session_id);
+    globalThis.delayRequest = () => {
+      const previous = api;
+      let finish;
+      api = () => new Promise((resolve) => { finish = resolve; });
+      return () => { api = previous; finish({ ok: true, data }); };
+    };
+    globalThis.restore = restoreSession;
     globalThis.reloadOffline = async () => {
       session = null; careerOffline = null; fail = true;
       await restoreSession();
@@ -218,6 +230,29 @@ test("Career renders editorial editions, unknowns, and a read-only offline snaps
   assert.match((await context.renderCareer(true)).textContent, /Fixture offline summary/);
   assert.equal(storage.size, 0);
   storageBlocked = false;
+  sharedStorage.delete(generationKey);
+  writeBlocked = true;
+  context.rememberSession();
+  await context.renderCareer(false);
+  assert.match((await context.renderCareer(true)).textContent, /Fixture offline summary/);
+  assert.equal(storage.size, 0);
+  writeBlocked = false;
+
+  sharedStorage.set(generationKey, data.session_id);
+  context.rememberSession();
+  const finishCareer = context.delayRequest();
+  const pendingCareer = context.renderCareer(false);
+  sharedStorage.delete(generationKey);
+  finishCareer();
+  assert.doesNotMatch((await pendingCareer).textContent, /Fixture shift/);
+
+  sharedStorage.set(generationKey, data.session_id);
+  const finishRestore = context.delayRequest();
+  const pendingRestore = context.restore();
+  sharedStorage.set(generationKey, "successor-session");
+  finishRestore();
+  await pendingRestore;
+  assert.equal(sharedStorage.get(generationKey), "successor-session");
   sharedStorage.set(generationKey, data.session_id);
   await context.rejectRestoredSession();
   assert.equal(sharedStorage.has(generationKey), false);

@@ -136,7 +136,7 @@
   function showApp(info) {
     setCareerReloadView(false);
     session = info; csrf = info.csrf_token;
-    try { localStorage.setItem(careerGenerationKey(), info.session_id); } catch { /* Storage may be disabled. */ }
+    rememberCareerSession(info.session_id);
     $("login-view").hidden = true;
     $("app-view").hidden = false;
     syncTopbarHeight();
@@ -2993,6 +2993,7 @@
   let careerShowingOffline = false;
   let careerSessionChannel = null;
   let careerReloadView = false;
+  let careerStorageFailure = null;
   const careerDrafts = new Map();
 
   const careerGenerationKey = () => `jarvis.career.generation:${location.pathname}`;
@@ -3001,10 +3002,21 @@
     try { return localStorage.getItem(careerGenerationKey()); } catch { return undefined; }
   }
 
+  function rememberCareerSession(id) {
+    careerStorageFailure = null;
+    try { localStorage.setItem(careerGenerationKey(), id); }
+    catch { careerStorageFailure = { id, marker: careerGeneration() }; }
+  }
+
+  function careerSessionMatches(id, current) {
+    return Boolean(id && (id === current || current === undefined
+      || (careerStorageFailure?.id === id && careerStorageFailure.marker === current)));
+  }
+
   function watchCareerSessionEnd() {
     window.addEventListener("pageshow", () => {
       const current = careerGeneration();
-      if (careerOffline?.generation && current !== undefined && careerOffline.generation !== current) {
+      if (careerOffline?.generation && !careerSessionMatches(careerOffline.generation, current)) {
         showLogin("Your session has ended. Sign in again.", false);
       }
     });
@@ -3075,10 +3087,18 @@
 
   async function restoreSession() {
     const owner = signInCount;
-    const ended = session?.session_id || careerOffline?.generation || careerGeneration();
+    const marker = careerGeneration();
+    const ended = session?.session_id || careerOffline?.generation || marker;
     const result = await api("api/v1/session");
     if (owner !== signInCount) return;
-    if (result.ok) showApp(result.data);
+    if (result.ok) {
+      const current = careerGeneration();
+      if (marker !== current && current !== result.data.session_id) {
+        showLogin("Your session changed. Sign in again.", false);
+        return;
+      }
+      showApp(result.data);
+    }
     else if (result.status === 0 && location.hash === "#career") {
       const snapshot = loadCareerOffline();
       if (!snapshot) { showLogin(LOGIN_ERRORS.network_error); return; }
@@ -3312,12 +3332,15 @@
     if (!session || owner !== signInCount || request !== renderCount) return;
     if (result.status === 401) { showLogin("Your session has ended. Sign in again."); return; }
     const current = careerGeneration();
+    if (!careerSessionMatches(generation, current) || (result.ok && generation !== result.data?.session_id)) {
+      showLogin("Your session has ended. Sign in again.", false);
+      return;
+    }
     if (result.ok && Array.isArray(result.data?.briefings)) {
-      if (!$("logout")?.disabled && generation && generation === result.data.session_id
-          && (current === undefined || generation === current)) cacheCareerOffline(result.data, generation, generation === current);
+      if (!$("logout")?.disabled) cacheCareerOffline(result.data, generation, generation === current);
       view.append(careerContent(result.data, ["recommend", "execute"].includes(session.permission), false));
     } else if (result.status === 0 && careerOffline && Date.now() < careerOffline.until
-        && careerOffline.generation === generation && (current === undefined || generation === current)) {
+        && careerOffline.generation === generation) {
       careerShowingOffline = true;
       view.append(careerContent(careerOffline, false, true));
     } else {

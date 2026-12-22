@@ -232,7 +232,7 @@ def _load_manifest(
                 data = json.load(stream)
         except RecursionError as exc:
             raise BackupError("Invalid backup manifest") from exc
-    if not isinstance(data, dict) or data.get("version") != 1 or data.get("backup_id") != backup_id:
+    if not isinstance(data, dict) or data.get("version") not in (1, 2) or data.get("backup_id") != backup_id:
         raise BackupError("Invalid backup manifest version or ID")
     entries = data.get("sha256")
     if not isinstance(entries, dict) or REPORT.as_posix() not in entries:
@@ -356,14 +356,8 @@ def run(
         raise BackupError("Retention must keep at least one backup")
     source, root = _absolute(source), _absolute(root)
     hosted_app = _absolute(hosted_app) if hosted_app is not None else None
-    career_source = (
-        _absolute(career_db)
-        if career_db is not None
-        else (
-            hosted_app / CAREER if hosted_app is not None else Path.home() / ".local/share/personal-ai/career.sqlite3"
-        )
-    )
-    if career_source.is_relative_to(source) or career_source.is_relative_to(root):
+    career_source = _absolute(career_db) if career_db is not None else hosted_app / CAREER if hosted_app else None
+    if career_source is not None and (career_source.is_relative_to(source) or career_source.is_relative_to(root)):
         raise BackupError("Career database must be outside the checkout and backup destination")
     for origin in (source,) if hosted_app is None else (source, hosted_app):
         _directory(origin)
@@ -379,6 +373,8 @@ def run(
         try:
             files = {}
             for relative in DATABASES:
+                if relative == CAREER and career_source is None:
+                    continue
                 original = (
                     career_source
                     if relative == CAREER
@@ -430,6 +426,7 @@ def run(
             if CAREER in files:
                 career_identity = hashlib.sha256(os.fsencode(career_source.resolve())).hexdigest()
                 manifest["career_source"] = career_identity
+                manifest["version"] = 2
             _write(stage / MANIFEST, json.dumps(manifest, indent=2, sort_keys=True) + "\n")
             _drill(stage, root, backup_id)
             for directory, _, _ in os.walk(stage, topdown=False):

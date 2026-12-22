@@ -61,13 +61,12 @@ class BackupAssuranceTests(unittest.TestCase):
         self.addCleanup(clock.stop)
 
     def test_inventory_and_report_allowlist(self):
+        career = Path.home() / ".local/share/personal-ai/career.sqlite3"
         for database in DATABASES:
             if database == AUDIT:
                 self.seed()
             elif database == CAREER:
-                self.seed(Path(".local/share/personal-ai/career.sqlite3"), CAREER_SCHEMA, source=Path.home()).chmod(
-                    0o600
-                )
+                self.seed(career, CAREER_SCHEMA).chmod(0o600)
             else:
                 schema_path = "schema.sql"
                 if "energy" in database.name:
@@ -97,8 +96,12 @@ class BackupAssuranceTests(unittest.TestCase):
         )
         for path in ignored:
             self.write(path, "excluded")
-        snapshot = self.run_backup()
+        ordinary = self.run_backup()
+        self.assertFalse((ordinary / CAREER).exists())
+        self.assertEqual(json.loads((ordinary / service.MANIFEST).read_text())["version"], 1)
+        snapshot = self.run_backup(career_db=career)
         manifest = json.loads((snapshot / service.MANIFEST).read_text())
+        self.assertEqual(manifest["version"], 2)
         expected = {*expected_reports, *DATABASES, service.REPORT}
         self.assertEqual(set(manifest["sha256"]), {path.as_posix() for path in expected})
         for entry in expected:
