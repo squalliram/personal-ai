@@ -142,6 +142,11 @@ database readers and writers, set aside the current database and its sidecars,
 then install the checked standalone copy at the configured database path with
 the correct private ownership and permissions. Never reuse the old WAL or SHM
 files with the restored copy. Smoke-test read-only before resuming writes.
+If you restored the Command Centre audit database, keep the Telegram webhook
+disabled until you reconcile its update deduplication state against external
+state. Updates already handled after the backup may be missing from the
+restored database and could be answered again if Telegram retries them. See the
+[recovery precautions](../backup-assurance.md#restore-and-off-machine-verification).
 
 ## Verification
 
