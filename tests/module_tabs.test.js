@@ -21,6 +21,7 @@ class Element {
   scrollIntoView() { this.scrolled = true; }
   setAttribute(name, value) { this.attributes[name] = value; }
   querySelector(selector) {
+    if (selector === ".career") return this.nodes("div").find((node) => node.className === "career");
     return selector === ".career[data-offline]"
       ? this.nodes("div").find((node) => node.className === "career" && "data-offline" in node.attributes) : undefined;
   }
@@ -120,13 +121,14 @@ test("Career renders editorial editions, unknowns, and a read-only offline snaps
       prefs = () => ({ vault: true, voiceGreeting: false });
       const pending = logout();
       return {
-        pending,
-        finish: async (result) => {
+        respond: (result) => {
           api = previous;
           finish(result);
-          await sealed;
+          return sealed;
+        },
+        finish: () => {
           finishVault();
-          await pending;
+          return pending;
         },
       };
     };
@@ -292,25 +294,43 @@ test("Career renders editorial editions, unknowns, and a read-only offline snaps
   payload(beforeLogout).value = "draft before logout";
   payload(beforeLogout).input();
   assert.equal(storage.size, 1);
+  nodes.get("view").replaceChildren(...beforeLogout.children);
   const lastPost = posted;
   const logout = context.startLogout();
+  assert.equal(sharedStorage.get(generationKey), data.session_id);
+  assert.equal(posted, lastPost);
+  await logout.respond({ status: 0 });
+  await logout.finish();
+  assert.equal(sharedStorage.get(generationKey), data.session_id);
+  assert.equal(posted, lastPost);
+  assert.match((await context.renderCareer(true)).textContent, /Fixture offline summary/);
+  assert.equal(payload(await context.renderCareer(false)).value, "draft before logout");
+  const retry = context.startLogout();
+  await retry.respond({ ok: true, status: 200, data: { authenticated: false, audit_recorded: false } });
   assert.equal(sharedStorage.has(generationKey), false);
   assert.equal(storage.size, 0);
   assert.notEqual(posted, lastPost);
-  assert.equal(posted.discardOffline, data.session_id);
-  assert.equal(posted.ended, undefined);
-  listener({ data: posted });
-  await logout.finish({ status: 0 });
-  assert.equal(sharedStorage.has(generationKey), false);
-  assert.equal(posted.discardOffline, data.session_id);
-  assert.doesNotMatch((await context.renderCareer(true)).textContent, /Fixture offline summary/);
-  sharedStorage.set(generationKey, data.session_id);
-  assert.equal(payload(await context.renderCareer(false)).value, "draft before logout");
-  const retry = context.startLogout();
-  await retry.finish({ ok: true, status: 200, data: { authenticated: false, audit_recorded: false } });
-  assert.equal(sharedStorage.has(generationKey), false);
-  assert.notEqual(posted, lastPost);
   assert.equal(posted.ended, data.session_id);
+  assert.equal(nodes.get("view").textContent, "");
+  await retry.finish();
+
+  for (const offline of [false, true]) {
+    context.resetReload();
+    context.rememberSession();
+    const live = await context.renderCareer(false);
+    const visible = offline ? await context.renderCareer(true) : live;
+    nodes.get("view").replaceChildren(...visible.children);
+    assert.match(nodes.get("view").textContent, /Fixture shift/);
+    if (offline) {
+      sharedStorage.set(generationKey, "successor-session");
+      events.dispatchEvent(new Event("pageshow"));
+    } else {
+      sharedStorage.delete(generationKey);
+      events.dispatchEvent(Object.assign(new Event("storage"), { key: generationKey }));
+    }
+    assert.equal(nodes.get("view").textContent, "");
+    assert.equal(storage.size, 0);
+  }
 });
 
 test("Career worker serves only the public shell when offline", async () => {

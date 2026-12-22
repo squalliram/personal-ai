@@ -98,12 +98,12 @@
     return { ok: response.ok, status: response.status, data };
   }
 
-  function invalidateCareerSession(id, offlineOnly = false) {
+  function invalidateCareerSession(id) {
     if (id) {
       try {
         if (careerGeneration() === id) localStorage.removeItem(careerGenerationKey());
       } catch { /* Storage may be disabled. */ }
-      careerSessionChannel?.postMessage(offlineOnly ? { discardOffline: id } : { ended: id });
+      careerSessionChannel?.postMessage({ ended: id });
     }
   }
 
@@ -482,13 +482,19 @@
     if (button.disabled) return;
     button.disabled = true;
     const ended = session?.session_id;
-    invalidateCareerSession(ended, true);
-    discardCareerOffline();
     const { vault, voiceGreeting } = prefs();
     if (voiceGreeting) speak(VAULT.lock.caption);
     const controller = new AbortController();
     const deadline = setTimeout(() => controller.abort(), LOGOUT_DEADLINE_MS);
     const revoke = api("api/v1/session", { method: "DELETE", signal: controller.signal })
+      .then((result) => {
+        if (result.ok || result.status === 401) {
+          invalidateCareerSession(ended);
+          clearCareerOffline();
+          if ($("view").querySelector(".career")) $("view").replaceChildren();
+        }
+        return result;
+      })
       .finally(() => clearTimeout(deadline));
     let settled;
     pendingLogout = new Promise((resolve) => { settled = resolve; });
@@ -496,7 +502,7 @@
       const result = await (vault ? playVault("lock", revoke) : revoke);
       if (result.ok || result.status === 401) {
         history.replaceState(null, "", location.pathname + location.search);
-        showLogin("You have signed out.", true, ended);
+        showLogin("You have signed out.", false);
       }
       else $("view-status").textContent = "Sign-out did not complete. Try again.";
     } finally {
@@ -2999,7 +3005,6 @@
   let careerSessionChannel = null;
   let careerReloadView = false;
   let careerStorageFailure = null;
-  let careerOfflineDiscarded = false;
   const careerDrafts = new Map();
 
   const careerGenerationKey = () => `jarvis.career.generation:${location.pathname}`;
@@ -3010,7 +3015,6 @@
 
   function rememberCareerSession(id) {
     careerStorageFailure = null;
-    careerOfflineDiscarded = false;
     try { localStorage.setItem(careerGenerationKey(), id); }
     catch { careerStorageFailure = { id, marker: careerGeneration() }; }
   }
@@ -3021,19 +3025,21 @@
   }
 
   function watchCareerSessionEnd() {
-    window.addEventListener("pageshow", () => {
-      const current = careerGeneration();
-      if (careerOffline?.generation && !careerSessionMatches(careerOffline.generation, current)) {
-        if (current === null) discardCareerOffline();
-        else showLogin("Your session has ended. Sign in again.", false);
+    const checkMarker = () => {
+      const active = session?.session_id || careerOffline?.generation;
+      if (active && !careerSessionMatches(active, careerGeneration())) {
+        showLogin("Your session has ended. Sign in again.", false);
       }
+    };
+    window.addEventListener("pageshow", checkMarker);
+    window.addEventListener("storage", (event) => {
+      if (event.key === careerGenerationKey() || event.key === null) checkMarker();
     });
     if (typeof BroadcastChannel === "undefined") return;
     careerSessionChannel = new BroadcastChannel(`jarvis.career.session:${location.pathname}`);
     careerSessionChannel.addEventListener("message", (event) => {
       const active = session?.session_id || careerOffline?.generation;
       if (active && event.data?.ended === active) showLogin("Your session has ended. Sign in again.", false);
-      else if (active && event.data?.discardOffline === active) discardCareerOffline();
     });
   }
 
@@ -3053,11 +3059,6 @@
       $("view").replaceChildren();
       render();
     }
-  }
-
-  function discardCareerOffline() {
-    careerOfflineDiscarded = true;
-    expireCareerOffline();
   }
 
   function setCareerOffline(snapshot) {
@@ -3347,14 +3348,11 @@
     if (result.status === 401) { showLogin("Your session has ended. Sign in again."); return; }
     const current = careerGeneration();
     if (!careerSessionMatches(generation, current) || (result.ok && generation !== result.data?.session_id)) {
-      if (current === null) {
-        discardCareerOffline();
-        view.append(card("Career Intelligence", muted("Career records are unavailable. Reload to check your session.")));
-      } else showLogin("Your session has ended. Sign in again.", false);
+      showLogin("Your session has ended. Sign in again.", false);
       return;
     }
     if (result.ok && Array.isArray(result.data?.briefings)) {
-      if (!careerOfflineDiscarded && !$("logout")?.disabled) cacheCareerOffline(result.data, generation, generation === current);
+      if (!$("logout")?.disabled) cacheCareerOffline(result.data, generation, generation === current);
       view.append(careerContent(result.data, ["recommend", "execute"].includes(session.permission), false));
     } else if (result.status === 0 && careerOffline && Date.now() < careerOffline.until
         && careerOffline.generation === generation) {
