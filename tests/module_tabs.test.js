@@ -62,7 +62,8 @@ test("Career renders editorial editions, unknowns, and a read-only offline snaps
   const storage = new Map();
   const sharedStorage = new Map([["jarvis.career.generation:/", data.session_id]]);
   const nodes = new Map();
-  const context = vm.createContext({ window: { addEventListener: () => {} }, Node: Element, URL, data, Date: TestDate, BroadcastChannel: TestChannel,
+  const events = new EventTarget();
+  const context = vm.createContext({ window: events, Node: Element, URL, data, Date: TestDate, BroadcastChannel: TestChannel,
     localStorage: {
       getItem: (key) => sharedStorage.get(key) ?? null, setItem: (key, value) => sharedStorage.set(key, value),
       removeItem: (key) => sharedStorage.delete(key),
@@ -102,6 +103,16 @@ test("Career renders editorial editions, unknowns, and a read-only offline snaps
     showLogin = recordSignOut;
     globalThis.signOut = () => originalLogin("You have signed out.");
     watchCareerSessionEnd();
+    let pendingRender;
+    globalThis.connectivity = (offline) => {
+      fail = offline;
+      render = () => { pendingRender = globalThis.renderCareer(fail); };
+    };
+    globalThis.readConnectivityView = () => {
+      render = recordRender;
+      return pendingRender;
+    };
+    watchCareerConnectivity();
   `), context);
   const online = await context.renderCareer(false);
   assert.match(online.textContent, /Fixture shift.*Suggested action:.*Fixture action/);
@@ -146,8 +157,12 @@ test("Career renders editorial editions, unknowns, and a read-only offline snaps
   const payload = (view) => view.nodes("textarea").find((field) => field.attributes.name === "payload");
   payload(editable).value = "unsent fixture";
   payload(editable).input();
-  assert.equal(payload(await context.renderCareer(true)), undefined);
-  assert.equal(payload(await context.renderCareer(false)).value, "unsent fixture");
+  context.connectivity(true);
+  events.dispatchEvent(new Event("offline"));
+  assert.equal(payload(await context.readConnectivityView()), undefined);
+  context.connectivity(false);
+  events.dispatchEvent(new Event("online"));
+  assert.equal(payload(await context.readConnectivityView()).value, "unsent fixture");
   const expiring = await context.renderCareer(true);
   assert.equal(timer.delay, 30000);
   context.location.hash = "#main";

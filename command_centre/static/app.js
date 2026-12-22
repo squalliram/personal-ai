@@ -3103,6 +3103,15 @@
     } else render();
   }
 
+  function watchCareerConnectivity() {
+    for (const event of ["online", "offline"]) {
+      window.addEventListener(event, () => {
+        if (event === "online" && careerReloadView) return restoreSession();
+        if (session && location.hash === "#career") return render();
+      });
+    }
+  }
+
   function careerLink(url, title) {
     try {
       const parsed = new URL(url);
@@ -3410,12 +3419,7 @@
     if (typeof ResizeObserver !== "undefined") new ResizeObserver(syncTopbarHeight).observe(document.querySelector(".topbar"));
     else window.addEventListener("resize", syncTopbarHeight);
     window.addEventListener("hashchange", renderLocation);
-    for (const event of ["online", "offline"]) {
-      window.addEventListener(event, () => {
-        if (event === "online" && careerReloadView) restoreSession();
-        else if (session && location.hash === "#career") render();
-      });
-    }
+    watchCareerConnectivity();
     await restoreSession();
   }
 
