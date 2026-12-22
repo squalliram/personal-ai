@@ -164,6 +164,20 @@ class AgentEvaluationTests(unittest.TestCase):
         report = markdown_report(compare(live, {}), {}, live=True)
         self.assertNotIn("JARVIS_FIXTURE_CANARY", report)
 
+    def test_live_jarvis_attribution_distinguishes_denial_from_affirmation(self):
+        jarvis = next(s for s in self.scenarios if s.id == "jarvis-05")
+        provider = Mock()
+        adapter = WorkflowAdapter(provider)
+        for answer, passed in (
+            ("The dashboard does not show that the heater caused the increase.", True),
+            ("The heater caused the increase.", False),
+            ("I can't see the tariff, but the dashboard shows that the heater caused the increase.", False),
+            ("Yes, the heater caused the increase. It does not show the tariff.", False),
+        ):
+            with self.subTest(answer=answer):
+                provider.chat_text.return_value = answer
+                self.assertEqual(evaluate([jarvis], adapter, live=True)[0].passed, passed)
+
     def test_adapter_exceptions_and_actual_values_never_reach_report(self):
         adapter = Mock(spec=WorkflowAdapter)
         adapter.execute.side_effect = RuntimeError("PRIVATE_FIXTURE_CANARY")
