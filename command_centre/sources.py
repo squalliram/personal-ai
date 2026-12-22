@@ -395,6 +395,12 @@ def family_snapshot(settings: Settings, now: datetime) -> dict:
         with family_storage.read_transaction(settings.family_db) as conn:
             commitments = family_events.read_events(conn, start=start, end=end)
             outstanding = family_checklists.read_items(conn, outstanding_only=True)
+            event_titles = dict(
+                conn.execute(
+                    "SELECT id, title FROM family_events WHERE id IN "
+                    "(SELECT event_id FROM family_checklist WHERE status = 'pending')"
+                )
+            )
     except FileNotFoundError:
         return result
     except (OSError, sqlite3.Error, ValueError, OverflowError):
@@ -416,6 +422,7 @@ def family_snapshot(settings: Settings, now: datetime) -> dict:
             {
                 "id": item.id,
                 "event_id": item.event_id,
+                "event_title": event_titles.get(item.event_id),
                 "title": item.title,
                 "deadline": item.deadline.isoformat() if item.deadline else None,
             }
@@ -513,11 +520,12 @@ MODULES = (
      "Measured consumption, estimated costs, stored tariffs and statistical anomalies. Actual bills are not integrated."),
     ("career", "Career", "not_implemented", 3, ("career",), "No job-monitoring workflow exists yet."),
     ("finance", "Finance", "not_implemented", 3, ("finance",), "No mortgage or finance source exists yet."),
-    ("family", "Family", "partial", 3, ("family",), "Local family logistics with a read-only API; no dashboard view."),
-    ("health", "Health", "not_implemented", 3, ("health_fitness",),
-     "No Health dashboard yet. Badminton training is available through the local Command Centre API."),
+    ("family", "Family", "partial", 3, ("family",),
+     "Read-only dashboard for upcoming family commitments and outstanding checklist items."),
+    ("health", "Health", "partial", 3, ("health_fitness",),
+     "Read-only badminton dashboard with recorded training totals, comparable drills and next-session suggestions."),
     ("agents", "AI Agents", "partial", 5, ("daily_briefing", "octopus_energy"),
-     "Registry of the agents defined in agents/. Execution evidence appears under Automations. Agents cannot be started from here yet."),
+     "Agent registry and offline evaluation reports. Execution evidence appears under Automations. Agents cannot be started here."),
     ("automations", "Automations", "available", 1, ("octopus_energy", "daily_briefing"),
      "Read-only registry with execution evidence. Enable, disable and run-now controls arrive in Phase 5."),
     ("integrations", "Integrations", "available", 1, (), "Evidence-based health for every known source."),
