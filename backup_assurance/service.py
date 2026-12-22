@@ -312,13 +312,11 @@ def _lock(root: Path, *, exclusive: bool = False, create: bool = False) -> Itera
         os.close(fd)
 
 
-def default_destination(source: Path, *, hosted_app: Path | None = None, career_db: Path | None = None) -> Path:
+def default_destination(source: Path, *, hosted_app: Path | None = None) -> Path:
     source = _absolute(source)
     identity = os.fsencode(source)
     if hosted_app is not None:
         identity += b"\0" + os.fsencode(_absolute(hosted_app))
-    if career_db is not None:
-        identity += b"\0career\0" + os.fsencode(_absolute(career_db))
     checkout_id = hashlib.sha256(identity).hexdigest()[:16]
     return Path.home() / "personal-ai-backups" / f"{source.name}-{checkout_id}"
 

@@ -28,9 +28,7 @@ def main() -> int:
     commands.add_parser("status", help="read-only JSON status of the latest published backup")
     args = parser.parse_args()
     try:
-        root = args.backup_root or service.default_destination(
-            args.source_root, hosted_app=args.hosted_app_root, career_db=args.career_db
-        )
+        root = args.backup_root or service.default_destination(args.source_root, hosted_app=args.hosted_app_root)
         if args.command == "run":
             result = service.run(
                 args.source_root, root, keep=args.keep, hosted_app=args.hosted_app_root, career_db=args.career_db

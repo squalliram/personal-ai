@@ -17,6 +17,7 @@ from unittest.mock import patch
 from backup_assurance import service
 from backup_assurance.__main__ import main
 from backup_assurance.inventory import AUDIT, CAREER, DATABASES, HOSTED_AUDIT
+from command_centre import backup_adapter
 from command_centre.audit import SCHEMA as AUDIT_SCHEMA
 from command_centre.career import SCHEMA as CAREER_SCHEMA
 from command_centre.career import CareerStore, NotFound
@@ -142,6 +143,15 @@ class BackupAssuranceTests(unittest.TestCase):
         self.seed(career.name, "CREATE TABLE malformed (value TEXT);", source=career.parent)
         with self.assertRaisesRegex(service.BackupError, "SQLite schema mismatch"):
             self.run_backup(career_db=career)
+
+    def test_career_source_override_publishes_to_the_settings_default(self):
+        career = self.seed("career override.sqlite3", CAREER_SCHEMA, source=self.workspace)
+        career.chmod(0o600)
+        args = ["backup_assurance", "--source-root", str(self.source), "--career-db", str(career), "run"]
+        with patch.object(sys, "argv", args), patch("builtins.print"):
+            self.assertEqual(main(), 0)
+        snapshot = backup_adapter.snapshot(self.source, None)
+        self.assertEqual(snapshot["databases"], [CAREER.as_posix()])
 
     def test_online_wal_backup_contains_uncheckpointed_commit(self):
         source = self.seed()

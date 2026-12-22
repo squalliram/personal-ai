@@ -83,7 +83,7 @@ specify `--hosted-app-root /absolute/path/to/command-centre-app` and point
 `--source-root` at the data-holding checkout. The hosted audit substitutes for
 the local audit source and still appears as `data/command_centre.sqlite3` in the
 snapshot. Career is read from that same app root's `data/career.sqlite3`; without a hosted root it defaults to
-`~/.local/share/personal-ai/career.sqlite3`. If Command Centre uses `COMMAND_CENTRE_CAREER_DB` or a different audit data directory, pass the effective Career file with `--career-db /absolute/path/to/career.sqlite3`. Pass the same source options to later verification commands when using the default backup destination. The agent reports Career as missing if the selected file does not exist; check this before relying on a snapshot to recover Career data. All other paths are unchanged.
+`~/.local/share/personal-ai/career.sqlite3`. If Command Centre uses `COMMAND_CENTRE_CAREER_DB` or a different audit data directory, pass the effective Career file with `--career-db /absolute/path/to/career.sqlite3`. This selects only the input, not the backup destination. The agent reports Career as missing if the selected file does not exist or has not been initialized; check this before relying on a snapshot to recover Career data. All other paths are unchanged.
 
 There is no recursive collection of arbitrary files. The agent excludes
 `.env`, credentials, tokens and configuration files, all SQLite sidecars,
