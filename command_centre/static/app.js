@@ -98,8 +98,7 @@
     return { ok: response.ok, status: response.status, data };
   }
 
-  function showLogin(message, broadcast = true) {
-    const ended = session?.session_id || careerOffline?.generation;
+  function showLogin(message, broadcast = true, ended = session?.session_id || careerOffline?.generation) {
     if (broadcast && ended) {
       try {
         if (careerGeneration() === ended) localStorage.removeItem(careerGenerationKey());
@@ -3075,6 +3074,7 @@
 
   async function restoreSession() {
     const owner = signInCount;
+    const ended = session?.session_id || careerOffline?.generation || careerGeneration();
     const result = await api("api/v1/session");
     if (owner !== signInCount) return;
     if (result.ok) showApp(result.data);
@@ -3085,8 +3085,7 @@
       setCareerOffline(snapshot);
       setCareerReloadView(true);
     } else {
-      if (result.status === 401 && !careerOffline) careerOffline = loadCareerOffline();
-      showLogin(result.status === 0 ? LOGIN_ERRORS.network_error : "", result.status === 401);
+      showLogin(result.status === 0 ? LOGIN_ERRORS.network_error : "", result.status === 401, ended);
     }
   }
 

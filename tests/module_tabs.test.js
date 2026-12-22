@@ -38,10 +38,10 @@ test("Career renders editorial editions, unknowns, and a read-only offline snaps
     constructor(value = now) { super(value); }
     static now() { return now; }
   }
-  let timer, renderCount = 0, listener, received;
+  let timer, renderCount = 0, listener, received, posted;
   class TestChannel {
     addEventListener(_name, callback) { listener = callback; }
-    postMessage() {}
+    postMessage(value) { posted = value; }
   }
   const role = { title: "Fixture role", employer: "Fixture employer", url: "https://jobs.example/role",
     fit_score: 0, role_type: "hybrid_se_fde", vacancy: "listing_live", compensation: { base: "100–120", currency: "GBP" } };
@@ -102,6 +102,12 @@ test("Career renders editorial editions, unknowns, and a read-only offline snaps
     refreshPasskeyOptions = () => {};
     showLogin = recordSignOut;
     globalThis.signOut = () => originalLogin("You have signed out.");
+    globalThis.rejectRestoredSession = async () => {
+      session = null; careerOffline = null;
+      api = async () => ({ status: 401 });
+      showLogin = originalLogin;
+      await restoreSession();
+    };
     watchCareerSessionEnd();
     let pendingRender;
     globalThis.connectivity = (offline) => {
@@ -201,6 +207,10 @@ test("Career renders editorial editions, unknowns, and a read-only offline snaps
   timer.callback();
   assert.equal(nodes.get("view").textContent, "Unsent upload fixture");
   assert.equal(storage.size, 0);
+  sharedStorage.set(generationKey, data.session_id);
+  await context.rejectRestoredSession();
+  assert.equal(sharedStorage.has(generationKey), false);
+  assert.equal(posted.ended, data.session_id);
 });
 
 test("Career worker serves only the public shell when offline", async () => {
