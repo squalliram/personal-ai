@@ -94,7 +94,15 @@ cPanel hosting is planned for Phase 6 and needs approval.
 
 ## Back up your data
 
-Reports and databases under `reports/` and `data/` are deliberately not in Git, so a lost disk means lost history. To back up a SQLite database safely while it may be in use, use the online backup API rather than copying the file:
+Reports and databases under `reports/` and `data/` are deliberately not in Git.
+Use the [backup and recovery assurance agent](../backup-assurance.md) to make
+verified SQLite snapshots without stopping the apps. The agent keeps the
+per-checkout convention under `~/personal-ai-backups`, but does not manage the older
+manual `.backup` files. A local backup alone does not protect against a lost disk.
+
+### Manual SQLite backup (legacy fallback)
+
+To back up a SQLite database safely while it may be in use, use the online backup API rather than copying the file:
 
 ```sh
 (
@@ -117,7 +125,9 @@ done
 )
 ```
 
-Run it from each checkout that holds data you care about (this branch and the main checkout). Copy `~/personal-ai-backups` somewhere off the machine. Restore by stopping the app, replacing the file and restarting.
+The fallback does not verify its copies or retain history. See the
+[restore and off-machine verification guide](../backup-assurance.md#restore-and-off-machine-verification)
+for recovery precautions.
 
 ## Verification
 
