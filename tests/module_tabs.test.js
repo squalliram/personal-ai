@@ -16,6 +16,7 @@ class Element {
   }
   append(...children) { this.children.push(...children); }
   replaceChildren(...children) { this.children = children; }
+  get childNodes() { return this.children; }
   addEventListener(name, listener) { this[name] = listener; }
   focus() { this.focused = true; }
   scrollIntoView() { this.scrolled = true; }
@@ -39,7 +40,9 @@ test("Career renders editorial editions, unknowns, and a read-only offline snaps
     constructor(value = now) { super(value); }
     static now() { return now; }
   }
-  let timer, renderCount = 0, listener, received, posted;
+  const timers = new Map();
+  let nextTimer = 0, renderCount = 0, listener, received, posted;
+  const expiryTimer = () => [...timers.values()].find(({ delay }) => delay === 30000);
   class TestChannel {
     addEventListener(_name, callback) { listener = callback; }
     postMessage(value) { posted = value; }
@@ -85,10 +88,14 @@ test("Career renders editorial editions, unknowns, and a read-only offline snaps
     },
     location: { hash: "#career", pathname: "/", search: "" },
     history: { replaceState() {} },
-    clearTimeout: () => { timer = null; }, setTimeout: (callback, delay) => { timer = {callback, delay}; return 1; },
+    clearTimeout: (id) => timers.delete(id),
+    setTimeout: (callback, delay) => { timers.set(++nextTimer, {callback, delay}); return nextTimer; },
     recordRender: () => { renderCount += 1; }, recordSignOut: (...args) => { received = args; },
-    document: { createElement: (tag) => new Element(tag), createTextNode: String,
+    document: { createElement: (tag) => new Element(tag), createTextNode: String, querySelectorAll: () => [],
+      createDocumentFragment: () => new Element("fragment"),
       getElementById: (id) => { if (!nodes.has(id)) nodes.set(id, new Element(id)); return nodes.get(id); } } });
+  nodes.set("nav", { classList: { remove() {} } });
+  nodes.set("view", Object.assign(new Element("main"), { querySelectorAll: () => [] }));
   vm.runInContext(script.replace('document.addEventListener("DOMContentLoaded", boot);', `
     session = { permission: "read", session_id: data.session_id };
     let fail = false;
@@ -139,7 +146,13 @@ test("Career renders editorial editions, unknowns, and a read-only offline snaps
     globalThis.resetReload = () => { careerReloadView = false; session = { permission: "read", session_id: data.session_id }; };
     globalThis.activateSkip = (event) => skipToContent(event);
     globalThis.enableEditing = () => { session.permission = "recommend"; };
+    const originalRender = render;
     render = recordRender;
+    globalThis.useSpaRender = () => {
+      render = (...args) => (globalThis.spaRender = originalRender(...args));
+      return render();
+    };
+    globalThis.stopSpaRender = () => { render = recordRender; };
     const originalLogin = showLogin;
     closeAssistant = () => {};
     refreshPasskeyOptions = () => {};
@@ -215,15 +228,28 @@ test("Career renders editorial editions, unknowns, and a read-only offline snaps
   events.dispatchEvent(new Event("online"));
   assert.equal(payload(await context.readConnectivityView()).value, "unsent fixture");
   const expiring = await context.renderCareer(true);
-  assert.equal(timer.delay, 30000);
+  assert.equal(expiryTimer().delay, 30000);
   context.location.hash = "#main";
   nodes.get("view").append(...expiring.children);
   now += 30000;
-  timer.callback();
+  expiryTimer().callback();
   assert.equal(nodes.get("view").textContent, "");
   context.location.hash = "#career";
   assert.equal(renderCount, 1);
   assert.match((await context.renderCareer(true)).textContent, /Career records are unavailable/);
+  now -= 30000;
+  await context.renderCareer(false);
+  await context.renderCareer(true);
+  await context.useSpaRender();
+  assert.match(nodes.get("view").textContent, /Offline copy.*Fixture offline summary/);
+  now += 30000;
+  expiryTimer().callback();
+  await context.spaRender;
+  assert.match(nodes.get("view").textContent, /Career records are unavailable/);
+  assert.doesNotMatch(nodes.get("view").textContent, /Fixture offline summary/);
+  assert.equal(context.location.hash, "#career");
+  assert.equal(storage.size, 0);
+  context.stopSpaRender();
   listener({ data: { ended: data.session_id } });
   assert.deepEqual(received, ["Your session has ended. Sign in again.", false]);
 
@@ -249,7 +275,7 @@ test("Career renders editorial editions, unknowns, and a read-only offline snaps
   context.location.hash = "#instagram";
   nodes.get("view").replaceChildren("Unsent upload fixture");
   now += 30000;
-  timer.callback();
+  expiryTimer().callback();
   assert.equal(nodes.get("view").textContent, "Unsent upload fixture");
   assert.equal(storage.size, 0);
   now -= 30000;
