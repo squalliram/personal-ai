@@ -77,6 +77,14 @@
     return el("dl", { class: "kv" }, entries.map(([k, v]) => el("div", {}, el("dt", {}, k), el("dd", {}, v ?? "Unavailable"))));
   }
 
+  function requestDeadline(ms) {
+    if (typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function") return AbortSignal.timeout(ms);
+    if (typeof AbortController === "undefined") return undefined;
+    const controller = new AbortController();
+    setTimeout(() => controller.abort(), ms);
+    return controller.signal;
+  }
+
   async function api(path, options) {
     const opts = options || {};
     const headers = { Accept: "application/json" };
@@ -1770,7 +1778,7 @@
     const cached = cache.get(BACKUP_STATUS_PATH);
     if (cached && Date.now() - cached.at < CACHE_FRESH_MS) return;
     const epoch = cacheEpoch;
-    const result = await fetchData(BACKUP_STATUS_PATH, { signal: AbortSignal.timeout(5000) });
+    const result = await fetchData(BACKUP_STATUS_PATH, { signal: requestDeadline(5000) });
     if (epoch !== cacheEpoch || !container.isConnected) return;
     if (result.status === 401) { showLogin("Your session has ended. Sign in again."); return; }
     container.replaceChildren(backupCard(result.ok ? result.data : null));
@@ -1964,13 +1972,7 @@
     holdRequests.set(key, request);
     const definite = (r) => r.ok || [400, 401, 404, 409].includes(r.status);
     // A request that hangs counts as unanswered, so the retries and the unknown-state warning still happen.
-    const deadline = () => {
-      if (typeof AbortSignal !== "undefined" && AbortSignal.timeout) return AbortSignal.timeout(15000);
-      if (typeof AbortController === "undefined") return undefined;
-      const controller = new AbortController();
-      setTimeout(() => controller.abort(), 15000);
-      return controller.signal;
-    };
+    const deadline = () => requestDeadline(15000);
     request.promise = (async () => {
       // Saved before sending, so a reload while this is in flight resends it rather than trusting the old state.
       const saved = rememberHold(draft.draft_id, { token, body });

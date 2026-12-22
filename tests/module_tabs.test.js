@@ -24,10 +24,10 @@ class Element {
   }
 }
 
-async function section(id, payloads, {refresh = true} = {}) {
+async function section(id, payloads, {refresh = true, abortSignal = AbortSignal, timer = setTimeout} = {}) {
   const context = vm.createContext({
     window: {}, Node: Element, document: { createElement: (tag) => new Element(tag), createTextNode: String },
-    requests: [], payloads, view: new Element("main"), AbortSignal,
+    requests: [], payloads, view: new Element("main"), AbortSignal: abortSignal, AbortController, setTimeout: timer,
   });
   const boot = 'document.addEventListener("DOMContentLoaded", boot);';
   assert.ok(script.includes(boot));
@@ -219,4 +219,15 @@ test("Settings does not present manifest inventory when the backup is missing or
   const unavailable = await backup(null);
   assert.match(unavailable, /Backup status is unavailable/);
   assert.doesNotMatch(unavailable, /report count|Databases listed/);
+});
+
+test("Settings loads backup status without AbortSignal.timeout", async () => {
+  const timers = [];
+  const { view, requests } = await section("settings", {"api/v1/backup-assurance": {state: "no-backup"}}, {
+    abortSignal: {},
+    timer: (_, delay) => timers.push(delay),
+  });
+  assert.deepEqual(timers, [5000]);
+  assert.ok(requests.includes("api/v1/backup-assurance"));
+  assert.match(view.textContent, /No published local backup found/);
 });
