@@ -17,6 +17,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from badminton.reports import build_report, report_start
+from badminton.storage import latest_session_date, read_sessions
 from family import checklists as family_checklists
 from family import events as family_events
 from family import storage as family_storage
@@ -85,6 +87,30 @@ def _health(
         "summary": summary,
         "evidence": evidence,
         "checked_at": now.isoformat(timespec="seconds"),
+    }
+
+
+def badminton_summary(settings: Settings, now: datetime, *, goal: str | None = None) -> dict:
+    today = now.astimezone(LONDON).date()
+    records = []
+    last_recorded_session_date = None
+    state, summary = "not_configured", "No badminton training database yet."
+    if settings.badminton_db is not None:
+        try:
+            with closing(connect_read_only(settings.badminton_db)) as conn:
+                conn.execute("BEGIN")
+                records = read_sessions(conn, report_start(today), today)
+                if not records:
+                    last_recorded_session_date = latest_session_date(conn, today)
+        except FileNotFoundError:
+            pass
+        except (sqlite3.Error, OSError, ValueError, RecursionError):
+            state, summary = "degraded", "Badminton training database could not be read."
+        else:
+            state, summary = "operational", "Badminton training database is readable."
+    return {
+        **build_report(records, today, goal=goal, last_recorded_session_date=last_recorded_session_date),
+        "health": _health("badminton", "Badminton", "badminton", "sqlite", state, summary, now),
     }
 
 
@@ -426,7 +452,7 @@ def family_health(state: str, now: datetime) -> dict:
 NOT_IMPLEMENTED = (
     ("career", "Career and job monitoring", "career", "No job-monitoring workflow exists in this repository."),
     ("finance", "Finance and mortgage", "finance", "No lender or bank connector. Mortgage uses a separate local API."),
-    ("health_fitness", "Health and fitness", "health", "No badminton, swimming, sleep or nutrition source exists."),
+    ("health_fitness", "General health and fitness", "health", "No swimming, sleep or nutrition source exists."),
     (
         "caldav",
         "CalDAV calendar",
@@ -488,7 +514,8 @@ MODULES = (
     ("career", "Career", "not_implemented", 3, ("career",), "No job-monitoring workflow exists yet."),
     ("finance", "Finance", "not_implemented", 3, ("finance",), "No Finance dashboard yet. Mortgage readiness is available at /api/v1/mortgage."),
     ("family", "Family", "partial", 3, ("family",), "Local family logistics with a read-only API; no dashboard view."),
-    ("health", "Health", "not_implemented", 3, ("health_fitness",), "No health or fitness source exists yet."),
+    ("health", "Health", "not_implemented", 3, ("health_fitness",),
+     "No Health dashboard yet. Badminton training is available through the local Command Centre API."),
     ("agents", "AI Agents", "partial", 5, ("daily_briefing", "octopus_energy"),
      "Registry of the agents defined in agents/. Execution evidence appears under Automations. Agents cannot be started from here yet."),
     ("automations", "Automations", "available", 1, ("octopus_energy", "daily_briefing"),

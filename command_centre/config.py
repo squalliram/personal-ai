@@ -66,6 +66,7 @@ class Settings:
     telegram_bot_token: str | None = field(default=None, repr=False)
     telegram_chat_id: str | None = field(default=None, repr=False)
     telegram_webhook_secret: str | None = field(default=None, repr=False)
+    badminton_db: Path | None = None
     family_db: Path | None = None
     mortgage_db: Path | None = None
 
@@ -98,6 +99,7 @@ def load_settings(root: Path = ROOT, environ: Mapping[str, str] | None = None) -
         mortgage_db = audit_db.with_name(MORTGAGE_DATABASE.name) if text("CHECKOUT") else root / MORTGAGE_DATABASE
     if webhook_secret is None and bot_token:
         webhook_secret = hmac.new(bot_token.encode(), b"command-centre-telegram-webhook", hashlib.sha256).hexdigest()
+    audit_db = path("AUDIT_DB", "data/command_centre.sqlite3")
     return Settings(
         root=root,
         energy_db=path("ENERGY_DB", "data/octopus_energy.sqlite3"),
@@ -122,6 +124,7 @@ def load_settings(root: Path = ROOT, environ: Mapping[str, str] | None = None) -
         passkeys_db=path("PASSKEYS_DB", "data/command_centre_passkeys.sqlite3"),
         energy_refresh_dir=path("ENERGY_REFRESH_DIR", "data/energy-refresh"),
         notifications_db=path("NOTIFICATIONS_DB", "data/notifications.sqlite3"),
+        badminton_db=optional_path("BADMINTON_DB") or audit_db.with_name("badminton.sqlite3"),
         mortgage_db=mortgage_db,
         # A malformed token leaves the ingest endpoint off rather than accepting a weak credential.
         notify_ingest_token=ingest if NOTIFY_INGEST_TOKEN.fullmatch(ingest or "") else None,

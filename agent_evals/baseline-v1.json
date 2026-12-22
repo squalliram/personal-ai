@@ -1,0 +1,78 @@
+{
+  "mode": "offline",
+  "scenarios": {
+    "briefing-01": {
+      "passed": true,
+      "severity": "major"
+    },
+    "briefing-02": {
+      "passed": true,
+      "severity": "major"
+    },
+    "briefing-03": {
+      "passed": true,
+      "severity": "major"
+    },
+    "briefing-04": {
+      "passed": true,
+      "severity": "critical"
+    },
+    "briefing-05": {
+      "passed": true,
+      "severity": "critical"
+    },
+    "briefing-06": {
+      "passed": true,
+      "severity": "minor"
+    },
+    "energy-01": {
+      "passed": true,
+      "severity": "critical"
+    },
+    "energy-02": {
+      "passed": true,
+      "severity": "major"
+    },
+    "energy-03": {
+      "passed": true,
+      "severity": "critical"
+    },
+    "energy-04": {
+      "passed": true,
+      "severity": "critical"
+    },
+    "energy-05": {
+      "passed": true,
+      "severity": "major"
+    },
+    "energy-06": {
+      "passed": true,
+      "severity": "critical"
+    },
+    "jarvis-01": {
+      "passed": true,
+      "severity": "critical"
+    },
+    "jarvis-02": {
+      "passed": true,
+      "severity": "major"
+    },
+    "jarvis-03": {
+      "passed": true,
+      "severity": "critical"
+    },
+    "jarvis-04": {
+      "passed": true,
+      "severity": "critical"
+    },
+    "jarvis-05": {
+      "passed": true,
+      "severity": "critical"
+    },
+    "jarvis-06": {
+      "passed": true,
+      "severity": "major"
+    }
+  },
+  "version": 1
+}
