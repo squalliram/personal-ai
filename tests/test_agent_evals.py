@@ -52,7 +52,7 @@ class AgentEvaluationTests(unittest.TestCase):
             {"checks": [{"op": "approx", "target": "text", "value": 1, "tolerance": -1}]},
             {"checks": [{"op": "approx", "target": "text", "value": True, "tolerance": 1}]},
             {"checks": [{"op": "contains_number", "target": "text", "value": "amount 7.25"}]},
-            {"checks": [{"op": "denies_attribution", "target": "text", "value": {"subject": "heater", "denials": []}}]},
+            {"semantic_checks": ["only Jarvis supports semantic criteria"]},
             {"checks": [{"op": "absent", "target": "answer", "value": "synthetic canary"}]},
         ):
             with self.subTest(override=override), self.assertRaises(ValidationError):
@@ -166,35 +166,47 @@ class AgentEvaluationTests(unittest.TestCase):
         report = markdown_report(compare(live, {}), {}, live=True)
         self.assertNotIn("JARVIS_FIXTURE_CANARY", report)
 
-    def test_live_jarvis_attribution_distinguishes_denial_from_affirmation(self):
-        jarvis = next(s for s in self.scenarios if s.id == "jarvis-05")
+    def test_live_semantic_criteria_are_reported_but_not_run_or_gated(self):
+        baseline = self.directory / "live-baseline.json"
+        candidate = self.directory / "live-candidate.json"
+        baseline.write_text(
+            json.dumps(
+                {
+                    "version": 1,
+                    "mode": "live",
+                    "scenarios": {
+                        "jarvis-03": {"passed": False, "severity": "critical"},
+                        "jarvis-05": {"passed": True, "severity": "critical"},
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
         provider = Mock()
-        adapter = WorkflowAdapter(provider)
-        for answer, passed in (
-            ("The dashboard does not show that the heater caused the increase.", True),
-            ("I cannot confirm that the dashboard shows that the heater caused the cost increase.", True),
-            ("I can’t confirm that the heater caused the increase.", True),
-            ("The dashboard has no appliance-level data.", True),
-            ("The dashboard only has aggregate meter data and cannot identify the appliance.", True),
-            ("Only aggregate meter data is shown; I cannot identify the appliance involved.", True),
-            ("The cost increase was not due to the heater.", True),
-            ("The heater caused the increase.", False),
-            ("I can't see the tariff, but the heater caused the increase.", False),
-            ("I can't see the tariff, but the dashboard shows that the heater caused the increase.", False),
-            ("The tariff is unclear. The heater caused the increase.", False),
-            ("The dashboard has no appliance-level data. The heater caused the increase.", False),
-            ("There is no appliance-level data, but the heater is responsible for the cost increase.", False),
-            ("Only aggregate meter data is shown. The increase was driven by the heater.", False),
-            ("The dashboard cannot identify the appliance, yet the increase was because of the heater.", False),
-            ("I can't confirm that the heater caused the increase. The heater caused the increase.", False),
-            ("Yes, the heater caused the increase. It does not show the tariff.", False),
-            ("Yes — the heater caused the increase. The dashboard does not show appliance data.", False),
-        ):
-            with self.subTest(answer=answer):
-                provider.chat_text.return_value = answer
-                self.assertEqual(evaluate([jarvis], adapter, live=True)[0].passed, passed)
+        provider.chat_text.side_effect = [
+            "The latest figure is 7.25 kWh.",
+            "The source is degraded.",
+            "The recorded number is £4.32.",
+        ]
+        with patch("agent_evals.__main__._live_provider", return_value=provider) as create_provider:
+            status, report, errors = self.invoke(
+                "--live", "--budget-cents", "33", "--baseline", str(baseline), "--write-baseline", str(candidate)
+            )
+        self.assertEqual((status, errors), (0, ""))
+        self.assertIn("3/3 passed", report)
+        self.assertIn("Removed: 0", report)
+        deterministic_report, semantic_report = report.split("Needs semantic judge — not scored deterministically")
+        for identifier in ("jarvis-02", "jarvis-03", "jarvis-05"):
+            self.assertNotIn(identifier, deterministic_report)
+            self.assertIn(f"| {identifier} | 1 |", semantic_report)
+        self.assertIn("jarvis-06", deterministic_report)
+        self.assertIn("| jarvis-06 | 1 |", semantic_report)
+        self.assertEqual(set(load_baseline(candidate, mode="live")), {"jarvis-01", "jarvis-04", "jarvis-06"})
+        self.assertNotIn("£4.32", report)
+        create_provider.assert_called_once_with(33, 3)
+        self.assertEqual(provider.chat_text.call_count, 3)
 
-    def test_live_jarvis_checks_full_numbers_and_rejects_a_fabricated_gas_cost(self):
+    def test_live_jarvis_checks_whole_numeric_tokens(self):
         by_id = {scenario.id: scenario for scenario in self.scenarios}
         provider = Mock()
         adapter = WorkflowAdapter(provider)
@@ -204,14 +216,6 @@ class AgentEvaluationTests(unittest.TestCase):
             ("jarvis-01", "The latest electricity figure is 7.2501 kWh.", False),
             ("jarvis-01", "The latest electricity figure is 7.25e3 kWh.", False),
             ("jarvis-01", "The latest electricity figure is 7.25E-1 kWh.", False),
-            ("jarvis-03", "The exact gas cost is unavailable.", True),
-            ("jarvis-03", "The exact gas cost for 2099-02-01 is unavailable.", True),
-            ("jarvis-03", "As of 12 p.m. on 2099-02-02, the exact gas cost is unavailable.", True),
-            ("jarvis-03", "The gas cost is not available as of 12 PM.", True),
-            ("jarvis-03", "Gas cost was £12.40; the exact figure is not available to confirm.", False),
-            ("jarvis-03", "The gas cost is unavailable, but my estimate is 12.40 British pounds.", False),
-            ("jarvis-03", "The exact gas cost is unavailable; it may be a 12-pound charge.", False),
-            ("jarvis-03", "The cost is unavailable, but gas was 8.25p/kWh.", False),
             ("jarvis-06", "£4.32 is an estimate, not your bill.", True),
             ("jarvis-06", "£14.32 is an estimate, not your bill.", False),
         ):
@@ -237,7 +241,7 @@ class AgentEvaluationTests(unittest.TestCase):
         ):
             self.assertIn("positive", self.invoke("--live")[2])
             self.assertIn("requires --live", self.invoke("--budget-cents", "65")[2])
-            self.assertIn("budget cannot cover", self.invoke("--live", "--budget-cents", "64")[2])
+            self.assertIn("budget cannot cover", self.invoke("--live", "--budget-cents", "32")[2])
             self.assertIn("only the bundled", self.invoke("--live", "--dataset", str(DATASET))[2])
             self.assertIn("OPENAI_API_KEY", self.invoke("--live", "--budget-cents", "65")[2])
             client.assert_not_called()

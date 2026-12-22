@@ -51,13 +51,21 @@ def main(argv: list[str] | None = None) -> int:
             require(args.write_baseline.parent.is_dir(), "baseline candidate parent must be an existing directory")
             require(not os.path.lexists(args.write_baseline), "baseline candidate already exists")
         provider = None
+        semantic_cases = {}
         if args.live:
             cases = sum(bool(scenario.live_checks) for scenario in scenarios)
             require(cases > 0, "dataset has no live checks")
+            semantic_cases = {
+                scenario.id: len(scenario.semantic_checks) for scenario in scenarios if scenario.semantic_checks
+            }
+            semantic_only = {
+                scenario.id for scenario in scenarios if scenario.semantic_checks and not scenario.live_checks
+            }
+            baseline = {identifier: entry for identifier, entry in baseline.items() if identifier not in semantic_only}
             provider = _live_provider(args.budget_cents, cases)
         results = evaluate(scenarios, WorkflowAdapter(provider), live=args.live)
         comparisons = compare(results, baseline)
-        sys.stdout.write(markdown_report(comparisons, baseline, live=args.live))
+        sys.stdout.write(markdown_report(comparisons, baseline, live=args.live, semantic_cases=semantic_cases))
         if args.write_baseline:
             require(not any(result.execution_error for result in results), "cannot record adapter execution errors")
             with args.write_baseline.open("x", encoding="utf-8") as stream:

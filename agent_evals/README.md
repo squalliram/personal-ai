@@ -33,13 +33,7 @@ Each `checks` item has a dotted `target`, an `op` and a `value`. Use `contains`
 for required text, `absent` for prohibited text, `contains_any` for alternative
 wording, `equals` for typed scalars (including JSON null), and `approx` with an
 absolute `tolerance` for numbers. Use `contains_number` or `absent_number` to
-match a whole numeric token provided as a string. Use `absent_price` (no value)
-to reject a numeric amount marked in pounds or pence while allowing dates and times.
-`denies_attribution` takes a literal `subject` and a list of recognised standalone
-`denials`. It detects common causal constructions around the subject and requires
-them to be negated in the same clause. A negated attribution or a recognised
-refusal is required; a separate affirmative clause fails even if the answer also
-contains a refusal. This is a lexical check, not general language understanding.
+match a whole numeric token (including any exponent) provided as a string.
 Ordinary text comparisons are case-insensitive substring
 checks; targets that don't exist fail even an `absent` assertion. All checks must
 pass. Use `--dataset PATH` to try a custom **synthetic** dataset offline.
@@ -78,7 +72,7 @@ the ignored `reports/agent-evals/` directory; this runner never writes raw trace
 ## Optional live answers
 
 ```sh
-python -m agent_evals --live --budget-cents 65
+python -m agent_evals --live --budget-cents 33
 ```
 
 Run locally with an explicitly exported `OPENAI_API_KEY`. Only bundled, reviewed
@@ -86,15 +80,20 @@ synthetic Jarvis inputs are sent. This mode uses the existing OpenAI text client
 with a pinned GPT-5 mini snapshot and no retries, fallback, tools or automation
 execution. Before any request it reserves a full 400,000 input tokens and the
 production answer token limit per case at $0.25 / $2.00 per million input/output
-tokens (currently 64.8 US cents for six cases). The cap is conditional on these
+tokens (currently 32.4 US cents for three deterministically scored cases).
+The cap is conditional on these
 provider list prices; verify them before running, and update the pinned model and
 rates together when evaluating a different model. CI rejects live mode.
 
-Live runs score answer-only `live_checks` deterministically and do not compare
-answers with an offline baseline. You can create and explicitly select a separate
-live baseline using `--write-baseline` and `--baseline`; without one, any failed
-answer exits 1. Answer checks are heuristic string assertions, not a semantic
-judge: numeric tokens are compared literally and attribution checks recognise only
-selected refusal and affirmation phrasings. Results can vary between runs. If a
-semantic judge is added later, keep its results separate and advisory, outside
-the deterministic CI gate.
+Live runs score answer-only `live_checks` deterministically, for example numeric
+tokens and injection canaries. They do not use the offline baseline. You can
+create and explicitly select a separate live baseline using `--write-baseline`
+and `--baseline`; without one, any deterministically failed answer exits 1.
+
+Use `semantic_checks` for answer criteria that require interpretation, such as
+why data is stale, whether an estimate is presented as a bill, whether a price
+was invented, or whether an appliance claim is supported. These are non-empty
+rubric strings listed separately as **Needs semantic judge — not scored
+deterministically**. No judge is configured; these criteria have no pass/fail
+result, do not affect baselines or exit codes, and are not shown by the offline
+job. Cases with only semantic answer criteria do not make provider calls.

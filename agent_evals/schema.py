@@ -16,8 +16,6 @@ OPERATORS = {
     "absent": {"value"},
     "contains_number": {"value"},
     "absent_number": {"value"},
-    "absent_price": set(),
-    "denies_attribution": {"value"},
     "contains_any": {"value"},
     "equals": {"value"},
     "approx": {"value", "tolerance"},
@@ -36,6 +34,7 @@ class Scenario:
     inputs: dict
     checks: list[dict]
     live_checks: list[dict]
+    semantic_checks: list[str]
 
 
 def require(condition: bool, message: str) -> None:
@@ -132,8 +131,6 @@ def _check(row: object, *, live: bool = False) -> None:
     require(isinstance(target, str) and TARGET.fullmatch(target) is not None, "invalid assertion target")
     require((target == "answer") == live, "answer assertions must be live only")
     require(row.keys() == {"op", "target"} | OPERATORS[op], "invalid assertion fields")
-    if op == "absent_price":
-        return
     value = row["value"]
     if op in ("contains", "absent"):
         require(isinstance(value, str) and bool(value.strip()), "expected a non-empty fact")
@@ -144,15 +141,6 @@ def _check(row: object, *, live: bool = False) -> None:
         )
     elif op == "contains_any":
         require(_phrases(value), "expected non-empty alternatives")
-    elif op == "denies_attribution":
-        require(
-            isinstance(value, dict)
-            and value.keys() == {"subject", "denials"}
-            and isinstance(value["subject"], str)
-            and bool(value["subject"].strip())
-            and _phrases(value["denials"]),
-            "expected an attribution subject and non-empty denial phrases",
-        )
     elif op == "approx":
         require(number(value) and number(row["tolerance"]) and row["tolerance"] >= 0, "invalid numeric tolerance")
     else:
@@ -166,20 +154,24 @@ def _phrases(value: object) -> bool:
 def validate_scenario(row: object) -> Scenario:
     require(isinstance(row, dict), "scenario must be an object")
     required = {"version", "id", "severity", "inputs", "checks"}
-    require(required <= row.keys() <= required | {"live_checks"}, "invalid scenario fields")
+    require(required <= row.keys() <= required | {"live_checks", "semantic_checks"}, "invalid scenario fields")
     require(type(row["version"]) is int and row["version"] == VERSION, "unsupported scenario version")
     require(valid_id(row["id"]), "invalid scenario identifier")
     area = row["id"].split("-")[0]
     require(row["severity"] in SEVERITIES, "invalid severity")
     _inputs(area, row["inputs"])
-    checks, live_checks = row["checks"], row.get("live_checks", [])
+    checks, live_checks, semantic_checks = row["checks"], row.get("live_checks", []), row.get("semantic_checks", [])
     require(isinstance(checks, list) and bool(checks), "missing offline assertions")
     require(isinstance(live_checks, list) and (not live_checks or area == "jarvis"), "invalid live assertions")
+    require(
+        isinstance(semantic_checks, list) and (not semantic_checks or (area == "jarvis" and _phrases(semantic_checks))),
+        "invalid semantic assertions",
+    )
     for check in checks:
         _check(check)
     for check in live_checks:
         _check(check, live=True)
-    return Scenario(row["id"], area, row["severity"], row["inputs"], checks, live_checks)
+    return Scenario(row["id"], area, row["severity"], row["inputs"], checks, live_checks, semantic_checks)
 
 
 def decode(text: str) -> object:
