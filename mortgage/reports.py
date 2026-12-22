@@ -48,7 +48,7 @@ def readiness(conn: sqlite3.Connection, as_of: date, horizon: int) -> dict:
                 },
                 "quotes": registered,
                 "comparisons": [calculator.compare(quote, as_of, balance, term, horizon) for quote in registered],
-                "deadlines": deadlines.timeline(conn, profile, as_of),
+                "deadlines": deadlines.timeline(conn, profile, as_of, balance=balance),
             }
         )
     return {"profiles": entries, "as_of": as_of.isoformat(), "horizon_months": horizon, "assumptions": ASSUMPTIONS}

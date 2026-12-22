@@ -147,6 +147,15 @@ def current_profiles(conn: sqlite3.Connection, as_of: date) -> list[dict]:
     ]
 
 
+def current_balance(conn: sqlite3.Connection, profile_id: str, as_of: date) -> int | None:
+    row = conn.execute(
+        "SELECT b.balance_pence FROM balance_snapshots b JOIN profiles p ON p.id=b.profile_id "
+        "WHERE p.reminder_ref=? AND b.observed_on<=? ORDER BY b.observed_on DESC,b.id DESC LIMIT 1",
+        (profile_id, as_of.isoformat()),
+    ).fetchone()
+    return row["balance_pence"] if row is not None else None
+
+
 def history(conn: sqlite3.Connection, profile_id: str, as_of: date) -> tuple[list[dict], list[dict]]:
     params = (profile_id, as_of.isoformat())
     balances = conn.execute(

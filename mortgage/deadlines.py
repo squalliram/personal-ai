@@ -72,9 +72,11 @@ def _event(kind: str, due_on: str, as_of: date, **detail) -> dict:
     }
 
 
-def timeline(conn: sqlite3.Connection, profile: dict, as_of: date) -> list[dict]:
+def timeline(conn: sqlite3.Connection, profile: dict, as_of: date, *, balance: int | None) -> list[dict]:
     profile_id = profile["profile_id"]
     expiry = _event("product_expiry", profile["product_expiry"], as_of, profile_id=profile_id)
+    if balance == 0:
+        expiry["state"] = "inactive"
     events = [expiry]
     milestones = conn.execute(
         "SELECT m.title,m.due_on,m.reminder_ref,c.completed_on FROM milestones m "
@@ -100,8 +102,10 @@ def candidates(conn: sqlite3.Connection, today: date) -> list[dict]:
     return [
         event
         for profile in profiles.current_profiles(conn, today)
-        for event in timeline(conn, profile, today)
-        if event["state"] != "completed" and event["days_remaining"] <= REMINDER_DAYS
+        for event in timeline(
+            conn, profile, today, balance=profiles.current_balance(conn, profile["profile_id"], today)
+        )
+        if event["state"] in ("upcoming", "due_today", "overdue") and event["days_remaining"] <= REMINDER_DAYS
     ]
 
 

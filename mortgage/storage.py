@@ -11,8 +11,7 @@ from pathlib import Path
 from uuid import uuid4
 
 DATABASE = Path("data/mortgage.sqlite3")
-STAMP = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')"
-SCHEMA = f"""
+SCHEMA = """
 CREATE TABLE IF NOT EXISTS profiles (
     id INTEGER PRIMARY KEY,
     reminder_ref TEXT NOT NULL UNIQUE DEFAULT (lower(hex(randomblob(16))))
@@ -27,7 +26,7 @@ CREATE TABLE IF NOT EXISTS profile_revisions (
     product_type TEXT NOT NULL,
     payment_pence INTEGER NOT NULL,
     product_expiry TEXT NOT NULL,
-    recorded_at TEXT NOT NULL DEFAULT ({STAMP})
+    recorded_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
 CREATE INDEX IF NOT EXISTS profile_revision_dates ON profile_revisions(profile_id, effective_date, id);
 CREATE TABLE IF NOT EXISTS profile_creation_requests (
@@ -44,7 +43,7 @@ CREATE TABLE IF NOT EXISTS balance_snapshots (
     observed_on TEXT NOT NULL,
     balance_pence INTEGER NOT NULL,
     correction_reason TEXT,
-    recorded_at TEXT NOT NULL DEFAULT ({STAMP})
+    recorded_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
 CREATE INDEX IF NOT EXISTS balance_dates ON balance_snapshots(profile_id, observed_on, id);
 CREATE TABLE IF NOT EXISTS balance_write_requests (
@@ -70,7 +69,7 @@ CREATE TABLE IF NOT EXISTS quotes (
     projection_method TEXT,
     source_ref TEXT,
     entry_method TEXT NOT NULL,
-    recorded_at TEXT NOT NULL DEFAULT ({STAMP}),
+    recorded_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
     fingerprint TEXT NOT NULL,
     UNIQUE(profile_id, fingerprint)
 );
@@ -80,13 +79,13 @@ CREATE TABLE IF NOT EXISTS milestones (
     profile_id INTEGER NOT NULL REFERENCES profiles(id),
     title TEXT NOT NULL,
     due_on TEXT NOT NULL,
-    recorded_at TEXT NOT NULL DEFAULT ({STAMP}),
+    recorded_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
     UNIQUE(profile_id, title, due_on)
 );
 CREATE TABLE IF NOT EXISTS milestone_completions (
     milestone_id INTEGER PRIMARY KEY REFERENCES milestones(id),
     completed_on TEXT NOT NULL,
-    recorded_at TEXT NOT NULL DEFAULT ({STAMP})
+    recorded_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
 CREATE TABLE IF NOT EXISTS write_receipts (
     id TEXT NOT NULL PRIMARY KEY,

@@ -111,9 +111,13 @@ def add(conn: sqlite3.Connection, data: dict) -> dict:
         if identity[key] is not None:
             identity[key] = " ".join(identity[key].casefold().split())
     fingerprint = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
-    columns = (*QUOTE_COLUMNS, "profile_id", "source_ref", "entry_method", "fingerprint")
     cursor = conn.execute(
-        f"INSERT INTO quotes({','.join(columns)}) VALUES ({','.join(':' + column for column in columns)}) "
+        "INSERT INTO quotes(profile_id,provider,quote_date,rate_percent,payment_pence,fees_pence,fixed_months,"
+        "product_expiry,offer_valid_until,conditions,structure,quoted_balance_pence,quoted_term_months,fees_treatment,"
+        "projection_method,source_ref,entry_method,fingerprint) "
+        "VALUES (:profile_id,:provider,:quote_date,:rate_percent,:payment_pence,:fees_pence,:fixed_months,"
+        ":product_expiry,:offer_valid_until,:conditions,:structure,:quoted_balance_pence,:quoted_term_months,"
+        ":fees_treatment,:projection_method,:source_ref,:entry_method,:fingerprint) "
         "ON CONFLICT(profile_id, fingerprint) DO NOTHING",
         {**data, "fingerprint": fingerprint},
     )
@@ -126,7 +130,9 @@ def dated(conn: sqlite3.Connection, profile_id: str, as_of: date) -> list[dict]:
     return [
         dict(row)
         for row in conn.execute(
-            f"SELECT id,{','.join(QUOTE_COLUMNS)},source_ref,entry_method,recorded_at FROM quotes "
+            "SELECT id,provider,quote_date,rate_percent,payment_pence,fees_pence,fixed_months,product_expiry,"
+            "offer_valid_until,conditions,structure,quoted_balance_pence,quoted_term_months,fees_treatment,"
+            "projection_method,source_ref,entry_method,recorded_at FROM quotes "
             "WHERE profile_id=(SELECT id FROM profiles WHERE reminder_ref=?) AND quote_date<=? "
             "ORDER BY quote_date DESC,id DESC",
             (profile_id, as_of.isoformat()),

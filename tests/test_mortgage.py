@@ -488,6 +488,24 @@ class MortgageAPITests(unittest.TestCase):
         self.assertTrue(all(row["source"] == "mortgage" and row["delivery"] == "none" for row in inbox["entries"]))
         self.assertNotIn("Private note", str(inbox))
 
+    def test_zero_balance_disables_expiry_reminders_without_disabling_milestones(self):
+        created = self.post(
+            "/profiles", {**PROFILE, "effective_date": "2026-06-14"}, headers={"Idempotency-Key": uuid4().hex}
+        )
+        self.assertEqual(created.status, 201)
+        identifier = created.json()["profile_id"]
+        milestone = {"profile_id": identifier, "title": "Confirm closure", "due_on": "2026-06-15", "confirmed": True}
+        self.assertEqual(self.post("/milestones", milestone).status, 201)
+        self.assertEqual(self.balance(identifier, 0).status, 201)
+        events = self.read()["profiles"][0]["deadlines"]
+        self.assertEqual(
+            [(row["kind"], row["state"]) for row in events],
+            [("milestone", "due_today"), ("product_expiry", "inactive")],
+        )
+        earlier = self.read("as_of=2026-06-14")["profiles"][0]["deadlines"]
+        self.assertEqual(next(row["state"] for row in earlier if row["kind"] == "product_expiry"), "upcoming")
+        self.assertEqual(self.post("/deadlines/check").json(), {"deadline_count": 1, "inbox_reminders_available": 1})
+
     def test_restored_database_does_not_reuse_reminder_identity(self):
         self.profile()
         saved = self.root / "backup.sqlite3"
