@@ -25,7 +25,9 @@ directory fsync. Local durability still depends on whether that storage
 honors fsync across power loss. The agent rejects symlinks in the paths it uses.
 Use the real path (for example, `pwd -P`) if an ancestor is a symlink.
 
-Snapshots use UTC IDs such as `20261212T153405.123456Z`. `run` stages the backup,
+Snapshots use UTC IDs such as `20261212T153405.123456Z`. If the clock moves
+behind the latest published ID, correct it and retry; the agent refuses to
+publish an out-of-order snapshot. `run` stages the backup,
 checks that it can restore the files to a disposable directory, and only then
 publishes the snapshot. A snapshot contains the database and report paths
 listed below, `manifest.json` (SHA-256 for every payload file and the generated

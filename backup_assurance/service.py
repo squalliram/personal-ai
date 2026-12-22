@@ -231,7 +231,7 @@ def _verify_files(root: Path, files: dict[Path, str]) -> None:
             with _reader(root / relative, private=True) as stream:
                 try:
                     report = json.load(stream)
-                except ValueError as exc:
+                except (ValueError, RecursionError) as exc:
                     raise BackupError(f"Invalid JSON report: {relative}") from exc
             if not isinstance(report, dict):
                 raise BackupError(f"Invalid JSON report: {relative}")
@@ -330,6 +330,9 @@ def run(source: Path, root: Path, *, keep: int = DEFAULT_KEEP, hosted_app: Path 
         final = root / backup_id
         if os.path.lexists(final):
             raise BackupError("Backup ID already exists")
+        latest = _select(root, None)
+        if latest is not None and backup_id < latest:
+            raise BackupError(f"UTC clock is behind the latest backup ({latest}); correct the clock and retry")
         stage = Path(tempfile.mkdtemp(prefix=".incomplete-", dir=root))
         try:
             files = {}

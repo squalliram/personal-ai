@@ -49,6 +49,11 @@ class BackupAssuranceTests(unittest.TestCase):
     def run_backup(self, **options):
         return self.destination / service.run(self.source, self.destination, **options)["backup_id"]
 
+    def set_backup_times(self, *seconds):
+        clock = patch.object(service, "datetime", wraps=datetime)
+        clock.start().now.side_effect = [datetime(2026, 1, 1, 0, 0, second, tzinfo=timezone.utc) for second in seconds]
+        self.addCleanup(clock.stop)
+
     def test_inventory_and_report_allowlist(self):
         for database in DATABASES:
             if database == AUDIT:
@@ -223,6 +228,7 @@ class BackupAssuranceTests(unittest.TestCase):
 
     def test_first_backup_syncs_parents_of_new_destination_directories(self):
         self.seed()
+        self.set_backup_times(0)
         parent = self.workspace / "new"
         self.destination = parent / "backups"
         with patch.object(service, "_sync_directory", wraps=service._sync_directory) as sync:
@@ -295,13 +301,26 @@ class BackupAssuranceTests(unittest.TestCase):
 
     def test_partial_dashboard_json_prevents_publication_and_pruning(self):
         self.seed()
+        self.set_backup_times(0, 1, 2, 3)
         relative = Path("reports/energy/dashboard/data.json")
         self.write(relative, '{"days": []}')
         first = self.run_backup(keep=1)
-        self.write(relative, '{"days": [')
-        with self.assertRaisesRegex(service.BackupError, "Invalid JSON report: .*data.json"):
+        invalid_reports = ('{"days": [', "[]", '{"days": ' + "[" * 10_000 + "]" * 10_000 + "}")
+        for index, report in enumerate(invalid_reports):
+            with self.subTest(index=index):
+                self.write(relative, report)
+                with self.assertRaisesRegex(service.BackupError, "Invalid JSON report: .*data.json"):
+                    self.run_backup(keep=1)
+                self.assertEqual(list(self.destination.iterdir()), [first])
+
+    def test_clock_rollback_does_not_publish_an_out_of_order_snapshot(self):
+        self.seed()
+        self.set_backup_times(1, 0)
+        first = self.run_backup(keep=1)
+        with self.assertRaisesRegex(service.BackupError, "UTC clock is behind the latest backup"):
             self.run_backup(keep=1)
         self.assertEqual(list(self.destination.iterdir()), [first])
+        self.assertEqual(service.status(self.destination)["backup_id"], first.name)
 
     def test_retention_preserves_old_inventory_until_covered(self):
         self.seed()
@@ -319,9 +338,7 @@ class BackupAssuranceTests(unittest.TestCase):
 
     def test_retention_failure_returns_published_id_and_hides_partial_deletion(self):
         self.seed()
-        clock = patch.object(service, "datetime", wraps=datetime)
-        clock.start().now.side_effect = [datetime(2026, 1, 1, 0, 0, second, tzinfo=timezone.utc) for second in (0, 1)]
-        self.addCleanup(clock.stop)
+        self.set_backup_times(0, 1)
         previous = self.run_backup(keep=1)
         retired = self.destination / f".retired-{previous.name}"
         real_rmtree = shutil.rmtree
