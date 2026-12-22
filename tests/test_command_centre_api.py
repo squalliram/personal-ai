@@ -3,6 +3,7 @@ import unittest
 from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from command_centre_fixtures import (
     HOST,
@@ -181,6 +182,17 @@ class SessionLifecycleTests(ApiTestCase):
         self.assertIn("Max-Age=0", response.header("Set-Cookie"))
         self.client.cookies = cookie  # a replayed cookie must stay dead
         self.assertEqual(self.client.request("GET", "/api/v1/overview").status, 401)
+
+    def test_logout_reports_completed_revocation_when_audit_is_unavailable(self):
+        self.client.login()
+        cookie = dict(self.client.cookies)
+        with patch.object(self.app.audit, "record", side_effect=OSError), patch("sys.stderr"):
+            response = self.client.request("DELETE", "/api/v1/session", headers={"X-CSRF-Token": self.client.csrf})
+        self.assertEqual(response.status, 200)
+        self.assertEqual(response.json(), {"authenticated": False, "audit_recorded": False})
+        self.assertIn("Max-Age=0", response.header("Set-Cookie"))
+        self.client.cookies = cookie
+        self.assertEqual(self.client.request("GET", "/api/v1/session").status, 401)
 
     def test_repeated_cross_origin_rejections_do_not_grow_the_audit_log_without_bound(self):
         for _ in range(50):

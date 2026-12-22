@@ -481,7 +481,7 @@
     const button = $("logout");
     if (button.disabled) return;
     button.disabled = true;
-    invalidateCareerSession(session?.session_id);
+    const ended = session?.session_id;
     if (careerShowingOffline && location.hash === "#career") $("view").replaceChildren();
     clearCareerOffline();
     const { vault, voiceGreeting } = prefs();
@@ -496,7 +496,7 @@
       const result = await (vault ? playVault("lock", revoke) : revoke);
       if (result.ok || result.status === 401) {
         history.replaceState(null, "", location.pathname + location.search);
-        showLogin("You have signed out.");
+        showLogin("You have signed out.", true, ended);
       }
       else $("view-status").textContent = "Sign-out did not complete. Try again.";
     } finally {

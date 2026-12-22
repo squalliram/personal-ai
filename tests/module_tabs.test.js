@@ -82,7 +82,8 @@ test("Career renders editorial editions, unknowns, and a read-only offline snaps
       getItem: (key) => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value),
       removeItem: (key) => storage.delete(key),
     },
-    location: { hash: "#career", pathname: "/" },
+    location: { hash: "#career", pathname: "/", search: "" },
+    history: { replaceState() {} },
     clearTimeout: () => { timer = null; }, setTimeout: (callback, delay) => { timer = {callback, delay}; return 1; },
     recordRender: () => { renderCount += 1; }, recordSignOut: (...args) => { received = args; },
     document: { createElement: (tag) => new Element(tag), createTextNode: String,
@@ -106,14 +107,14 @@ test("Career renders editorial editions, unknowns, and a read-only offline snaps
       return () => { api = previous; finish({ ok: true, data }); };
     };
     globalThis.restore = restoreSession;
-    globalThis.startFailedLogout = () => {
+    globalThis.startLogout = () => {
       let finish;
       api = () => new Promise((resolve) => { finish = resolve; });
       playVault = (_mode, pending) => pending;
       savePrefs = () => {};
       prefs = () => ({ vault: true, voiceGreeting: false });
       const pending = logout();
-      return { pending, finish: () => finish({ status: 500 }) };
+      return { pending, finish };
     };
     globalThis.reloadOffline = async () => {
       session = null; careerOffline = null; fail = true;
@@ -269,12 +270,20 @@ test("Career renders editorial editions, unknowns, and a read-only offline snaps
   assert.equal(posted.ended, data.session_id);
   context.resetReload();
   sharedStorage.set(generationKey, data.session_id);
-  const logout = context.startFailedLogout();
-  assert.equal(sharedStorage.has(generationKey), false);
-  assert.equal(posted.ended, data.session_id);
-  logout.finish();
+  const lastPost = posted;
+  const logout = context.startLogout();
+  assert.equal(sharedStorage.get(generationKey), data.session_id);
+  assert.equal(posted, lastPost);
+  logout.finish({ status: 0 });
   await logout.pending;
+  assert.equal(sharedStorage.get(generationKey), data.session_id);
+  assert.equal(posted, lastPost);
+  const retry = context.startLogout();
+  retry.finish({ ok: true, status: 200, data: { authenticated: false, audit_recorded: false } });
+  await retry.pending;
   assert.equal(sharedStorage.has(generationKey), false);
+  assert.notEqual(posted, lastPost);
+  assert.equal(posted.ended, data.session_id);
 });
 
 test("Career worker serves only the public shell when offline", async () => {

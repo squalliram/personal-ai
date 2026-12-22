@@ -823,7 +823,11 @@ class CommandCentreApp:
 
     def logout(self, request: Request) -> Result:
         self.sessions.revoke(request.token)
-        self.audit.record("logout", "success", actor="owner", client=request.client)
+        try:
+            self.audit.record("logout", "success", actor="owner", client=request.client)
+        except (OSError, sqlite3.Error) as exc:
+            print(f"command-centre logout_audit_error {type(exc).__name__}", file=sys.stderr)
+            return 200, {"authenticated": False, "audit_recorded": False}, [self._cookie("", 0)]
         return 200, {"authenticated": False}, [self._cookie("", 0)]
 
     def _source_signature(self) -> tuple:
