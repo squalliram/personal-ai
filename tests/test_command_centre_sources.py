@@ -137,7 +137,8 @@ class EnergyHealthTests(SourceTestCase):
         self.assertEqual(statuses["daily_briefing"], "not_configured")
         self.assertEqual(statuses["calendar_snapshot"], "unverified")
         self.assertEqual(statuses["notion_snapshot"], "unverified")
-        for missing in ("career", "finance", "family", "health_fitness", "caldav"):
+        self.assertEqual(statuses["family"], "not_configured")
+        for missing in ("career", "finance", "health_fitness", "caldav"):
             self.assertEqual(statuses[missing], "not_implemented")
         self.assertNotIn("operational", statuses.values())
         jobs = self.by_id(self.get(client, "/api/v1/automations")["automations"])
@@ -325,7 +326,8 @@ class ModuleTests(SourceTestCase):
             ],
         )
         states = {m["id"]: m["state"] for m in modules}
-        for missing in ("career", "finance", "family", "health"):
+        self.assertEqual(states["family"], "partial")
+        for missing in ("career", "finance", "health"):
             self.assertEqual(states[missing], "not_implemented")
 
 

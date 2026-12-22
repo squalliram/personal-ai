@@ -64,6 +64,7 @@ class Settings:
     telegram_bot_token: str | None = field(default=None, repr=False)
     telegram_chat_id: str | None = field(default=None, repr=False)
     telegram_webhook_secret: str | None = field(default=None, repr=False)
+    family_db: Path | None = None
 
 
 def load_settings(root: Path = ROOT, environ: Mapping[str, str] | None = None) -> Settings:
@@ -95,6 +96,7 @@ def load_settings(root: Path = ROOT, environ: Mapping[str, str] | None = None) -
         energy_status=path("ENERGY_STATUS", "reports/energy/dashboard/status.json"),
         briefing_db=path("BRIEFING_DB", "data/daily_briefing.sqlite3"),
         briefing_reports=path("BRIEFING_REPORTS", "reports/daily"),
+        family_db=path("FAMILY_DB", "data/family.sqlite3"),
         audit_db=path("AUDIT_DB", "data/command_centre.sqlite3"),
         password_hash=values.get(PREFIX + "PASSWORD_HASH") or None,
         allowed_hosts=tuple(
