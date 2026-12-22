@@ -1100,8 +1100,14 @@ class CommandCentreApp:
             return _error(409, "duplicate_record")
         except (OSError, sqlite3.Error):
             return _error(503, "unavailable")
-        self.audit.record("mortgage_write", "success", actor="owner", path=request.path)
+        self._audit_mortgage("mortgage_write", "success", request.path)
         return 201, saved, []
+
+    def _audit_mortgage(self, action: str, outcome: str, path: str) -> None:
+        try:
+            self.audit.record(action, outcome, actor="owner", path=path)
+        except (OSError, sqlite3.Error):
+            print(f"command-centre {action} audit_failure", file=sys.stderr)
 
     def mortgage_quote_preview(self, request: Request) -> Result:
         try:
@@ -1117,16 +1123,19 @@ class CommandCentreApp:
     def mortgage_deadline_check(self, request: Request) -> Result:
         inbox = self.settings.notifications_db
         if inbox is None:
+            self._audit_mortgage("mortgage_deadline_check", "not_configured", request.path)
             return _error(503, "not_configured")
         try:
             events = mortgage_adapter.due(self.mortgage_db, self._now().date())
             result = mortgage_deadlines.notify_due(events, inbox, notify=self.notify)
+        except FileNotFoundError:
+            self._audit_mortgage("mortgage_deadline_check", "not_configured", request.path)
+            return _error(503, "not_configured")
         except (OSError, sqlite3.Error):
+            self._audit_mortgage("mortgage_deadline_check", "storage_failure", request.path)
             return _error(503, "unavailable")
         complete = result["deadline_count"] == result["inbox_reminders_available"]
-        self.audit.record(
-            "mortgage_deadline_check", "success" if complete else "storage_failure", actor="owner", path=request.path
-        )
+        self._audit_mortgage("mortgage_deadline_check", "success" if complete else "storage_failure", request.path)
         return (200 if complete else 503), result, []
 
     def agents(self, request: Request) -> Result:

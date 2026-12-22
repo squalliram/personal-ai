@@ -114,10 +114,24 @@ for db in command_centre daily_briefing octopus_energy octopus_energy_live; do
     (cd "$backup_dir" && sqlite3 "$source_db" ".backup $db.sqlite3") || exit 1
   fi
 done
+mortgage_override=${MORTGAGE_DB_FOR_BACKUP:-${COMMAND_CENTRE_MORTGAGE_DB:-}}
+mortgage_db=${mortgage_override:-data/mortgage.sqlite3}
+case "$mortgage_db" in
+  /*) ;;
+  *) mortgage_db="$checkout_path/$mortgage_db" ;;
+esac
+if [ -f "$mortgage_db" ]; then
+  (cd "$backup_dir" && sqlite3 -readonly "$mortgage_db" ".backup mortgage.sqlite3") || exit 1
+elif [ -n "$mortgage_override" ]; then
+  printf 'The selected mortgage database does not exist.\n' >&2
+  exit 1
+fi
 )
 ```
 
 Run it from each checkout that holds data you care about (this branch and the main checkout). Copy `~/personal-ai-backups` somewhere off the machine. Restore by stopping the app, replacing the file and restarting.
+
+The local mortgage default is `data/mortgage.sqlite3`. The command honors an exported `COMMAND_CENTRE_MORTGAGE_DB`; if the override is only in `.env`, set `MORTGAGE_DB_FOR_BACKUP` to that path before running the command. On an approved hosted installation, run from the stable checkout (not the active release directory) and set `MORTGAGE_DB_FOR_BACKUP` to the absolute path of `mortgage.sqlite3` beside the persistent audit database. Use a private backup destination; the copy contains financial records. Restore `mortgage.sqlite3` to the original configured path with the app stopped.
 
 ## Verification
 

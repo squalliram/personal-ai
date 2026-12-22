@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import io
+import sqlite3
 import tempfile
 import unittest
+from contextlib import closing, redirect_stderr
 from datetime import date, datetime, timezone
 from pathlib import Path
+from unittest.mock import patch
 
 from command_centre_fixtures import PASSWORD_HASH, Client, Clock, checksum, make_app, make_settings
 
@@ -185,9 +189,28 @@ class MortgageAPITests(unittest.TestCase):
                     "insufficient_permission",
                 )
         self.assertEqual(self.read()["state"], "not_configured")
+        missing = self.post("/deadlines/check")
+        self.assertEqual((missing.status, missing.json()["error"]), (503, "not_configured"))
+        self.assertEqual(self.client.app.audit.recent(1)[0]["outcome"], "not_configured")
+        self.assertFalse(self.settings.notifications_db.exists())
         self.assertFalse(self.database.exists())
         for query in ("horizon_months=0", "horizon_months=12&horizon_months=6", "as_of=2026-06-16"):
             self.assertEqual(self.client.request("GET", "/api/v1/mortgage", query=query).status, 400)
+
+    def test_post_commit_audit_failure_still_returns_saved_profile(self):
+        error_log = io.StringIO()
+        with (
+            patch.object(
+                self.client.app.audit,
+                "record",
+                side_effect=sqlite3.OperationalError("sensitive storage detail"),
+            ),
+            redirect_stderr(error_log),
+        ):
+            identifier = self.profile()
+        profiles = self.read()["profiles"]
+        self.assertEqual([entry["profile"]["profile_id"] for entry in profiles], [identifier])
+        self.assertEqual(error_log.getvalue(), "command-centre mortgage_write audit_failure\n")
 
     def test_dated_snapshots_and_profile_revisions_retain_history(self):
         identifier = self.profile()
@@ -347,3 +370,26 @@ class MortgageAPITests(unittest.TestCase):
         self.assertEqual(inbox["total"], 3)
         self.assertTrue(all(row["source"] == "mortgage" and row["delivery"] == "none" for row in inbox["entries"]))
         self.assertNotIn("Private note", str(inbox))
+
+    def test_restored_database_does_not_reuse_reminder_identity(self):
+        self.profile()
+        saved = self.root / "backup.sqlite3"
+        with closing(sqlite3.connect(self.database)) as source, closing(sqlite3.connect(saved)) as backup:
+            source.backup(backup)
+
+        def record_events(title):
+            profile_id = self.profile()
+            result = self.post(
+                "/milestones",
+                {"profile_id": profile_id, "title": title, "due_on": "2026-06-15", "confirmed": True},
+            )
+            self.assertEqual(result.status, 201)
+            reminders = self.post("/deadlines/check")
+            self.assertEqual(reminders.json(), {"deadline_count": 3, "inbox_reminders_available": 3})
+            return profile_id, result.json()["milestone_id"]
+
+        old_ids = record_events("Old milestone")
+        with closing(sqlite3.connect(saved)) as backup, closing(sqlite3.connect(self.database)) as target:
+            backup.backup(target)
+        self.assertEqual(record_events("Different milestone"), old_ids)
+        self.assertEqual(self.client.request("GET", "/api/v1/notifications").json()["total"], 5)

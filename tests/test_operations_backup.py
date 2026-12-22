@@ -72,6 +72,30 @@ class OperationsBackupTests(unittest.TestCase):
             with sqlite3.connect(self.destination(home, linked_checkout) / "command_centre.sqlite3") as conn:
                 self.assertEqual(conn.execute("SELECT COUNT(*) FROM sample").fetchone(), (0,))
 
+    def test_documented_mortgage_backup_uses_default_and_configured_paths(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            checkout = home / "checkout"
+            (checkout / "data").mkdir(parents=True)
+            local = checkout / "data/mortgage.sqlite3"
+            hosted = home / "hosted mortgage.sqlite3"
+            for source, value in ((local, "local"), (hosted, "hosted")):
+                with sqlite3.connect(source) as conn:
+                    conn.execute("CREATE TABLE sample (value TEXT)")
+                    conn.execute("INSERT INTO sample VALUES (?)", (value,))
+
+            backup = self.destination(home, checkout) / "mortgage.sqlite3"
+            for env, value in (({}, "local"), ({"MORTGAGE_DB_FOR_BACKUP": str(hosted)}, "hosted")):
+                result = self.run_backup(home, checkout, env)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(stat.S_IMODE(backup.stat().st_mode), 0o600)
+                with sqlite3.connect(backup) as conn:
+                    self.assertEqual(conn.execute("SELECT value FROM sample").fetchone(), (value,))
+
+            missing = self.run_backup(home, checkout, {"MORTGAGE_DB_FOR_BACKUP": "missing.sqlite3"})
+            self.assertNotEqual(missing.returncode, 0)
+            self.assertIn("The selected mortgage database does not exist.", missing.stderr)
+
     def test_failed_or_empty_checksum_does_not_create_backup_directory(self):
         for output, status in (("12345 10", 1), ("", 0), ("", 1)):
             with self.subTest(output=output, status=status), tempfile.TemporaryDirectory() as directory:

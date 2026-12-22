@@ -27,9 +27,6 @@ def snapshot(path: Path, as_of: date, horizon: int) -> dict:
 
 
 def due(path: Path, today: date) -> list[dict]:
-    try:
-        with closing(connect_read_only(path)) as conn:
-            conn.execute("BEGIN")
-            return deadlines.candidates(conn, today)
-    except FileNotFoundError:
-        return []
+    with closing(connect_read_only(path)) as conn:
+        conn.execute("BEGIN")
+        return deadlines.candidates(conn, today)

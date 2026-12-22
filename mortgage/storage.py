@@ -12,7 +12,8 @@ DATABASE = Path("data/mortgage.sqlite3")
 STAMP = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')"
 SCHEMA = f"""
 CREATE TABLE IF NOT EXISTS profiles (
-    id INTEGER PRIMARY KEY
+    id INTEGER PRIMARY KEY,
+    reminder_ref TEXT NOT NULL UNIQUE DEFAULT (lower(hex(randomblob(16))))
 );
 CREATE TABLE IF NOT EXISTS profile_revisions (
     id INTEGER PRIMARY KEY,
@@ -61,6 +62,7 @@ CREATE TABLE IF NOT EXISTS quotes (
 );
 CREATE TABLE IF NOT EXISTS milestones (
     id INTEGER PRIMARY KEY,
+    reminder_ref TEXT NOT NULL UNIQUE DEFAULT (lower(hex(randomblob(16)))),
     profile_id INTEGER NOT NULL REFERENCES profiles(id),
     title TEXT NOT NULL,
     due_on TEXT NOT NULL,

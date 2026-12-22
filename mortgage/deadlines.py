@@ -67,26 +67,33 @@ def _event(kind: str, due_on: str, as_of: date, **detail) -> dict:
     }
 
 
-def timeline(conn: sqlite3.Connection, profile: dict, as_of: date) -> list[dict]:
-    events = [_event("product_expiry", profile["product_expiry"], as_of, profile_id=profile["profile_id"])]
+def timeline(conn: sqlite3.Connection, profile: dict, as_of: date, *, with_reminder_refs: bool = False) -> list[dict]:
+    profile_id = profile["profile_id"]
+    expiry = _event("product_expiry", profile["product_expiry"], as_of, profile_id=profile_id)
+    if with_reminder_refs:
+        expiry["reminder_ref"] = conn.execute("SELECT reminder_ref FROM profiles WHERE id=?", (profile_id,)).fetchone()[
+            0
+        ]
+    events = [expiry]
     milestones = conn.execute(
-        "SELECT m.id,m.profile_id,m.title,m.due_on,c.completed_on FROM milestones m "
+        "SELECT m.id,m.title,m.due_on,m.reminder_ref,c.completed_on FROM milestones m "
         "LEFT JOIN milestone_completions c ON c.milestone_id=m.id AND c.completed_on<=? "
         "WHERE m.profile_id=? ORDER BY m.due_on,m.id",
-        (as_of.isoformat(), profile["profile_id"]),
+        (as_of.isoformat(), profile_id),
     )
-    events.extend(
-        _event(
+    for row in milestones:
+        event = _event(
             "milestone",
             row["due_on"],
             as_of,
-            profile_id=row["profile_id"],
+            profile_id=profile_id,
             milestone_id=row["id"],
             title=row["title"],
             completed_on=row["completed_on"],
         )
-        for row in milestones
-    )
+        if with_reminder_refs:
+            event["reminder_ref"] = row["reminder_ref"]
+        events.append(event)
     return sorted(events, key=lambda event: event["due_on"])
 
 
@@ -94,7 +101,7 @@ def candidates(conn: sqlite3.Connection, today: date) -> list[dict]:
     return [
         event
         for profile in profiles.current_profiles(conn, today)
-        for event in timeline(conn, profile, today)
+        for event in timeline(conn, profile, today, with_reminder_refs=True)
         if event["state"] != "completed" and event["days_remaining"] <= REMINDER_DAYS
     ]
 
@@ -104,9 +111,9 @@ def notify_due(events: list[dict], inbox: Path, *, notify=notifications.notify) 
     for event in events:
         phase = "overdue" if event["state"] == "overdue" else "due"
         identity = (
-            f"expiry:{event['profile_id']}:{event['due_on']}"
+            f"expiry:{event['reminder_ref']}:{event['due_on']}"
             if event["kind"] == "product_expiry"
-            else f"milestone:{event['milestone_id']}"
+            else f"milestone:{event['reminder_ref']}"
         )
         if (
             notify(
