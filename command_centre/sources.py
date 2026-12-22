@@ -458,7 +458,7 @@ def family_health(state: str, now: datetime) -> dict:
 
 NOT_IMPLEMENTED = (
     ("career", "Career and job monitoring", "career", "No job-monitoring workflow exists in this repository."),
-    ("finance", "Finance and mortgage", "finance", "No mortgage or finance data source exists in this repository."),
+    ("finance", "Finance and mortgage", "finance", "No lender or bank connector. Mortgage uses a separate local API."),
     ("health_fitness", "General health and fitness", "health", "No swimming, sleep or nutrition source exists."),
     (
         "caldav",
@@ -519,7 +519,7 @@ MODULES = (
     ("energy", "Energy", "available", 1, ("octopus_energy",),
      "Measured consumption, estimated costs, stored tariffs and statistical anomalies. Actual bills are not integrated."),
     ("career", "Career", "not_implemented", 3, ("career",), "No job-monitoring workflow exists yet."),
-    ("finance", "Finance", "not_implemented", 3, ("finance",), "No mortgage or finance source exists yet."),
+    ("finance", "Finance", "not_implemented", 3, ("finance",), "No Finance dashboard yet. Mortgage readiness is available at /api/v1/mortgage."),
     ("family", "Family", "partial", 3, ("family",),
      "Read-only dashboard for upcoming family commitments and outstanding checklist items."),
     ("health", "Health", "partial", 3, ("health_fitness",),

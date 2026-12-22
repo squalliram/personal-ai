@@ -34,6 +34,8 @@ A local, read-only web app that brings the briefing history, energy insights, in
 
 See the [Command Centre architecture](docs/command-centre/architecture.md) and [operations guide](docs/command-centre/operations.md).
 
+The authenticated local [Mortgage Product Switch Readiness API](docs/mortgage.md) tracks balances, compares recorded quotes, and checks switch deadlines without connecting to a lender.
+
 ### 4. Instagram agent: "Draft this week's posts in my voice"
 
 An agent that writes Instagram content: reel scripts with scored hooks, captions, carousels, stories, DM replies, weekly plans and post audits. It is the 13 `/ig-*` skills from [instagram-agent-skill](https://github.com/squalliram/instagram-agent-skill), run through Jarvis or Claude Code. The skills draft only; the daily pipeline below is what posts. Fill in `~/.claude/instagram/voice.md` first. See [agents/instagram.md](agents/instagram.md).
@@ -85,7 +87,8 @@ The access token secret bootstraps a missing server token without replacing an e
 | --- | --- |
 | `daily_briefing/` | Builds the daily briefing from a snapshot |
 | `octopus_energy/` | Octopus Energy sync, cost analysis, dashboard and MCP server ([README](octopus_energy/README.md)) |
-| `command_centre/` | Command Centre web app and API; its only writes are recording Instagram Approve/Reject decisions and storing my photo uploads locally ([architecture](docs/command-centre/architecture.md)) |
+| `command_centre/` | Command Centre web app and authenticated API ([architecture](docs/command-centre/architecture.md)) |
+| `mortgage/` | Local mortgage readiness, quote register, comparison calculations and deadline checks ([guide](docs/mortgage.md)) |
 | `agents/` | Instructions for the AI agents that run each workflow ([daily briefing](agents/daily-briefing.md), [energy analyst](agents/energy-analyst.md), [Instagram](agents/instagram.md)). The Command Centre's AI Agents section lists them |
 | `instagram_agent/` | Instagram analytics, benchmarks, daily drafts and approved-post memory ([guide](docs/instagram-pipeline.md)) |
 | `scripts/` | Start, stop and dashboard-publish scripts |

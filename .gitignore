@@ -6,6 +6,8 @@
 data/energy-refresh/
 # Instagram draft slides and the daily tick's lock file.
 data/instagram/
+# Private mortgage records (SQLite patterns above) and original quote documents.
+data/mortgage-documents/
 # Private family notices, input snapshots and reports.
 data/family/
 reports/family/*.md
