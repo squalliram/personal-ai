@@ -102,3 +102,7 @@ def _dump(snapshot: dict) -> str:
 
 def user_message(question: str, context: str) -> str:
     return f"<jarvis_data>\n{context}\n</jarvis_data>\n\nOwner's question: {question}"
+
+
+def build_request(question: str, *, now: datetime, data: dict, instagram: dict, agents: list[dict]) -> tuple[str, str]:
+    return SYSTEM_PROMPT, user_message(question, build_context(now=now, data=data, instagram=instagram, agents=agents))

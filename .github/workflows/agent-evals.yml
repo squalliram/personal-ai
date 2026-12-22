@@ -1,0 +1,39 @@
+name: Agent Quality Gate
+
+on:
+  pull_request:
+    paths:
+      - "agent_evals/**"
+      - "agents/**"
+      - "AGENTS.md"
+      - "daily_briefing/**"
+      - "octopus_energy/**"
+      - "command_centre/**"
+      - "instagram_agent/openai_client.py"
+      - "instagram_agent/cloudflare_client.py"
+      - "tests/test_agent_evals.py"
+      - ".github/workflows/agent-evals.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  offline-evaluation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run synthetic scenarios against the approved baseline
+        run: |
+          baseline=agent_evals/baseline-v1.json
+          if git cat-file -e HEAD^1:agent_evals; then
+            git show "HEAD^1:$baseline" > "$RUNNER_TEMP/agent-eval-baseline.json"
+            baseline="$RUNNER_TEMP/agent-eval-baseline.json"
+          fi
+          python -m agent_evals --baseline "$baseline" >> "$GITHUB_STEP_SUMMARY"

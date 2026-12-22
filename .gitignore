@@ -12,6 +12,7 @@ reports/daily/*.md
 .env.lock
 reports/energy/*.md
 reports/energy/dashboard/
+reports/agent-evals/
 .DS_Store
 !data/.gitkeep
 !reports/daily/.gitkeep
