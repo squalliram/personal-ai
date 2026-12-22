@@ -1740,7 +1740,9 @@
         moduleList(quotes, (quote) => mortgageQuote(quote, byQuote.get(quote.id)), "No quotes recorded.")));
     }
     if (data.profiles.length) {
-      view.append(card("Comparison assumptions", moduleList(data.assumptions, (item) => [el("p", {}, item)])));
+      view.append(card("Comparison assumptions", moduleList(data.assumptions, (item) => [
+        el("p", {}, item.replace(/^All money is GBP in pence\./, "Amounts shown in GBP.")),
+      ])));
     }
   }
 

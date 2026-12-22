@@ -145,7 +145,9 @@ test("Finance distinguishes recorded mortgage terms from unranked estimates and 
   const quote = {id: 42, provider: "Fixture lender <Ltd>", quote_date: "2027-06-08", offer_valid_until: "2027-06-30",
     rate_percent: "0.00", structure: "repayment", payment_pence: 50000, fees_pence: 0, fees_treatment: "upfront"};
   const { view, requests } = await section("finance", {"api/v1/mortgage": {
-    state: "available", as_of: "2027-06-09", horizon_months: 12, assumptions: ["Fixture model assumption."],
+    state: "available", as_of: "2027-06-09", horizon_months: 12,
+    assumptions: ["All money is GBP in pence. Quotes are not ranked and their conditions and structures may differ.",
+      "Fixture model assumption."],
     profiles: [{
       profile: {provider: "Fixture provider", product_type: "Fixture fixed", payment_pence: 70000},
       basis: {balance_pence: 6000000, balance_observed_on: "2027-04-01", balance_state: "stale",
@@ -163,6 +165,8 @@ test("Finance distinguishes recorded mortgage terms from unranked estimates and 
   assert.match(view.textContent, /Fixture lender <Ltd>.*Quoted rate 0.00% Monthly payment £500.00 Fees £0.00 · upfront/);
   assert.match(view.textContent, /Estimated scheduled payments £6,000.00 Estimated end balance Unavailable.*unsupported projection terms/);
   assert.match(view.textContent, /Fixture model assumption/);
+  assert.match(view.textContent, /Amounts shown in GBP\. Quotes are not ranked and their conditions and structures may differ/);
+  assert.doesNotMatch(view.textContent, /GBP in pence/);
 });
 
 test("Finance distinguishes missing configuration, empty records and load failure", async () => {
