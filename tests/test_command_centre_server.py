@@ -200,6 +200,13 @@ class FrontendTests(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    @unittest.skipUnless(shutil.which("node"), "Node.js is required for frontend regressions")
+    def test_module_tabs_render_read_only_reports(self):
+        result = subprocess.run(
+            ["node", "--test", str(ROOT / "tests/module_tabs.test.js")], capture_output=True, text=True
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

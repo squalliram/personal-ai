@@ -17,6 +17,11 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from badminton.reports import build_report, report_start
+from badminton.storage import latest_session_date, read_sessions
+from family import checklists as family_checklists
+from family import events as family_events
+from family import storage as family_storage
 from instagram_agent import content_plan as instagram_content_plan
 from instagram_agent import learnings as instagram_learnings
 from instagram_agent import music as instagram_music
@@ -82,6 +87,30 @@ def _health(
         "summary": summary,
         "evidence": evidence,
         "checked_at": now.isoformat(timespec="seconds"),
+    }
+
+
+def badminton_summary(settings: Settings, now: datetime, *, goal: str | None = None) -> dict:
+    today = now.astimezone(LONDON).date()
+    records = []
+    last_recorded_session_date = None
+    state, summary = "not_configured", "No badminton training database yet."
+    if settings.badminton_db is not None:
+        try:
+            with closing(connect_read_only(settings.badminton_db)) as conn:
+                conn.execute("BEGIN")
+                records = read_sessions(conn, report_start(today), today)
+                if not records:
+                    last_recorded_session_date = latest_session_date(conn, today)
+        except FileNotFoundError:
+            pass
+        except (sqlite3.Error, OSError, ValueError, RecursionError):
+            state, summary = "degraded", "Badminton training database could not be read."
+        else:
+            state, summary = "operational", "Badminton training database is readable."
+    return {
+        **build_report(records, today, goal=goal, last_recorded_session_date=last_recorded_session_date),
+        "health": _health("badminton", "Badminton", "badminton", "sqlite", state, summary, now),
     }
 
 
@@ -347,18 +376,90 @@ def briefing_health(snapshot: dict, now: datetime) -> dict:
     return _health("daily_briefing", "Daily briefing", "productivity", "local_sqlite", status, summary, now, **evidence)
 
 
+# Family -----------------------------------------------------------------------------------------
+
+
+def family_snapshot(settings: Settings, now: datetime) -> dict:
+    start = now.astimezone(LONDON).date()
+    end = start + timedelta(days=7)
+    result = {
+        "state": "not_configured",
+        "start": start.isoformat(),
+        "end_exclusive": end.isoformat(),
+        "commitments": [],
+        "outstanding": [],
+    }
+    if settings.family_db is None:
+        return result
+    try:
+        with family_storage.read_transaction(settings.family_db) as conn:
+            commitments = family_events.read_events(conn, start=start, end=end)
+            outstanding = family_checklists.read_items(conn, outstanding_only=True)
+            event_titles = dict(
+                conn.execute(
+                    "SELECT id, title FROM family_events WHERE id IN "
+                    "(SELECT event_id FROM family_checklist WHERE status = 'pending')"
+                )
+            )
+    except FileNotFoundError:
+        return result
+    except (OSError, sqlite3.Error, ValueError, OverflowError):
+        return {**result, "state": "unavailable"}
+    return {
+        **result,
+        "state": "available",
+        "commitments": [
+            {
+                "id": event.id,
+                "title": event.title,
+                "category": event.category,
+                "starts_at": event.starts_at.isoformat(),
+                "ends_at": event.ends_at.isoformat(),
+            }
+            for event in commitments
+        ],
+        "outstanding": [
+            {
+                "id": item.id,
+                "event_id": item.event_id,
+                "event_title": event_titles.get(item.event_id),
+                "title": item.title,
+                "deadline": item.deadline.isoformat() if item.deadline else None,
+            }
+            for item in outstanding
+        ],
+    }
+
+
+def _family_state(settings: Settings) -> str:
+    if settings.family_db is None:
+        return "not_configured"
+    try:
+        with family_storage.read_transaction(settings.family_db) as conn:
+            conn.execute("SELECT id FROM family_events LIMIT 1").fetchone()
+            conn.execute("SELECT id FROM family_checklist LIMIT 1").fetchone()
+    except FileNotFoundError:
+        return "not_configured"
+    except (OSError, sqlite3.Error):
+        return "unavailable"
+    return "available"
+
+
+def family_health(state: str, now: datetime) -> dict:
+    status, summary = {
+        "not_configured": ("not_configured", "No local family database has been initialised."),
+        "unavailable": ("failed", "The local family database could not be read."),
+        "available": ("operational", "The local family database is readable."),
+    }[state]
+    return _health("family", "Family Logistics", "family", "local_sqlite", status, summary, now)
+
+
 # Registry ---------------------------------------------------------------------------------------
 
 NOT_IMPLEMENTED = (
     ("career", "Career and job monitoring", "career", "No job-monitoring workflow exists in this repository."),
-    ("finance", "Finance and mortgage", "finance", "No mortgage or finance data source exists in this repository."),
-    (
-        "family",
-        "Family organisation",
-        "family",
-        "No family calendar, school or travel source exists in this repository.",
-    ),
-    ("health_fitness", "Health and fitness", "health", "No badminton, swimming, sleep or nutrition source exists."),
+    ("finance", "Finance and mortgage", "finance", "No lender or bank connector. Mortgage uses a separate local API."),
+    ("health_fitness", "General health and fitness", "health", "No swimming, sleep or nutrition source exists."),
     (
         "caldav",
         "CalDAV calendar",
@@ -377,6 +478,7 @@ def integrations(settings: Settings, now: datetime, energy: dict, briefing: dict
     found = [
         energy_health(energy, settings, now),
         briefing_health(briefing, now),
+        family_health(_family_state(settings), now),
         _health(
             "calendar_snapshot",
             "Calendar (connector snapshot)",
@@ -417,11 +519,13 @@ MODULES = (
     ("energy", "Energy", "available", 1, ("octopus_energy",),
      "Measured consumption, estimated costs, stored tariffs and statistical anomalies. Actual bills are not integrated."),
     ("career", "Career", "not_implemented", 3, ("career",), "No job-monitoring workflow exists yet."),
-    ("finance", "Finance", "not_implemented", 3, ("finance",), "No mortgage or finance source exists yet."),
-    ("family", "Family", "not_implemented", 3, ("family",), "No family source exists yet."),
-    ("health", "Health", "not_implemented", 3, ("health_fitness",), "No health or fitness source exists yet."),
+    ("finance", "Finance", "not_implemented", 3, ("finance",), "No Finance dashboard yet. Mortgage readiness is available at /api/v1/mortgage."),
+    ("family", "Family", "partial", 3, ("family",),
+     "Read-only dashboard for upcoming family commitments and outstanding checklist items."),
+    ("health", "Health", "partial", 3, ("health_fitness",),
+     "Read-only badminton dashboard with recorded training totals, comparable drills and next-session suggestions."),
     ("agents", "AI Agents", "partial", 5, ("daily_briefing", "octopus_energy"),
-     "Registry of the agents defined in agents/. Execution evidence appears under Automations. Agents cannot be started from here yet."),
+     "Agent registry and offline evaluation reports. Execution evidence appears under Automations. Agents cannot be started here."),
     ("automations", "Automations", "available", 1, ("octopus_energy", "daily_briefing"),
      "Read-only registry with execution evidence. Enable, disable and run-now controls arrive in Phase 5."),
     ("integrations", "Integrations", "available", 1, (), "Evidence-based health for every known source."),

@@ -28,14 +28,24 @@ from urllib.parse import parse_qs
 from zoneinfo import ZoneInfo
 
 import notifications
+from badminton.models import Session as BadmintonSession
+from badminton.models import ValidationError as BadmintonValidationError
+from badminton.recommendations import validate_goal
+from badminton.sessions import log_session as log_badminton_session
+from badminton.storage import DuplicateSessionError
 from instagram_agent import clips as instagram_clips
 from instagram_agent import cloudflare_client, openai_client
 from instagram_agent import content_plan as instagram_content_plan
 from instagram_agent import music as instagram_music
 from instagram_agent import storage as instagram_storage
 from instagram_agent import uploads as instagram_uploads
+from mortgage import deadlines as mortgage_deadlines
+from mortgage import models as mortgage_models
+from mortgage import profiles as mortgage_profiles
+from mortgage import quotes as mortgage_quotes
+from mortgage import storage as mortgage_storage
 
-from . import assistant, energy_refresh, insights, passkeys, sources
+from . import assistant, energy_refresh, insights, mortgage_adapter, passkeys, sources
 from .audit import AuditLog
 from .automations import CronReader, list_automations, read_crontab
 from .config import Settings
@@ -60,6 +70,13 @@ STATIC_FILES = {
     "/static/app.css": ("app.css", "text/css; charset=utf-8"),
 }
 MAX_BODY_BYTES = 4096
+MORTGAGE_POSTS = {
+    "/api/v1/mortgage/profiles": (mortgage_profiles.profile_input, mortgage_profiles.write_profile_once),
+    "/api/v1/mortgage/balances": (mortgage_profiles.balance_input, mortgage_profiles.write_balance_once),
+    "/api/v1/mortgage/quotes": (mortgage_quotes.quote_input, mortgage_quotes.add),
+    "/api/v1/mortgage/milestones": (mortgage_deadlines.milestone_input, mortgage_deadlines.add),
+    "/api/v1/mortgage/milestones/complete": (mortgage_deadlines.completion_input, mortgage_deadlines.complete),
+}
 MAX_TELEGRAM_BODY_BYTES = 64 * 1024
 MAX_FORM_HEADER_BYTES = 8192
 FORM_BOUNDARY = re.compile(r"[a-zA-Z0-9'()+_,./:=? -]{0,69}[a-zA-Z0-9'()+_,./:=?-]")
@@ -302,6 +319,7 @@ class CommandCentreApp:
                 clock=clock,
             )
         self.audit = audit or AuditLog(settings.audit_db, clock=clock)
+        self.mortgage_db = settings.mortgage_db or settings.root / mortgage_storage.DATABASE
         self.passkeys = (
             passkeys.PasskeyStore(settings.passkeys_db, clock=clock)
             if settings.passkeys_db and settings.password_hash and passkeys.available()
@@ -346,6 +364,14 @@ class CommandCentreApp:
             ("GET", "/api/v1/assistant"): Route(self.assistant_status, Permission.READ),
             ("POST", "/api/v1/assistant"): Route(self.ask_assistant, Permission.READ, csrf=True),
             ("GET", "/api/v1/modules"): Route(self.modules, Permission.READ),
+            ("GET", "/api/v1/mortgage"): Route(self.mortgage_readiness, Permission.READ),
+            ("POST", "/api/v1/mortgage/quotes/preview"): Route(
+                self.mortgage_quote_preview, Permission.RECOMMEND, csrf=True
+            ),
+            ("POST", "/api/v1/mortgage/deadlines/check"): Route(
+                self.mortgage_deadline_check, Permission.RECOMMEND, csrf=True
+            ),
+            **{("POST", path): Route(self.mortgage_write, Permission.RECOMMEND, csrf=True) for path in MORTGAGE_POSTS},
             ("GET", "/api/v1/agents"): Route(self.agents, Permission.READ),
             ("GET", "/api/v1/integrations"): Route(self.integrations, Permission.READ),
             ("GET", "/api/v1/automations"): Route(self.automations, Permission.READ),
@@ -354,6 +380,8 @@ class CommandCentreApp:
             ("GET", "/api/v1/energy/refresh"): Route(self.energy_refresh_status, Permission.READ),
             ("POST", "/api/v1/energy/refresh"): Route(self.energy_refresh, Permission.RECOMMEND, csrf=True),
             ("GET", "/api/v1/briefing/runs"): Route(self.briefing_runs, Permission.READ),
+            ("GET", "/api/v1/badminton"): Route(self.badminton_summary, Permission.READ),
+            ("POST", "/api/v1/badminton/sessions"): Route(self.badminton_log_session, Permission.RECOMMEND, csrf=True),
             ("GET", "/api/v1/audit"): Route(self.audit_log, Permission.READ),
             ("GET", "/api/v1/audit/export"): Route(self.audit_export, Permission.READ),
             ("GET", "/api/v1/sessions"): Route(self.session_list, Permission.READ),
@@ -387,6 +415,7 @@ class CommandCentreApp:
                 self.instagram_clip_delete, Permission.RECOMMEND, csrf=True
             ),
             ("GET", "/api/v1/notifications"): Route(self.notifications, Permission.READ),
+            ("GET", "/api/v1/family"): Route(self.family, Permission.READ),
             ("POST", "/api/v1/notifications"): Route(self.notification_ingest, None, bearer=True),
             ("POST", "/api/v1/telegram/webhook"): Route(self.telegram_webhook, None, bearer=True),
         }
@@ -798,6 +827,7 @@ class CommandCentreApp:
             settings.briefing_reports,
             settings.energy_status.with_name("data.json"),
             settings.instagram_db,
+            settings.family_db,
         ):
             for candidate in (path, path.with_name(path.name + "-wal")) if path else ():
                 try:
@@ -950,14 +980,15 @@ class CommandCentreApp:
                 self._assistant_failed("rate_limited", "Website Jarvis hit its limit of 30 questions an hour")
             return _error(429, "rate_limited", [("Retry-After", "600")])
         data = self._collect()
-        context = assistant.build_context(
-            now=data["now"], data=data, instagram=sources.instagram_drafts(self.settings), agents=sources.agents()
+        system, message = assistant.build_request(
+            question,
+            now=data["now"],
+            data=data,
+            instagram=sources.instagram_drafts(self.settings),
+            agents=sources.agents(),
         )
-        message = assistant.user_message(question, context)
         primary, primary_client = providers[0]
-        key = hashlib.sha256(
-            json.dumps([actor, primary, primary_client.text_model, assistant.SYSTEM_PROMPT, message]).encode()
-        ).digest()
+        key = hashlib.sha256(json.dumps([actor, primary, primary_client.text_model, system, message]).encode()).digest()
         cached = self._assistant_answer
         if cached and cached[0] == key and 0 <= self.monotonic() - cached[1] < assistant.ANSWER_CACHE_SECONDS:
             self.audit.record(
@@ -967,7 +998,7 @@ class CommandCentreApp:
         for name, client in providers:
             limit = assistant.WORKERS_ANSWER_TOKENS if name == "cloudflare" else assistant.MAX_ANSWER_TOKENS
             try:
-                answer = client.chat_text(assistant.SYSTEM_PROMPT, message, max_tokens=limit)
+                answer = client.chat_text(system, message, max_tokens=limit)
             except openai_client.AIError:
                 self.audit.record("assistant", "failure", actor=actor, client=request.client, provider=name)
                 continue
@@ -1043,6 +1074,99 @@ class CommandCentreApp:
         data = self._collect()
         return 200, {"modules": sources.modules(data["integrations"])}, []
 
+    def mortgage_readiness(self, request: Request) -> Result:
+        today = self._now().date()
+        try:
+            params = parse_qs(request.environ.get("QUERY_STRING", ""), keep_blank_values=True, max_num_fields=2)
+            if not params.keys() <= {"as_of", "horizon_months"} or any(len(values) != 1 for values in params.values()):
+                return _error(400, "invalid_parameters")
+            as_of = mortgage_models.day(params.get("as_of", [today.isoformat()])[0], latest=today)
+            horizon = params.get("horizon_months", ["12"])[0]
+            if not re.fullmatch(r"[0-9]{1,3}", horizon):
+                return _error(400, "invalid_parameters")
+            months = mortgage_models.months(int(horizon))
+            return 200, mortgage_adapter.snapshot(self.mortgage_db, as_of, months), []
+        except ValueError:
+            return _error(400, "invalid_parameters")
+        except (OSError, sqlite3.Error):
+            return _error(503, "unavailable")
+
+    def mortgage_write(self, request: Request) -> Result:
+        validate, insert = MORTGAGE_POSTS[request.path]
+        try:
+            body, error = _json_body(request.environ)
+            if error:
+                return error
+            data = validate(body, self._now().date())
+            request_id = None
+            if insert in (mortgage_profiles.write_profile_once, mortgage_profiles.write_balance_once):
+                key = request.environ.get("HTTP_IDEMPOTENCY_KEY")
+                if key is None:
+                    raise mortgage_models.InputError("Idempotency-Key is required for profile and balance writes")
+                request_id = mortgage_models.record_id(key)
+            with mortgage_storage.write(self.mortgage_db, self.audit.path) as conn:
+                if request_id is None:
+                    saved = insert(conn, data)
+                else:
+                    saved, created = insert(conn, data, request_id)
+                    if not created:
+                        return 201, saved, []
+                receipt_id = mortgage_storage.record_receipt(conn, saved)
+                self.audit.record(
+                    "mortgage_write",
+                    "success",
+                    actor="owner",
+                    connection=conn,
+                    path=request.path,
+                    receipt_id=receipt_id,
+                )
+        except mortgage_models.InputError as exc:
+            return 400, {"error": "invalid_parameters", "detail": str(exc)}, []
+        except RecursionError:
+            return _error(400, "invalid_parameters")
+        except mortgage_models.NotFoundError:
+            return _error(404, "not_found")
+        except mortgage_models.ConflictError:
+            return _error(409, "duplicate_record")
+        except (OSError, sqlite3.Error):
+            return _error(503, "unavailable")
+        return 201, saved, []
+
+    def _audit_mortgage(self, action: str, outcome: str, path: str) -> None:
+        try:
+            self.audit.record(action, outcome, actor="owner", path=path)
+        except (OSError, sqlite3.Error):
+            print(f"command-centre {action} audit_failure", file=sys.stderr)
+
+    def mortgage_quote_preview(self, request: Request) -> Result:
+        try:
+            body, error = _json_body(request.environ)
+            if error:
+                return error
+            return 200, mortgage_quotes.preview(body, self._now().date()), []
+        except mortgage_models.InputError as exc:
+            return 400, {"error": "invalid_parameters", "detail": str(exc)}, []
+        except RecursionError:
+            return _error(400, "invalid_parameters")
+
+    def mortgage_deadline_check(self, request: Request) -> Result:
+        inbox = self.settings.notifications_db
+        if inbox is None:
+            self._audit_mortgage("mortgage_deadline_check", "not_configured", request.path)
+            return _error(503, "not_configured")
+        try:
+            events = mortgage_adapter.due(self.mortgage_db, self._now().date())
+            result = mortgage_deadlines.notify_due(events, inbox, notify=self.notify)
+        except FileNotFoundError:
+            self._audit_mortgage("mortgage_deadline_check", "not_configured", request.path)
+            return _error(503, "not_configured")
+        except (OSError, sqlite3.Error):
+            self._audit_mortgage("mortgage_deadline_check", "storage_failure", request.path)
+            return _error(503, "unavailable")
+        complete = result["deadline_count"] == result["inbox_reminders_available"]
+        self._audit_mortgage("mortgage_deadline_check", "success" if complete else "storage_failure", request.path)
+        return (200 if complete else 503), result, []
+
     def agents(self, request: Request) -> Result:
         now = self._now()
         instagram = sources.instagram_health(sources.instagram_drafts(self.settings), now)
@@ -1089,6 +1213,48 @@ class CommandCentreApp:
             return _error(400, "invalid_parameters")
         snapshot = sources.briefing_snapshot(self.settings, int(raw))
         return 200, snapshot, []
+
+    def badminton_summary(self, request: Request) -> Result:
+        try:
+            goal = request.query("goal")
+            validate_goal(goal)
+        except ValueError:
+            return _error(400, "invalid_parameters")
+        return 200, sources.badminton_summary(self.settings, self._now(), goal=goal), []
+
+    def badminton_log_session(self, request: Request) -> Result:
+        def audit(outcome: str) -> None:
+            try:
+                self.audit.record("badminton_session", outcome, actor="owner")
+            except (OSError, sqlite3.Error) as exc:
+                print(f"command-centre badminton_audit_error {type(exc).__name__}", file=sys.stderr)
+
+        path = self.settings.badminton_db
+        if path is None:
+            return _error(503, "badminton_unavailable")
+        try:
+            body, error = _json_body(request.environ, limit=48 * 1024)
+        except RecursionError:
+            return _error(400, "invalid_request")
+        if error is not None:
+            return error
+        try:
+            record = log_badminton_session(BadmintonSession.from_payload(body), path=path, now=self._now())
+        except BadmintonValidationError as exc:
+            return 400, {"error": "invalid_badminton_session", "field": str(exc)}, []
+        except DuplicateSessionError:
+            audit("duplicate")
+            return _error(409, "duplicate_badminton_session")
+        except (OSError, sqlite3.Error):
+            audit("unavailable")
+            return _error(503, "badminton_unavailable")
+        audit("success")
+        return 201, {"id": record.id, "recorded_at": record.recorded_at}, []
+
+    def family(self, request: Request) -> Result:
+        now = self._now()
+        snapshot = sources.family_snapshot(self.settings, now)
+        return 200, {**snapshot, "health": sources.family_health(snapshot["state"], now)}, []
 
     def _audit_action(self, request: Request) -> tuple[str | None, bool]:
         action = request.query("action") or None

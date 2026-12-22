@@ -35,7 +35,15 @@ class AuditLog:
         with closing(sqlite3.connect(path)) as conn, conn:
             conn.executescript(SCHEMA)
 
-    def record(self, action: str, outcome: str, *, actor: str = "anonymous", **detail: object) -> None:
+    def record(
+        self,
+        action: str,
+        outcome: str,
+        *,
+        actor: str = "anonymous",
+        connection: sqlite3.Connection | None = None,
+        **detail: object,
+    ) -> None:
         clean = {}
         for key, value in detail.items():
             if isinstance(value, (bool, int, float)) or value is None:
@@ -43,10 +51,16 @@ class AuditLog:
             else:
                 clean[key] = str(value)[:120]
         at = datetime.fromtimestamp(self.clock(), timezone.utc).isoformat(timespec="seconds")
+        values = (at, actor, action, outcome, json.dumps(clean, sort_keys=True))
+        if connection is not None:
+            connection.execute(
+                "INSERT INTO cc_audit.audit_log(at,actor,action,outcome,detail) VALUES(?,?,?,?,?)", values
+            )
+            return
         with self._lock, closing(sqlite3.connect(self.path, timeout=5)) as conn, conn:
             conn.execute(
                 "INSERT INTO audit_log(at,actor,action,outcome,detail) VALUES(?,?,?,?,?)",
-                (at, actor, action, outcome, json.dumps(clean, sort_keys=True)),
+                values,
             )
 
     def recent(self, limit: int = 50) -> list[dict]:

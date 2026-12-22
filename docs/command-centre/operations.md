@@ -97,13 +97,16 @@ cPanel hosting is planned for Phase 6 and needs approval.
 Reports and databases under `reports/` and `data/` are deliberately not in Git.
 Use the [backup and recovery assurance agent](../backup-assurance.md) to make
 verified SQLite snapshots without stopping the apps. The agent keeps the
-per-checkout convention under `~/personal-ai-backups`, but does not manage the
-standalone SQLite files from the manual fallback. A local backup alone does not
-protect against a lost disk.
+per-checkout convention under `~/personal-ai-backups`, but does not manage manual
+backups or include Mortgage. Use the manual procedure below for Mortgage. A
+local backup alone does not protect against a lost disk.
 
 ### Manual SQLite backup (legacy fallback)
 
-To back up a SQLite database safely while it may be in use, use the online backup API rather than copying the file:
+Use the SQLite backup API rather than copying live database files. **If this
+run includes Mortgage, first stop Command Centre and any other writers to its
+mortgage and audit databases.** The two files are copied separately and must
+not change between the copies.
 
 ```sh
 (
@@ -117,24 +120,76 @@ mkdir -p -m 700 "$backup_dir" && chmod 700 "$backup_dir" || exit 1
 for backup in "$backup_dir"/*.sqlite3; do
   [ ! -e "$backup" ] || chmod 600 "$backup" || exit 1
 done
-for db in command_centre daily_briefing octopus_energy octopus_energy_live; do
+backup_source_path() {
+  case "$1" in
+    "~"*)
+      expanded=$(python3 -c 'from pathlib import Path; import sys; print(Path(sys.argv[1]).expanduser())' "$1") || return 1
+      set -- "$expanded" ;;
+  esac
+  case "$1" in
+    /*) printf '%s\n' "$1" ;;
+    *) printf '%s/%s\n' "$checkout_path" "$1" ;;
+  esac
+}
+mortgage_override=${MORTGAGE_DB_FOR_BACKUP:-${COMMAND_CENTRE_MORTGAGE_DB:-}}
+audit_override=${AUDIT_DB_FOR_BACKUP:-${COMMAND_CENTRE_AUDIT_DB:-}}
+if [ -n "${COMMAND_CENTRE_CHECKOUT:-}" ]; then
+  if [ "${BACKUP_WITHOUT_MORTGAGE:-}" = 1 ]; then
+    [ -n "$audit_override" ] || { printf 'Hosted non-Mortgage backups require an explicit audit path.\n' >&2; exit 1; }
+  elif [ -z "$mortgage_override" ] || [ -z "$audit_override" ]; then
+    printf 'Hosted backups require explicit mortgage and audit paths.\n' >&2
+    exit 1
+  fi
+fi
+mortgage_db=
+if [ "${BACKUP_WITHOUT_MORTGAGE:-}" != 1 ]; then
+  mortgage_db=$(backup_source_path "${mortgage_override:-data/mortgage.sqlite3}") || exit 1
+  if [ ! -f "$mortgage_db" ]; then
+    printf 'The selected mortgage database does not exist.\n' >&2
+    exit 1
+  fi
+fi
+audit_db=$(backup_source_path "${audit_override:-data/command_centre.sqlite3}") || exit 1
+if [ ! -f "$audit_db" ] && { [ -n "$audit_override" ] || [ -n "$mortgage_db" ]; }; then
+  printf 'The selected audit database does not exist.\n' >&2
+  exit 1
+fi
+pair_stage=
+if [ -n "$mortgage_db" ]; then
+  pair_stage=$(mktemp -d "$backup_dir/.mortgage-pair.XXXXXXXX") || exit 1
+  (cd "$pair_stage" &&
+    sqlite3 -readonly "$audit_db" ".backup command_centre.sqlite3" &&
+    sqlite3 -readonly "$mortgage_db" ".backup mortgage.sqlite3") || exit 1
+elif [ -f "$audit_db" ]; then
+  (cd "$backup_dir" && sqlite3 -readonly "$audit_db" ".backup command_centre.sqlite3") || exit 1
+fi
+for db in daily_briefing octopus_energy octopus_energy_live; do
   if [ -f "data/$db.sqlite3" ]; then
     source_db="$checkout_path/data/$db.sqlite3"
     (cd "$backup_dir" && sqlite3 "$source_db" ".backup $db.sqlite3") || exit 1
   fi
 done
+if [ -n "$pair_stage" ]; then
+  pair_name=${pair_stage##*/}
+  pair_dir="$backup_dir/${pair_name#.}"
+  [ ! -e "$pair_dir" ] || exit 1
+  mv "$pair_stage" "$pair_dir" || exit 1
+  printf '%s\n' "$pair_dir"
+fi
 )
 ```
 
 Run the fallback from each checkout that holds data you need. It does not
 automatically verify its copies or retain history. Before transferring the
 backup, run `sqlite3 -readonly /path/to/copied.sqlite3 'PRAGMA integrity_check;'`
-for every database in the resulting per-checkout backup directory. Require
+for each database being transferred, including both files in the printed
+`mortgage-pair.*` directory if this run included Mortgage. Require
 exactly `ok` from each check; if any check fails, do not replace an existing
 off-machine copy with that backup.
 
-Use approved encrypted storage to copy the checked directory off-machine,
+Use approved encrypted storage to copy the checked files off-machine,
 preserving private permissions, before a later run replaces the local files.
+Keep a Mortgage pair together in its named directory.
 On another machine, fetch the copies into a private scratch directory and
 repeat the integrity checks against the fetched files. Confirm the expected
 tables and records are present there. The manual files have no agent manifest
@@ -157,6 +212,16 @@ disabled until the owner decides whether to accept possible duplicate replies.
 See the
 [recovery precautions](../backup-assurance.md#restore-and-off-machine-verification).
 
+The local defaults are `data/mortgage.sqlite3` and `data/command_centre.sqlite3`. The command honors exported `COMMAND_CENTRE_MORTGAGE_DB` and `COMMAND_CENTRE_AUDIT_DB`; for overrides only in `.env`, set `MORTGAGE_DB_FOR_BACKUP` and `AUDIT_DB_FOR_BACKUP` explicitly. On an approved hosted installation, run from the stable checkout (not the active release directory) and set both backup overrides to the absolute live paths. The standard hosted mortgage database is beside the persistent audit database.
+
+For a checkout without Mortgage data, including before the first Mortgage write, set `BACKUP_WITHOUT_MORTGAGE=1` for that run to copy the audit database and existing Briefing and Energy databases without looking for a Mortgage database. On a hosted installation, still set `AUDIT_DB_FOR_BACKUP` to the live audit database. Unset the flag for paired backups, which fail if the default or explicitly selected Mortgage database is missing.
+
+Use a private destination; the copy contains financial records. Stop all writers before restoring to the original configured paths. For a Mortgage rollback, restore only `mortgage.sqlite3` and leave the healthy audit database untouched. This preserves newer audit history and Telegram's processed-update state. Audit entries for mortgage writes after the backup will not match receipts in the restored store.
+
+For either kind of Mortgage restore, pause automatic retries and discard queued pre-restore Mortgage requests before allowing clients to write again. A backup may predate a committed write and its idempotency key. Replaying that request can create a duplicate or make an outdated correction current, even if the target profile survived. Refresh readiness, compare the restored history with the source records, and use any surviving audit receipts to identify writes that were rolled back. Submit only changes still needed as new requests with fresh keys; do not reuse keys from the discarded requests.
+
+If both databases were lost or damaged, recover both files from the **same `mortgage-pair.*` directory** printed by a successful run. Never pair a mortgage copy with the standalone audit backup or use a hidden `.mortgage-pair.*` staging directory. Recovering the audit file also rewinds unrelated Command Centre audit history and Telegram's processed-update state. If the Telegram webhook is enabled, keep it out of service until the operator has checked the risk of pending retries: an already processed update missing from the recovered state can be processed again.
+
 ## Verification
 
 ```sh
@@ -166,4 +231,4 @@ ruff check . && ruff format --check .
 
 ## Rollback
 
-The command centre is additive. It changes no existing module, schedule, database or deployment workflow. To roll back, stop the foreground process and revert the commit. Optionally delete `data/command_centre.sqlite3` (audit log only) and remove the `COMMAND_CENTRE_*` lines from `.env`.
+To roll back the code, stop the foreground process and revert the commit. Keep the audit database while retaining Mortgage records; deleting it removes those records' audit events. If rolling back data as well, follow the Mortgage restore procedure above. Remove the `COMMAND_CENTRE_*` lines from `.env` only if no remaining Command Centre installation needs them.
