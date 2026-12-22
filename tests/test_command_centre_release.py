@@ -13,7 +13,7 @@ import textwrap
 import unittest
 from contextlib import ExitStack
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 from command_centre_fixtures import make_app, make_settings
 
@@ -23,6 +23,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DEPLOY = ROOT / "deploy/command-centre"
 SHA = "a" * 40
 DEPLOYMENT_ID = "d" * 32
+SSH_CONNECT_TIMEOUT = "ssh: connect to host hosting.example port 22: Connection timed out\n"
 
 
 def load(name):
@@ -433,6 +434,67 @@ class TransportTests(unittest.TestCase):
         remote = shlex.split(argv[-1])
         self.assertEqual(remote[-2:], [env["CPANEL_APP_PATH"], SHA])
         self.assertEqual(remote[2], (DEPLOY / "deploy_host.py").read_text())
+        self.assertIn("ConnectTimeout=20", argv)
+        self.assertIn("ConnectionAttempts=1", argv)
+
+    def ssh(self, outcomes, remote_stderr=""):
+        output = io.StringIO()
+        outcome_iter = iter(outcomes)
+
+        def run(argv, **kwargs):
+            status, diagnostics = next(outcome_iter)
+            self.assertEqual(argv[:2], ["ssh", "-E"])
+            self.assertEqual(kwargs, {"input": b"payload", "timeout": 600})
+            log = Path(argv[2])
+            self.assertFalse(log.exists())
+            log.write_text(diagnostics)
+            sys.stderr.write(remote_stderr)
+            return subprocess.CompletedProcess(argv, status)
+
+        with (
+            patch.object(TRANSPORT.subprocess, "run", side_effect=run) as ssh,
+            patch.object(TRANSPORT.time, "sleep") as sleep,
+            patch.object(TRANSPORT.sys, "stderr", output),
+        ):
+            status = TRANSPORT.run_ssh(["owner@hosting.example", "deploy"], b"payload")
+        return status, ssh.call_count, sleep.call_args_list, output.getvalue()
+
+    def test_connect_timeout_retries_then_succeeds(self):
+        status, attempts, delays, output = self.ssh([(255, SSH_CONNECT_TIMEOUT)] * 2 + [(0, "")])
+        self.assertEqual((status, attempts, delays), (0, 3, [call(2), call(5)]))
+        self.assertEqual(output.count(SSH_CONNECT_TIMEOUT), 2)
+
+    def test_connect_timeout_retries_are_bounded(self):
+        status, attempts, delays, _ = self.ssh([(255, SSH_CONNECT_TIMEOUT)] * 3)
+        self.assertEqual((status, attempts, delays), (255, 3, [call(2), call(5)]))
+
+    def test_other_ssh_failures_are_not_retried(self):
+        for status, message in (
+            (255, "Connection to hosting.example closed by remote host.\n"),
+            (255, "ssh: connect to host hosting.example port 22: Connection refused\n"),
+            (255, "Connection timed out during banner exchange\n"),
+            (255, ""),
+            (1, SSH_CONNECT_TIMEOUT),
+        ):
+            with self.subTest(status=status, message=message):
+                self.assertEqual(self.ssh([(status, message)]), (status, 1, [], message))
+
+    def test_remote_stderr_cannot_trigger_a_retry(self):
+        self.assertEqual(
+            self.ssh([(255, "")], remote_stderr=SSH_CONNECT_TIMEOUT),
+            (255, 1, [], SSH_CONNECT_TIMEOUT),
+        )
+
+    def test_subprocess_timeout_is_not_retried(self):
+        timeout = subprocess.TimeoutExpired("ssh", 600)
+        with (
+            patch.object(TRANSPORT.subprocess, "run", side_effect=timeout) as run,
+            patch.object(TRANSPORT.time, "sleep") as sleep,
+            self.assertRaises(subprocess.TimeoutExpired),
+        ):
+            TRANSPORT.run_ssh(["owner@hosting.example", "deploy"], b"payload")
+        run.assert_called_once()
+        sleep.assert_not_called()
 
 
 class WorkflowGateTests(unittest.TestCase):
