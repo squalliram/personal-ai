@@ -96,7 +96,7 @@ authentication mechanism.
   records are not overwritten; there is no edit/delete API in this MVP.
 - The database and SQLite sidecars are Git-ignored by default. Keep notes, any database backups and any
   exported reports out of Git. Notes are untrusted plain text and are omitted from summaries, Markdown
-  reports, recommendations and the audit log. Only operational metadata is audited for logging.
+  reports, recommendations and the audit log. The audit log records outcomes, not session IDs or session data.
 - Recommendations are rule-based and local. The module does not call an external AI or transmit training
   data, make external writes, integrate wearables, or start a scheduler.
 

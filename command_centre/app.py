@@ -1106,11 +1106,11 @@ class CommandCentreApp:
         return 200, sources.badminton_summary(self.settings, self._now(), goal=goal), []
 
     def badminton_log_session(self, request: Request) -> Result:
-        def audit(outcome: str, **detail: object) -> None:
+        def audit(outcome: str) -> None:
             try:
-                self.audit.record("badminton_session", outcome, actor="owner", **detail)
-            except (OSError, sqlite3.Error):
-                pass
+                self.audit.record("badminton_session", outcome, actor="owner")
+            except (OSError, sqlite3.Error) as exc:
+                print(f"command-centre badminton_audit_error {type(exc).__name__}", file=sys.stderr)
 
         path = self.settings.badminton_db
         if path is None:
@@ -1131,7 +1131,7 @@ class CommandCentreApp:
         except (OSError, sqlite3.Error):
             audit("unavailable")
             return _error(503, "badminton_unavailable")
-        audit("success", session_id=record.id)
+        audit("success")
         return 201, {"id": record.id, "recorded_at": record.recorded_at}, []
 
     def _audit_action(self, request: Request) -> tuple[str | None, bool]:

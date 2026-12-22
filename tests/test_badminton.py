@@ -4,9 +4,10 @@ import json
 import sqlite3
 import stat
 import unittest
-from contextlib import closing
+from contextlib import closing, redirect_stderr
 from dataclasses import replace
 from datetime import date, datetime, timezone
+from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -288,7 +289,11 @@ class BadmintonTests(unittest.TestCase):
         client = self.client()
         self.assertEqual(client.login().status, 200)
         headers = {"X-CSRF-Token": client.csrf}
-        with patch.object(client.app.audit, "record", side_effect=sqlite3.OperationalError("database is locked")):
+        stderr = StringIO()
+        with (
+            patch.object(client.app.audit, "record", side_effect=sqlite3.OperationalError("database is locked")),
+            redirect_stderr(stderr),
+        ):
             created = client.request("POST", LOG, body=BASE, headers=headers)
             self.assertEqual(created.status, 201)
             records = self.list()
@@ -300,6 +305,7 @@ class BadmintonTests(unittest.TestCase):
             self.path.mkdir()
             unavailable = client.request("POST", LOG, body=BASE, headers=headers)
             self.assertEqual((unavailable.status, unavailable.json()), (503, {"error": "badminton_unavailable"}))
+        self.assertEqual(stderr.getvalue().splitlines(), ["command-centre badminton_audit_error OperationalError"] * 3)
 
     def test_api_log_errors_audit_privacy_and_summary(self) -> None:
         client = self.client()
@@ -326,7 +332,7 @@ class BadmintonTests(unittest.TestCase):
         audit = client.app.audit.recent()
         self.assertEqual(
             [event["detail"] for event in audit if event["action"] == "badminton_session"],
-            [{}, {"session_id": created.json()["id"]}],
+            [{}, {}],
         )
         self.assertEqual(self.list()[0].session.notes, NOTES)
 
