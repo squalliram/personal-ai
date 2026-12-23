@@ -16,8 +16,11 @@ from unittest.mock import patch
 
 from backup_assurance import service
 from backup_assurance.__main__ import main
-from backup_assurance.inventory import AUDIT, DATABASES, HOSTED_AUDIT
+from backup_assurance.inventory import AUDIT, CAREER, DATABASES, HOSTED_AUDIT
+from command_centre import backup_adapter
 from command_centre.audit import SCHEMA as AUDIT_SCHEMA
+from command_centre.career import SCHEMA as CAREER_SCHEMA
+from command_centre.career import CareerStore, NotFound
 
 PROJECT = Path(__file__).resolve().parents[1]
 BRIEFING = Path("data/daily_briefing.sqlite3")
@@ -32,6 +35,9 @@ class BackupAssuranceTests(unittest.TestCase):
         self.source = self.workspace / "source"
         self.source.mkdir()
         self.destination = self.workspace / "backups"
+        home = patch("backup_assurance.service.Path.home", return_value=self.workspace / "home")
+        home.start()
+        self.addCleanup(home.stop)
 
     def seed(self, relative=AUDIT, schema=AUDIT_SCHEMA, *, source=None):
         path = (source or self.source) / relative
@@ -55,9 +61,13 @@ class BackupAssuranceTests(unittest.TestCase):
         self.addCleanup(clock.stop)
 
     def test_inventory_and_report_allowlist(self):
+        self.set_backup_times(0, 1)
+        career = Path.home() / ".local/share/personal-ai/career.sqlite3"
         for database in DATABASES:
             if database == AUDIT:
                 self.seed()
+            elif database == CAREER:
+                self.seed(career, CAREER_SCHEMA).chmod(0o600)
             else:
                 schema_path = "schema.sql"
                 if "energy" in database.name:
@@ -87,8 +97,12 @@ class BackupAssuranceTests(unittest.TestCase):
         )
         for path in ignored:
             self.write(path, "excluded")
-        snapshot = self.run_backup()
+        ordinary = self.run_backup()
+        self.assertFalse((ordinary / CAREER).exists())
+        self.assertEqual(json.loads((ordinary / service.MANIFEST).read_text())["version"], 1)
+        snapshot = self.run_backup(career_db=career)
         manifest = json.loads((snapshot / service.MANIFEST).read_text())
+        self.assertEqual(manifest["version"], 2)
         expected = {*expected_reports, *DATABASES, service.REPORT}
         self.assertEqual(set(manifest["sha256"]), {path.as_posix() for path in expected})
         for entry in expected:
@@ -104,6 +118,66 @@ class BackupAssuranceTests(unittest.TestCase):
         self.assertTrue((snapshot / AUDIT).is_file())
         self.assertFalse((snapshot / HOSTED_AUDIT).exists())
         self.assertFalse((self.source / AUDIT).exists())
+
+    def test_recovery_drill_covers_hosted_and_explicit_private_career_databases(self):
+        self.set_backup_times(0, 1, 2)
+        hosted = self.workspace / "hosted"
+        career = self.seed(CAREER, CAREER_SCHEMA, source=hosted)
+        career.chmod(0o600)
+        with closing(sqlite3.connect(career)) as conn, conn:
+            conn.execute("INSERT INTO portfolio VALUES ('api', 'done')")
+        self.seed(HOSTED_AUDIT, source=hosted)
+        audit_only = self.run_backup(hosted_app=hosted)
+        self.assertFalse((audit_only / CAREER).exists())
+        snapshot = self.run_backup(hosted_app=hosted, career_db=career)
+        self.assertIn(CAREER.as_posix(), service.restore_drill(self.destination)["databases"])
+        with closing(sqlite3.connect(snapshot / CAREER)) as conn:
+            self.assertEqual(conn.execute("SELECT * FROM portfolio").fetchall(), [("api", "done")])
+        custom = career.with_name("career override.sqlite3")
+        career.rename(custom)
+        snapshot = self.run_backup(hosted_app=hosted, career_db=custom)
+        self.assertIn(CAREER.as_posix(), service.verify(self.destination, snapshot.name)["databases"])
+
+    def test_rejected_first_career_write_does_not_block_other_backups(self):
+        self.set_backup_times(0, 1)
+        self.seed()
+        career = self.workspace / "career.sqlite3"
+        with self.assertRaises(NotFound):
+            CareerStore(career).write("shelf-status", {"url": "https://example.org/", "status": "done"}, "now")
+        self.assertTrue(career.exists())
+        snapshot = self.run_backup(career_db=career)
+        self.assertFalse((snapshot / CAREER).exists())
+        self.assertIn(CAREER.as_posix(), service.verify(self.destination)["missing_databases"])
+
+        self.seed(career.name, "CREATE TABLE malformed (value TEXT);", source=career.parent)
+        with self.assertRaisesRegex(service.BackupError, "SQLite schema mismatch"):
+            self.run_backup(career_db=career)
+
+    def test_career_source_override_publishes_to_the_settings_default(self):
+        self.set_backup_times(0)
+        career = self.seed("career override.sqlite3", CAREER_SCHEMA, source=self.workspace)
+        career.chmod(0o600)
+        args = ["backup_assurance", "--source-root", str(self.source), "--career-db", str(career), "run"]
+        with patch.object(sys, "argv", args), patch("builtins.print"):
+            self.assertEqual(main(), 0)
+        snapshot = backup_adapter.snapshot(self.source, None)
+        self.assertEqual(snapshot["databases"], [CAREER.as_posix()])
+
+    def test_career_retention_keeps_separate_source_histories(self):
+        self.seed()
+        sources = [
+            self.seed(name, CAREER_SCHEMA, source=self.workspace) for name in ("first.sqlite3", "second.sqlite3")
+        ]
+        for career in sources:
+            career.chmod(0o600)
+        self.set_backup_times(0, 1, 2)
+        first = self.run_backup(career_db=sources[0], keep=1)
+        second = self.run_backup(career_db=sources[1], keep=1)
+        self.assertTrue(first.exists())
+        third = self.run_backup(career_db=sources[0], keep=1)
+        self.assertFalse(first.exists())
+        self.assertTrue(second.exists())
+        self.assertEqual(service.verify(self.destination)["backup_id"], third.name)
 
     def test_online_wal_backup_contains_uncheckpointed_commit(self):
         source = self.seed()

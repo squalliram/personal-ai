@@ -46,7 +46,7 @@ from mortgage import profiles as mortgage_profiles
 from mortgage import quotes as mortgage_quotes
 from mortgage import storage as mortgage_storage
 
-from . import assistant, backup_adapter, energy_refresh, insights, mortgage_adapter, passkeys, sources
+from . import assistant, backup_adapter, career, energy_refresh, insights, mortgage_adapter, passkeys, sources
 from .audit import AuditLog
 from .automations import CronReader, list_automations, read_crontab
 from .config import Settings
@@ -62,10 +62,12 @@ from .security import (
 
 LONDON = ZoneInfo("Europe/London")
 STATIC_DIR = Path(__file__).with_name("static")
+CAREER_ACTIONS = ("opportunities", "briefings", "shelf", "shelf-status", "proposals", "proposal-approval", "portfolio")
 # The standalone /energy-usage dashboard script doubles as the Energy view's pure helper library.
 ENERGY_CORE = Path(__file__).resolve().parent.parent / "octopus_energy/dashboard.js"
 STATIC_FILES = {
     "/": ("index.html", "text/html; charset=utf-8"),
+    "/career-offline.js": ("career-offline.js", "text/javascript; charset=utf-8"),
     "/static/energy-core.js": (ENERGY_CORE, "text/javascript; charset=utf-8"),
     "/static/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/static/app.css": ("app.css", "text/css; charset=utf-8"),
@@ -384,6 +386,11 @@ class CommandCentreApp:
             ("GET", "/api/v1/briefing/runs"): Route(self.briefing_runs, Permission.READ),
             ("GET", "/api/v1/badminton"): Route(self.badminton_summary, Permission.READ),
             ("POST", "/api/v1/badminton/sessions"): Route(self.badminton_log_session, Permission.RECOMMEND, csrf=True),
+            ("GET", "/api/v1/career"): Route(self.career_read, Permission.READ),
+            **{
+                ("POST", f"/api/v1/career/{action}"): Route(self.career_write, Permission.RECOMMEND, csrf=True)
+                for action in CAREER_ACTIONS
+            },
             ("GET", "/api/v1/audit"): Route(self.audit_log, Permission.READ),
             ("GET", "/api/v1/audit/export"): Route(self.audit_export, Permission.READ),
             ("GET", "/api/v1/sessions"): Route(self.session_list, Permission.READ),
@@ -805,6 +812,7 @@ class CommandCentreApp:
             "permission": session.permission.label,
             "permission_levels": [p.label for p in Permission],
             "csrf_token": session.csrf_token,
+            "session_id": session.public_id,
             "expires_at": self._iso(self.sessions.expires_at(session)),
             "idle_timeout_seconds": None if session.remember else self.settings.session_idle_seconds,
             "remembered": session.remember,
@@ -815,7 +823,11 @@ class CommandCentreApp:
 
     def logout(self, request: Request) -> Result:
         self.sessions.revoke(request.token)
-        self.audit.record("logout", "success", actor="owner", client=request.client)
+        try:
+            self.audit.record("logout", "success", actor="owner", client=request.client)
+        except (OSError, sqlite3.Error) as exc:
+            print(f"command-centre logout_audit_error {type(exc).__name__}", file=sys.stderr)
+            return 200, {"authenticated": False, "audit_recorded": False}, [self._cookie("", 0)]
         return 200, {"authenticated": False}, [self._cookie("", 0)]
 
     def _source_signature(self) -> tuple:
@@ -1258,6 +1270,51 @@ class CommandCentreApp:
             return _error(503, "badminton_unavailable")
         audit("success")
         return 201, {"id": record.id, "recorded_at": record.recorded_at}, []
+
+    def _career_store(self) -> career.CareerStore:
+        return career.CareerStore(
+            career.database_path(self.settings.root, self.settings.audit_db, self.settings.career_db)
+        )
+
+    def career_read(self, request: Request) -> Result:
+        try:
+            data = self._career_store().read()
+        except (OSError, sqlite3.Error):
+            return _error(503, "career_unavailable")
+        return (
+            200,
+            {
+                **data,
+                "expires_at": self._iso(self.sessions.expires_at(request.session)),
+                "session_id": request.session.public_id,
+            },
+            [],
+        )
+
+    def career_write(self, request: Request) -> Result:
+        try:
+            body, error = _json_body(request.environ, limit=192 * 1024)
+        except RecursionError:
+            return _error(400, "invalid_request")
+        if error is not None:
+            return error
+        action = request.path.rsplit("/", 1)[-1]
+        try:
+            self._career_store().write(action, body, self._now().isoformat())
+        except career.Conflict as exc:
+            return 409, {"error": "career_conflict", "field": str(exc)}, []
+        except career.NotFound:
+            return _error(404, "career_record_not_found")
+        except career.Invalid as exc:
+            return 400, {"error": "invalid_career_record", "field": str(exc)}, []
+        except (OSError, sqlite3.Error):
+            return _error(503, "career_unavailable")
+        try:
+            self.audit.record("career_write", "success", actor="owner", path=request.path)
+        except (OSError, sqlite3.Error) as exc:
+            print(f"command-centre career_audit_error {type(exc).__name__}", file=sys.stderr)
+            return 200, {"saved": True, "audit_recorded": False}, []
+        return 200, {"saved": True, "audit_recorded": True}, []
 
     def family(self, request: Request) -> Result:
         now = self._now()

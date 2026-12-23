@@ -16,13 +16,460 @@ class Element {
   }
   append(...children) { this.children.push(...children); }
   replaceChildren(...children) { this.children = children; }
+  get childNodes() { return this.children; }
+  addEventListener(name, listener) { this[name] = listener; }
+  focus() { this.focused = true; }
+  scrollIntoView() { this.scrolled = true; }
   setAttribute(name, value) { this.attributes[name] = value; }
+  querySelector(selector) {
+    if (selector === ".career") return this.nodes("div").find((node) => node.className === "career");
+    return selector === ".career[data-offline]"
+      ? this.nodes("div").find((node) => node.className === "career" && "data-offline" in node.attributes) : undefined;
+  }
   get textContent() { return this.children.map((child) => child instanceof Element ? child.textContent : child).join(" "); }
+  set textContent(value) { this.replaceChildren(value); }
   nodes(tag) {
     return [...(this.tag === tag ? [this] : []),
       ...this.children.flatMap((child) => child instanceof Element ? child.nodes(tag) : [])];
   }
 }
+
+test("Career renders editorial editions, unknowns, and a read-only offline snapshot", async () => {
+  let now = Date.parse("2027-06-21T12:00:00Z");
+  class TestDate extends Date {
+    constructor(value = now) { super(value); }
+    static now() { return now; }
+  }
+  const timers = new Map();
+  let nextTimer = 0, renderCount = 0, listener, received, posted;
+  const expiryTimer = () => [...timers.values()].find(({ delay }) => delay === 30000);
+  class TestChannel {
+    addEventListener(_name, callback) { listener = callback; }
+    postMessage(value) { posted = value; }
+  }
+  const role = { title: "Fixture role", employer: "Fixture employer", url: "https://jobs.example/role",
+    fit_score: 0, role_type: "hybrid_se_fde", vacancy: "listing_live", compensation: { base: "100–120", currency: "GBP" } };
+  const edition = { week: "2027-06-21", top_watch: { development: "Fixture shift", why: "Fixture evidence", action: "Fixture action" },
+    snapshot: ["One", "Two", "Three"], opportunities: [role], market_signals: ["Fixture signal"],
+    skills: [{ name: "Fixture skill", portfolio_task: "Write the fixture test" }] };
+  const data = {
+    session_id: "fixture-generation",
+    expires_at: new Date(now + 30000).toISOString(),
+    briefings: [edition, { ...edition, week: "2027-06-14" }, { ...edition, week: "2027-06-07" }],
+    shelf: [
+      { title: "<fixture article>", url: "https://reading.example/article", relevance: "Fixture relevance",
+        related: "Fixture skill", summary: "Fixture offline summary", status: "to_read" },
+      { title: "Completed fixture", url: "javascript:alert(1)", relevance: "Fixture guide", related: "Fixture project", status: "done" },
+    ],
+    opportunities: [], proposals: [], portfolio: [],
+  };
+  const storage = new Map();
+  const sharedStorage = new Map([["jarvis.career.generation:/", data.session_id]]);
+  let storageBlocked = false;
+  let writeBlocked = false;
+  const nodes = new Map();
+  const events = new EventTarget();
+  const context = vm.createContext({ window: events, Node: Element, URL, data, Date: TestDate, BroadcastChannel: TestChannel,
+    localStorage: {
+      getItem: (key) => {
+        if (storageBlocked) throw new Error("Storage blocked");
+        return sharedStorage.get(key) ?? null;
+      }, setItem: (key, value) => {
+        if (writeBlocked) throw new Error("Storage writes blocked");
+        sharedStorage.set(key, value);
+      },
+      removeItem: (key) => sharedStorage.delete(key),
+    },
+    AbortController,
+    navigator: { serviceWorker: { register: async () => {} } },
+    sessionStorage: {
+      getItem: (key) => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value),
+      removeItem: (key) => storage.delete(key),
+    },
+    location: { hash: "#career", pathname: "/", search: "" },
+    history: { replaceState() {} },
+    clearTimeout: (id) => timers.delete(id),
+    setTimeout: (callback, delay) => { timers.set(++nextTimer, {callback, delay}); return nextTimer; },
+    recordRender: () => { renderCount += 1; }, recordSignOut: (...args) => { received = args; },
+    document: { createElement: (tag) => new Element(tag), createTextNode: String, querySelectorAll: () => [],
+      createDocumentFragment: () => new Element("fragment"),
+      getElementById: (id) => { if (!nodes.has(id)) nodes.set(id, new Element(id)); return nodes.get(id); } } });
+  nodes.set("nav", { classList: { remove() {} } });
+  nodes.set("view", Object.assign(new Element("main"), { querySelectorAll: () => [] }));
+  vm.runInContext(script.replace('document.addEventListener("DOMContentLoaded", boot);', `
+    session = { permission: "read", session_id: data.session_id };
+    let fail = false;
+    api = async () => fail === false ? {ok: true, data} : {status: fail === true ? 0 : fail};
+    globalThis.renderCareer = async (offline) => {
+      fail = offline;
+      const view = document.createElement("main");
+      await VIEWS.career(view);
+      return view;
+    };
+    globalThis.clearOffline = clearCareerOffline;
+    globalThis.rememberSession = () => rememberCareerSession(data.session_id);
+    globalThis.delayRequest = () => {
+      const previous = api;
+      let finish;
+      api = () => new Promise((resolve) => { finish = resolve; });
+      return () => { api = previous; finish({ ok: true, data }); };
+    };
+    globalThis.restore = restoreSession;
+    globalThis.startLogout = () => {
+      let finish, finishVault, seal;
+      const sealed = new Promise((resolve) => { seal = resolve; });
+      const previous = api;
+      api = () => new Promise((resolve) => { finish = resolve; });
+      playVault = (_mode, pending) => pending.then((result) => new Promise((resolve) => {
+        finishVault = () => resolve(result);
+        seal();
+      }));
+      savePrefs = () => {};
+      prefs = () => ({ vault: true, voiceGreeting: false });
+      const pending = logout();
+      return {
+        respond: (result) => {
+          api = previous;
+          finish(result);
+          return sealed;
+        },
+        finish: () => {
+          finishVault();
+          return pending;
+        },
+      };
+    };
+    globalThis.reloadOffline = async (status = true) => {
+      session = null; careerOffline = null; fail = status;
+      await restoreSession();
+    };
+    globalThis.restoreThroughLogin = async (status) => {
+      const previous = showLogin;
+      showLogin = originalLogin;
+      try { await globalThis.reloadOffline(status); }
+      finally { showLogin = previous; }
+    };
+    globalThis.resetReload = () => { careerReloadView = false; session = { permission: "read", session_id: data.session_id }; };
+    globalThis.activateSkip = (event) => skipToContent(event);
+    globalThis.enableEditing = () => { session.permission = "recommend"; };
+    const originalRender = render;
+    render = recordRender;
+    globalThis.useSpaRender = () => {
+      render = (...args) => (globalThis.spaRender = originalRender(...args));
+      return render();
+    };
+    globalThis.stopSpaRender = () => { render = recordRender; };
+    const originalLogin = showLogin;
+    closeAssistant = () => {};
+    refreshPasskeyOptions = () => {};
+    showLogin = recordSignOut;
+    globalThis.signOut = () => originalLogin("You have signed out.");
+    globalThis.rejectRestoredSession = async () => {
+      session = null; careerOffline = null;
+      const previous = api;
+      api = async () => ({ status: 401 });
+      showLogin = originalLogin;
+      await restoreSession();
+      api = previous;
+    };
+    watchCareerSessionEnd();
+    let pendingRender;
+    globalThis.connectivity = (offline) => {
+      fail = offline;
+      render = () => { pendingRender = globalThis.renderCareer(fail); };
+    };
+    globalThis.readConnectivityView = () => {
+      render = recordRender;
+      return pendingRender;
+    };
+    watchCareerConnectivity();
+  `), context);
+  const online = await context.renderCareer(false);
+  assert.match(online.textContent, /Fixture shift.*Suggested action:.*Fixture action/);
+  assert.match(online.textContent, /Listing live—application unverified.*Hybrid SE\/FDE.*0\/100/);
+  assert.match(online.textContent, /0\/100 · Estimated/);
+  assert.match(online.textContent, /3–5 min read \(estimated\)/);
+  assert.deepEqual(Object.keys(JSON.parse([...storage.values()][0])).sort(), ["briefings", "generation", "saved", "shelf", "until"]);
+  assert.match(online.textContent, /Base 100–120 · Measured as listed OTE Unknown Variable Unknown Equity Unknown Currency GBP Basis Unknown/);
+  assert.match(online.textContent, /Weekly archive Week of 14 Jun 2027.*Week of 7 Jun 2027/);
+  assert.equal(online.nodes("a").find((a) => a.textContent === "Fixture role").attributes.href, "https://jobs.example/role");
+  assert.equal(online.nodes("a").some((a) => a.textContent === "Completed fixture"), false);
+  assert.equal(online.nodes("form").length, 0);
+
+  const offline = await context.renderCareer(true);
+  assert.match(offline.textContent, /Offline copy.*Changes are unavailable/);
+  assert.match(offline.textContent, /<fixture article>.*Fixture offline summary.*To read/);
+  assert.doesNotMatch(offline.textContent, /Devin roadmap|Opportunity pipeline/);
+  const filter = offline.nodes("select").find((node) => node.attributes["aria-label"] === "Filter reading shelf");
+  filter.value = "done";
+  filter.change();
+  assert.match(offline.textContent, /Completed fixture/);
+  assert.doesNotMatch(offline.textContent, /Fixture offline summary/);
+  assert.match((await context.renderCareer(503)).textContent, /Offline copy.*Fixture offline summary/);
+  assert.equal(storage.size, 1);
+  await context.reloadOffline(429);
+  assert.match(nodes.get("view").textContent, /Offline copy.*Fixture offline summary/);
+  assert.equal(storage.size, 1);
+  await context.reloadOffline();
+  assert.match(nodes.get("view").textContent, /Offline copy.*Fixture offline summary/);
+  assert.equal(nodes.get("view").nodes("form").length, 0);
+  let prevented = false;
+  context.activateSkip({ preventDefault: () => { prevented = true; } });
+  assert.equal(prevented, true);
+  assert.equal(context.location.hash, "#career");
+  assert.equal(nodes.get("main").focused, true);
+  assert.equal(nodes.get("main").scrolled, true);
+  assert.equal(received, undefined);
+  assert.match(nodes.get("view").textContent, /Fixture offline summary/);
+  context.location.hash = "#overview";
+  await context.restoreThroughLogin(503);
+  assert.equal(storage.size, 1);
+  assert.equal(nodes.get("app-view").hidden, true);
+  assert.doesNotMatch(nodes.get("view").textContent, /Fixture offline summary/);
+  now += 30000;
+  expiryTimer().callback();
+  assert.equal(storage.size, 0);
+  now -= 30000;
+  context.resetReload();
+  await context.renderCareer(false);
+  context.location.hash = "#career";
+  await context.reloadOffline();
+  assert.match(nodes.get("view").textContent, /Fixture offline summary/);
+  context.resetReload();
+  context.clearOffline();
+  assert.match((await context.renderCareer(true)).textContent, /Career records are unavailable/);
+
+  context.enableEditing();
+  const editable = await context.renderCareer(false);
+  const payload = (view) => view.nodes("textarea").find((field) => field.attributes.name === "payload");
+  payload(editable).value = "unsent fixture";
+  payload(editable).input();
+  context.connectivity(true);
+  events.dispatchEvent(new Event("offline"));
+  assert.equal(payload(await context.readConnectivityView()), undefined);
+  context.connectivity(false);
+  events.dispatchEvent(new Event("online"));
+  assert.equal(payload(await context.readConnectivityView()).value, "unsent fixture");
+  const expiring = await context.renderCareer(true);
+  assert.equal(expiryTimer().delay, 30000);
+  context.location.hash = "#main";
+  nodes.get("view").append(...expiring.children);
+  now += 30000;
+  expiryTimer().callback();
+  assert.equal(nodes.get("view").textContent, "");
+  context.location.hash = "#career";
+  assert.equal(renderCount, 1);
+  assert.match((await context.renderCareer(true)).textContent, /Career records are unavailable/);
+  now -= 30000;
+  await context.renderCareer(false);
+  await context.renderCareer(true);
+  await context.useSpaRender();
+  assert.match(nodes.get("view").textContent, /Offline copy.*Fixture offline summary/);
+  now += 30000;
+  expiryTimer().callback();
+  await context.spaRender;
+  assert.match(nodes.get("view").textContent, /Career records are unavailable/);
+  assert.doesNotMatch(nodes.get("view").textContent, /Fixture offline summary/);
+  assert.equal(context.location.hash, "#career");
+  assert.equal(storage.size, 0);
+  context.stopSpaRender();
+  listener({ data: { ended: data.session_id } });
+  assert.deepEqual(received, ["Your session has ended. Sign in again.", false]);
+
+  now -= 30000;
+  await context.renderCareer(false);
+  const discarded = [...storage.entries()][0];
+  const generationKey = [...sharedStorage.keys()][0];
+  sharedStorage.set(generationKey, "successor-session");
+  context.signOut();
+  assert.equal(sharedStorage.get(generationKey), "successor-session");
+  storage.set(...discarded);
+  nodes.get("view").replaceChildren();
+  await context.reloadOffline();
+  assert.doesNotMatch(nodes.get("view").textContent, /Fixture offline summary/);
+  received = undefined;
+  context.resetReload();
+  listener({ data: { ended: "older-session" } });
+  assert.equal(received, undefined);
+
+  sharedStorage.set(generationKey, data.session_id);
+  await context.renderCareer(false);
+  await context.renderCareer(true);
+  context.location.hash = "#instagram";
+  nodes.get("view").replaceChildren("Unsent upload fixture");
+  now += 30000;
+  expiryTimer().callback();
+  assert.equal(nodes.get("view").textContent, "Unsent upload fixture");
+  assert.equal(storage.size, 0);
+  now -= 30000;
+  storageBlocked = true;
+  context.location.hash = "#career";
+  await context.renderCareer(false);
+  assert.match((await context.renderCareer(true)).textContent, /Fixture offline summary/);
+  assert.equal(storage.size, 0);
+  storageBlocked = false;
+  sharedStorage.delete(generationKey);
+  writeBlocked = true;
+  context.rememberSession();
+  await context.renderCareer(false);
+  assert.match((await context.renderCareer(true)).textContent, /Fixture offline summary/);
+  assert.equal(storage.size, 0);
+  writeBlocked = false;
+
+  sharedStorage.set(generationKey, data.session_id);
+  context.rememberSession();
+  const finishCareer = context.delayRequest();
+  const pendingCareer = context.renderCareer(false);
+  sharedStorage.delete(generationKey);
+  finishCareer();
+  assert.doesNotMatch((await pendingCareer).textContent, /Fixture shift/);
+
+  sharedStorage.set(generationKey, data.session_id);
+  const finishRestore = context.delayRequest();
+  const pendingRestore = context.restore();
+  sharedStorage.set(generationKey, "successor-session");
+  finishRestore();
+  await pendingRestore;
+  assert.equal(sharedStorage.get(generationKey), "successor-session");
+  sharedStorage.set(generationKey, data.session_id);
+  await context.rejectRestoredSession();
+  assert.equal(sharedStorage.has(generationKey), false);
+  assert.equal(posted.ended, data.session_id);
+  context.resetReload();
+  sharedStorage.set(generationKey, data.session_id);
+  context.rememberSession();
+  context.enableEditing();
+  const beforeLogout = await context.renderCareer(false);
+  payload(beforeLogout).value = "draft before logout";
+  payload(beforeLogout).input();
+  assert.equal(storage.size, 1);
+  nodes.get("view").replaceChildren(...beforeLogout.children);
+  const lastPost = posted;
+  const logout = context.startLogout();
+  assert.equal(sharedStorage.get(generationKey), data.session_id);
+  assert.equal(posted, lastPost);
+  await logout.respond({ status: 0 });
+  await logout.finish();
+  assert.equal(sharedStorage.get(generationKey), data.session_id);
+  assert.equal(posted, lastPost);
+  assert.match((await context.renderCareer(true)).textContent, /Fixture offline summary/);
+  assert.equal(payload(await context.renderCareer(false)).value, "draft before logout");
+  const retry = context.startLogout();
+  await retry.respond({ ok: true, status: 200, data: { authenticated: false, audit_recorded: false } });
+  assert.equal(sharedStorage.has(generationKey), false);
+  assert.equal(storage.size, 0);
+  assert.notEqual(posted, lastPost);
+  assert.equal(posted.ended, data.session_id);
+  assert.equal(nodes.get("view").textContent, "");
+  await retry.finish();
+  assert.match(nodes.get("login-status").textContent, /signed out.*audit entry could not be recorded/);
+
+  for (const offline of [false, true]) {
+    context.resetReload();
+    context.rememberSession();
+    const live = await context.renderCareer(false);
+    const visible = offline ? await context.renderCareer(true) : live;
+    nodes.get("view").replaceChildren(...visible.children);
+    assert.match(nodes.get("view").textContent, /Fixture shift/);
+    if (offline) {
+      sharedStorage.set(generationKey, "successor-session");
+      events.dispatchEvent(new Event("pageshow"));
+    } else {
+      sharedStorage.delete(generationKey);
+      events.dispatchEvent(Object.assign(new Event("storage"), { key: generationKey }));
+    }
+    assert.equal(nodes.get("view").textContent, "");
+    assert.equal(storage.size, 0);
+  }
+
+  context.resetReload();
+  context.rememberSession();
+  storageBlocked = true;
+  const finishPendingRead = context.delayRequest();
+  const pendingRead = context.renderCareer(false);
+  const blockedStorageLogout = context.startLogout();
+  await blockedStorageLogout.respond({ ok: true, status: 200 });
+  finishPendingRead();
+  assert.doesNotMatch((await pendingRead).textContent, /Fixture shift/);
+  assert.equal(storage.size, 0);
+  await blockedStorageLogout.finish();
+});
+
+test("A late sign-in cannot replace the shared Career marker for a newer session", async () => {
+  const storage = new Map([["jarvis.career.generation:/", "old"]]);
+  const notice = new Element("p");
+  const actions = [];
+  const context = vm.createContext({
+    window: {}, location: { pathname: "/" }, actions,
+    localStorage: {
+      getItem: (key) => storage.get(key) ?? null,
+      setItem: (key, value) => storage.set(key, value),
+    },
+    document: { getElementById: () => notice },
+  });
+  vm.runInContext(script.replace('document.addEventListener("DOMContentLoaded", boot);', `
+    stopListening = () => {};
+    prefs = () => ({});
+    showApp = (info) => {
+      actions.push(info.session_id);
+      rememberCareerSession(info.session_id);
+    };
+    globalThis.verifySignIn = (id) => {
+      let respond;
+      api = (path) => {
+        actions.push(path);
+        return new Promise((resolve) => { respond = resolve; });
+      };
+      const pending = granted({session_id: id});
+      return async (current) => {
+        respond({ok: true, data: {session_id: current}});
+        await pending;
+      };
+    };
+  `), context);
+  const key = "jarvis.career.generation:/";
+  const finishOld = context.verifySignIn("old");
+  storage.set(key, "new");
+  await finishOld("old");
+  assert.equal(storage.get(key), "new");
+  await context.verifySignIn("old")("new");
+  assert.equal(storage.get(key), "new");
+  assert.deepEqual(actions, ["api/v1/session", "api/v1/session"]);
+  await context.verifySignIn("latest")("latest");
+  assert.equal(storage.get(key), "latest");
+  assert.equal(actions.at(-1), "latest");
+});
+
+test("Career worker serves only the public shell when offline", async () => {
+  const worker = fs.readFileSync(path.join(__dirname, "../command_centre/static/career-offline.js"), "utf8");
+  const scope = "https://example.test/command-centre/";
+  const entries = new Map();
+  const handlers = {};
+  let offline = false;
+  const context = vm.createContext({ URL, Request, Response,
+    self: { registration: { scope }, addEventListener: (type, handler) => { handlers[type] = handler; } },
+    caches: { open: async () => ({
+      put: async (request, response) => entries.set(request.url, response), match: async (url) => entries.get(url),
+    }) },
+    fetch: async (request) => {
+      if (offline) throw new Error("offline");
+      assert.equal(request.credentials, "omit");
+      const type = request.url.endsWith(".js") ? "text/javascript" : request.url.endsWith(".css") ? "text/css" : "text/html";
+      return new Response(request.url, { headers: { "Content-Type": type } });
+    } });
+  vm.runInContext(worker, context);
+  let pending;
+  handlers.install({ waitUntil: (promise) => { pending = promise; } });
+  await pending;
+  offline = true;
+  assert.equal(entries.size, 4);
+  handlers.fetch({ request: { url: scope + "?fixture", method: "GET", mode: "navigate" },
+    respondWith: (promise) => { pending = promise; } });
+  assert.equal(await (await pending).text(), scope);
+  for (const [url, method] of [["api/v1/career", "GET"], ["api/v1/session", "GET"], ["", "POST"]]) {
+    handlers.fetch({ request: { url: scope + url, method }, respondWith: () => assert.fail("intercepted non-shell request") });
+  }
+});
 
 async function section(id, payloads, {refresh = true, abortSignal = AbortSignal, timer = setTimeout, viaRender = false} = {}) {
   const context = vm.createContext({

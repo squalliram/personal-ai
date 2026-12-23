@@ -16,7 +16,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import BinaryIO
 
-from .inventory import AUDIT, DATABASES, DATED_REPORT_DIRS, FIXED_REPORTS, HOSTED_AUDIT, is_report
+from .inventory import AUDIT, CAREER, DATABASES, DATED_REPORT_DIRS, FIXED_REPORTS, HOSTED_AUDIT, is_report
 
 MANIFEST = Path("manifest.json")
 STATUS_MANIFEST_LIMIT = 1024 * 1024
@@ -135,6 +135,11 @@ def _backup_database(source: Path, target: Path) -> None:
         os.fsync(stream.fileno())
 
 
+def _empty_database(path: Path) -> bool:
+    with closing(sqlite3.connect(path.as_uri() + "?mode=ro&immutable=1", uri=True)) as conn:
+        return conn.execute("SELECT 1 FROM sqlite_schema LIMIT 1").fetchone() is None
+
+
 def _validate_database(path: Path, schema: dict[str, set[str]]) -> None:
     with closing(sqlite3.connect(path.as_uri() + "?mode=ro&immutable=1", uri=True)) as conn:
         conn.execute("PRAGMA trusted_schema=OFF")
@@ -213,7 +218,9 @@ def _check_layout(root: Path, names: set[Path]) -> None:
             raise BackupError("Backup contents do not match the manifest")
 
 
-def _load_manifest(root: Path, backup_id: str, *, metadata_only: bool = False) -> dict[Path, str]:
+def _load_manifest(
+    root: Path, backup_id: str, *, metadata_only: bool = False, retention_source: str | None = None
+) -> dict[Path, str]:
     with _reader(root / MANIFEST, private=True) as stream:
         try:
             if metadata_only:
@@ -225,7 +232,7 @@ def _load_manifest(root: Path, backup_id: str, *, metadata_only: bool = False) -
                 data = json.load(stream)
         except RecursionError as exc:
             raise BackupError("Invalid backup manifest") from exc
-    if not isinstance(data, dict) or data.get("version") != 1 or data.get("backup_id") != backup_id:
+    if not isinstance(data, dict) or data.get("version") not in (1, 2) or data.get("backup_id") != backup_id:
         raise BackupError("Invalid backup manifest version or ID")
     entries = data.get("sha256")
     if not isinstance(entries, dict) or REPORT.as_posix() not in entries:
@@ -236,6 +243,9 @@ def _load_manifest(root: Path, backup_id: str, *, metadata_only: bool = False) -
     ):
         raise BackupError("Invalid backup manifest entry")
     files = {Path(name): digest for name, digest in entries.items()}
+    career_source = data.get("career_source") if CAREER in files else ""
+    if retention_source is not None and career_source != retention_source:
+        raise BackupError("Snapshot belongs to a different retention group")
     if not DATABASES.keys() & files.keys():
         raise BackupError("Backup manifest contains no databases")
     if not metadata_only:
@@ -316,13 +326,13 @@ def default_destination(source: Path, *, hosted_app: Path | None = None) -> Path
     return Path.home() / "personal-ai-backups" / f"{source.name}-{checkout_id}"
 
 
-def _prune(root: Path, backup_id: str, files: dict[Path, str], keep: int) -> None:
+def _prune(root: Path, backup_id: str, files: dict[Path, str], keep: int, career_source: str) -> None:
     remaining = keep - 1
     for older in _snapshot_ids(root):
         if older >= backup_id:
             continue
         try:
-            previous = _load_manifest(root / older, older)
+            previous = _load_manifest(root / older, older, retention_source=career_source)
             _verify_files(root / older, previous)
         except (BackupError, OSError, ValueError, sqlite3.Error):
             continue
@@ -339,11 +349,16 @@ def _prune(root: Path, backup_id: str, files: dict[Path, str], keep: int) -> Non
             _sync_directory(root)
 
 
-def run(source: Path, root: Path, *, keep: int = DEFAULT_KEEP, hosted_app: Path | None = None) -> dict:
+def run(
+    source: Path, root: Path, *, keep: int = DEFAULT_KEEP, hosted_app: Path | None = None, career_db: Path | None = None
+) -> dict:
     if keep < 1:
         raise BackupError("Retention must keep at least one backup")
     source, root = _absolute(source), _absolute(root)
     hosted_app = _absolute(hosted_app) if hosted_app is not None else None
+    career_source = _absolute(career_db) if career_db is not None else None
+    if career_source is not None and (career_source.is_relative_to(source) or career_source.is_relative_to(root)):
+        raise BackupError("Career database must be outside the checkout and backup destination")
     for origin in (source,) if hosted_app is None else (source, hosted_app):
         _directory(origin)
         if root.is_relative_to(origin) or origin.is_relative_to(root):
@@ -358,14 +373,27 @@ def run(source: Path, root: Path, *, keep: int = DEFAULT_KEEP, hosted_app: Path 
         try:
             files = {}
             for relative in DATABASES:
+                if relative == CAREER and career_source is None:
+                    continue
                 original = (
-                    hosted_app / HOSTED_AUDIT if relative == AUDIT and hosted_app is not None else source / relative
+                    career_source
+                    if relative == CAREER
+                    else hosted_app / HOSTED_AUDIT
+                    if relative == AUDIT and hosted_app is not None
+                    else source / relative
                 )
                 try:
-                    _file_info(original)
+                    if relative == CAREER:
+                        with _reader(original) as stream:
+                            _check_file(os.fstat(stream.fileno()), original.name, private=True)
+                    else:
+                        _file_info(original)
                 except FileNotFoundError:
                     continue
                 _backup_database(original, stage / relative)
+                if relative == CAREER and _empty_database(stage / relative):
+                    (stage / relative).unlink()
+                    continue
                 files[relative] = _digest(stage / relative)
             if not files:
                 raise BackupError("No allowlisted SQLite databases found")
@@ -394,6 +422,11 @@ def run(source: Path, root: Path, *, keep: int = DEFAULT_KEEP, hosted_app: Path 
             _write(stage / REPORT, "\n".join(report) + "\n")
             files[REPORT] = _digest(stage / REPORT)
             manifest = {"version": 1, "backup_id": backup_id, "sha256": {p.as_posix(): h for p, h in files.items()}}
+            career_identity = ""
+            if CAREER in files:
+                career_identity = hashlib.sha256(os.fsencode(career_source.resolve())).hexdigest()
+                manifest["career_source"] = career_identity
+                manifest["version"] = 2
             _write(stage / MANIFEST, json.dumps(manifest, indent=2, sort_keys=True) + "\n")
             _drill(stage, root, backup_id)
             for directory, _, _ in os.walk(stage, topdown=False):
@@ -405,7 +438,7 @@ def run(source: Path, root: Path, *, keep: int = DEFAULT_KEEP, hosted_app: Path 
                 summary["publication_error"] = str(exc)
                 return summary
             try:
-                _prune(root, backup_id, files, keep)
+                _prune(root, backup_id, files, keep, career_identity)
             except (BackupError, OSError) as exc:
                 summary["retention_error"] = str(exc)
         finally:

@@ -457,7 +457,12 @@ def family_health(state: str, now: datetime) -> dict:
 # Registry ---------------------------------------------------------------------------------------
 
 NOT_IMPLEMENTED = (
-    ("career", "Career and job monitoring", "career", "No job-monitoring workflow exists in this repository."),
+    (
+        "career",
+        "External job monitoring",
+        "career",
+        "Career accepts private editorial intake; no external job connector.",
+    ),
     ("finance", "Finance and mortgage", "finance", "No lender or bank connector. Mortgage uses a separate local API."),
     ("health_fitness", "General health and fitness", "health", "No swimming, sleep or nutrition source exists."),
     (
@@ -518,7 +523,7 @@ MODULES = (
      "Will show events from the read-only snapshot. The CalDAV source needs locating first."),
     ("energy", "Energy", "available", 1, ("octopus_energy",),
      "Measured consumption, estimated costs, stored tariffs and statistical anomalies. Actual bills are not integrated."),
-    ("career", "Career", "not_implemented", 3, ("career",), "No job-monitoring workflow exists yet."),
+    ("career", "Career", "available", 3, (), "Private career briefings, opportunity pipeline, and reading shelf. No external job connector."),
     ("finance", "Finance", "partial", 3, ("finance",),
      "Read-only Mortgage Product Switch Readiness: recorded mortgage details, deadlines and unranked quote estimates."),
     ("family", "Family", "partial", 3, ("family",),

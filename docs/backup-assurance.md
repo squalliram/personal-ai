@@ -68,6 +68,7 @@ recovery.
 | Source path | Data and journal convention |
 | --- | --- |
 | `data/command_centre.sqlite3` | Command Centre audit log, normal SQLite journal defaults; includes any Telegram update-deduplication table present. |
+| `data/career.sqlite3` | Private Career briefings, pipeline and history, shelf, proposals and portfolio progress. |
 | `data/daily_briefing.sqlite3` | Briefing execution history, normal SQLite journal defaults. |
 | `data/octopus_energy.sqlite3` | Meter, tariff, consumption, cost and sync history; the writer enables WAL. |
 | `data/octopus_energy_live.sqlite3` | Optional legacy alternate named in the Command Centre operations/architecture; validated against the same energy schema floor if present. |
@@ -81,7 +82,7 @@ under its separate app root. On that installation, an authorized operator can
 specify `--hosted-app-root /absolute/path/to/command-centre-app` and point
 `--source-root` at the data-holding checkout. The hosted audit substitutes for
 the local audit source and still appears as `data/command_centre.sqlite3` in the
-snapshot. The remaining paths are unchanged.
+snapshot. To include Career, explicitly pass the effective private file with `--career-db`: normally the hosted app root's `data/career.sqlite3` or the local `"$HOME/.local/share/personal-ai/career.sqlite3"`. This selects only the input, not the backup destination. Career is reported as missing when no source is selected or the source is absent or uninitialized. Snapshots containing Career use manifest version 2; if rolling back Command Centre, keep a Career-aware Backup Assurance CLI to verify and restore those snapshots. Other snapshots still use version 1.
 
 There is no recursive collection of arbitrary files. The agent excludes
 `.env`, credentials, tokens and configuration files, all SQLite sidecars,
@@ -109,7 +110,7 @@ re-verified before counting toward the target; snapshots that fail verification
 are left in place and do not count. Verified snapshots beyond the target are
 preserved if their database coverage isn't included in the new snapshot.
 Dated reports are retained with their snapshot, not archived indefinitely.
-Retention does not manage off-machine copies or old manual backups. If pruning
+Within one backup destination, retention counts Career snapshots separately per source database path. A snapshot with Career data but no recorded source identity is not pruned automatically. Retention does not manage off-machine copies or old manual backups. If pruning
 fails after publication, `run` still prints the verified backup ID and includes
 a `retention_error` in its JSON, then exits nonzero.
 If the snapshot rename succeeds but the destination sync fails, `run` instead

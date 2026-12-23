@@ -328,9 +328,8 @@ class ModuleTests(SourceTestCase):
         states = {m["id"]: m["state"] for m in modules}
         self.assertEqual(states["family"], "partial")
         self.assertEqual(states["health"], "partial")
+        self.assertEqual(states["career"], "available")
         self.assertEqual(states["finance"], "partial")
-        for missing in ("career",):
-            self.assertEqual(states[missing], "not_implemented")
         summaries = {m["id"]: m["summary"] for m in modules}
         self.assertIn("upcoming family commitments", summaries["family"])
         self.assertIn("Read-only badminton dashboard", summaries["health"])
