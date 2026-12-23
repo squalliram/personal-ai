@@ -331,9 +331,12 @@ def energy_refresh_status(settings: Settings) -> tuple[str, dict | None]:
 def briefing_snapshot(settings: Settings, limit: int = 14) -> dict:
     result = {"state": "not_configured", "runs": [], "latest_report_date": None}
     reports = settings.briefing_reports
-    if reports.is_dir() and not reports.is_symlink():
-        names = [p.name for p in reports.iterdir() if _REPORT_NAME.fullmatch(p.name) and not p.is_symlink()]
-        result["latest_report_date"] = max(names)[:10] if names else None
+    try:
+        if reports.is_dir() and not reports.is_symlink():
+            names = [p.name for p in reports.iterdir() if _REPORT_NAME.fullmatch(p.name) and not p.is_symlink()]
+            result["latest_report_date"] = max(names)[:10] if names else None
+    except OSError:
+        pass
     path = settings.briefing_db
     if path.is_symlink() or not path.is_file():
         return result

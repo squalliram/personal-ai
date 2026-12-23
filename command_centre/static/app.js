@@ -1539,7 +1539,10 @@
       return [name, count === null ? `Local cron not verified (${local_cron.state})`
         : `Local cron · ${count} marked ${count === 1 ? "entry" : "entries"}`];
     });
+    const energy = jobs.automations.find((job) => job.id === "energy-refresh");
+    const unverifiedEnergy = ["missing", "invalid"].includes(energy?.last_execution?.status_file);
     return card("Automation & cron history", cron.length ? keyValues(cron) : null,
+      unverifiedEnergy ? emptyState("No valid refresh status file here; this host cannot verify production runs.", "warning") : null,
       unreadable.map((job) => emptyState(job.summary, "warning")),
       runs.length ? table([["Started", (r) => when(r.started_at)], ["Automation", (r) => r.job],
         ["Result", (r) => r.status || (r.error_count ? "errors" : "completed")],
@@ -1697,6 +1700,9 @@
     const auditPanel = el("div", {}, muted("Loading audit log…"));
     const signIn = el("div", {});
     const controls = el("div", {});
+    const logsFirst = location.hash === "#settings/logs";
+    const logs = el("section", { id: "settings-logs", tabindex: "-1", "aria-labelledby": "settings-logs-title" },
+      el("h2", { id: "settings-logs-title" }, icon("logs"), "Logs"), auditPanel, history);
     const active = (panel) => session && epoch === cacheEpoch && (panel.isConnected || current === renderCount);
     void jobs.then((data) => { if (active(history)) history.replaceChildren(executionLog(data)); });
     void audit.then((card) => { if (card && active(auditPanel)) auditPanel.replaceChildren(card); });
@@ -1710,17 +1716,17 @@
           ["Posting kill switch", "Repository variable INSTAGRAM_AUTO_PUBLISH (0 stops posting); applies on the next deploy"]])));
     });
     view.append(
+      logsFirst ? logs : null,
       card("Session", keyValues([["Permission", session.permission.toUpperCase()], ["Session expires", when(session.expires_at)],
         session.remembered ? ["Remembered device", "Yes, until the session expires or you sign out"]
           : ["Idle timeout", `${Math.round(session.idle_timeout_seconds / 60)} minutes`]]),
-      location.hash === "#settings/logs" ? null : actionLink("#settings/logs", "Jump to logs")),
+      logsFirst ? null : actionLink("#settings/logs", "Jump to logs")),
       el("div", { id: "settings-backup" }, backup && Date.now() - backup.at < CACHE_SHOW_MS
         ? backupCard(JSON.parse(backup.json)) : backupCard(null, "Loading local backup status…")),
       signIn,
       preferencesCard(),
       controls,
-      el("section", { id: "settings-logs", tabindex: "-1", "aria-labelledby": "settings-logs-title" },
-        el("h2", { id: "settings-logs-title" }, icon("logs"), "Logs"), auditPanel, history));
+      logsFirst ? null : logs);
   }
 
   async function placeholder(view, id) {
@@ -3468,7 +3474,7 @@
     const title = $("view-title").textContent;
     const previous = sectionViews.get(section[0]);
     // Reuse the nodes already built for identical content: images stay loaded and nothing re-flows.
-    const same = section[0] !== "settings" && previous && previous.title === title && previous.status === $("view-status").textContent
+    const same = !["settings", "inbox"].includes(section[0]) && previous && previous.title === title && previous.status === $("view-status").textContent
       && previous.nodes.length === fresh.length && previous.nodes.every((node, i) => node.igSnapshot === fresh[i].igSnapshot && node.isEqualNode(fresh[i]));
     const nodes = same ? previous.nodes : fresh;
     const shown = $("view").childNodes;

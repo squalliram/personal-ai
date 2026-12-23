@@ -6,6 +6,7 @@ from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from command_centre_fixtures import (
     ROOT,
@@ -233,6 +234,14 @@ class BriefingTests(SourceTestCase):
         overview = self.client().request("GET", "/api/v1/overview")
         self.assertEqual(overview.json()["briefing"]["latest_report_date"], "2026-01-02")
         self.assertNotIn(b"secret agenda", overview.body)
+
+    def test_unreadable_report_directory_does_not_block_automation_history(self):
+        self.settings.briefing_reports.mkdir()
+        seed_briefing(self.settings.briefing_db, [{"report_date": today()}])
+        with patch.object(Path, "iterdir", side_effect=PermissionError):
+            jobs = self.by_id(self.get(self.client(), "/api/v1/automations")["automations"])
+        self.assertIn("instagram-daily", jobs)
+        self.assertEqual(jobs["daily-briefing"]["execution_history"][0]["report_date"], today())
 
 
 class AutomationTests(SourceTestCase):

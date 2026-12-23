@@ -46,6 +46,7 @@ WITH inbox AS (
                    OR COALESCE(dedupe_key, '') GLOB 'instagram-drafts-ready:*'
                    OR COALESCE(dedupe_key, '') GLOB 'instagram-upload-draft:*'
                    OR COALESCE(dedupe_key, '') GLOB 'instagram-clip-draft:*'
+                   OR COALESCE(dedupe_key, '') GLOB 'instagram-plan-script:*'
                )
            ) AS is_archived
     FROM notifications

@@ -477,10 +477,12 @@ async function section(id, payloads, {refresh = true, abortSignal = AbortSignal,
     nav: {classList: {remove() {}}}, "menu-toggle": new Element("button")};
   view.contains = (node) => view.nodes(node.tag).includes(node);
   view.querySelectorAll = () => [];
+  const getElementById = (key) => named[key] || ["section", "div"]
+    .flatMap((tag) => view.nodes(tag)).find((node) => node.attributes.id === key) || (viaRender ? null : {});
   const context = vm.createContext({
     window: {}, Node: Element, location: {hash: `#${id}`}, document: {
       createElement: (tag) => new Element(tag), createElementNS: (_, tag) => new Element(tag), createTextNode: String, querySelectorAll: () => [],
-      createDocumentFragment: () => new Element("fragment"), getElementById: (key) => named[key] || (viaRender ? null : {}),
+      createDocumentFragment: () => new Element("fragment"), getElementById,
     },
     requests: [], payloads, view, URLSearchParams, AbortSignal: abortSignal, AbortController, setTimeout: timer, clearTimeout,
   });
@@ -802,6 +804,22 @@ test("Inbox distinguishes empty tabs from unavailable notifications", async () =
   }
 });
 
+test("Returning to an unchanged Inbox keeps the Archive tab usable", async () => {
+  const {view, context} = await section("inbox", {
+    "api/v1/notifications?page=1&per_page=25&inbox=attention": {state: "available", archive_total: 1, entries: []},
+    "api/v1/notifications?page=1&per_page=25&inbox=archive": {state: "available", archive_total: 1, entries: [
+      {outcome: "ok", title: "Completed run", created_at: "2027-06-07T08:00:00Z", source: "fixture"},
+    ]},
+    "api/v1/health": {state: "available", entries: []},
+  }, {refresh: false, viaRender: true});
+  context.location.hash = "#family";
+  await context.renderView();
+  context.location.hash = "#inbox";
+  await context.renderView();
+  await view.nodes("button")[1].click();
+  assert.match(view.textContent, /Completed run/);
+});
+
 test("Settings Logs contains audit and consolidated automation history, not the Automations tab", async () => {
   const jobs = {automations: [
     {name: "Energy refresh", status: "failed", summary: "Check meter", trigger: "Cron",
@@ -837,6 +855,9 @@ test("Settings Logs contains audit and consolidated automation history, not the 
   const briefing = {...unreadable, id: "daily-briefing", summary: "The briefing run history could not be read."};
   const missingBriefing = await section("settings", {"api/v1/automations": {automations: [briefing]}}, {refresh: false});
   assert.match(missingBriefing.view.textContent, /Automation & cron history.*The briefing run history could not be read/);
+  const energy = {...jobs.automations[0], id: "energy-refresh", last_execution: {status_file: "invalid"}};
+  const localOnly = await section("settings", {"api/v1/automations": {automations: [energy]}}, {refresh: false});
+  assert.match(localOnly.view.textContent, /Local cron.*this host cannot verify production runs/);
 });
 
 test("Settings audit is visible while automation history is still loading", async () => {
@@ -872,4 +893,11 @@ test("Settings history renders before audit, and the mounted audit survives a sk
   resolveAudit({actions: [], entries: [], page: 1, pages: 1, total: 0});
   await new Promise(setImmediate);
   assert.match(view.textContent, /Audit log.*No audit entries.*No executions recorded/);
+});
+
+test("The Settings Logs deep link puts logs before asynchronously loaded controls", async () => {
+  const {view} = await section("settings/logs", {"api/v1/automations": {automations: []}}, {refresh: false, viaRender: true});
+  assert.equal(view.childNodes[0].attributes.id, "settings-logs");
+  assert.equal(view.childNodes[0].scrolled, true);
+  assert.match(view.textContent, /Logs.*No executions recorded.*Session.*Instagram controls/);
 });
