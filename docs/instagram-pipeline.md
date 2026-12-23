@@ -175,7 +175,9 @@ mkdir -p data/instagram/drafts
 flock -x data/instagram/drafts/.daily.lock sh -c 'echo "Instagram daily paused"; exec sleep infinity'
 ```
 
-Wait for the message before switching versions; the lock waits for any active run to drain. Use the configured `--media` directory if it differs from the default. Keep the lock process running and do not remove or replace the lock file: deployment reinstalls the cron entry, but both workers skip a tick while this lock is held. Release it only once the deployed worker honors both **Skipped** and temporary review retry delays. The old worker ignores both and can consume queued media even with automatic publishing off.
+The message confirms that drafting and publishing have released the lock, not that the daily process has exited: Story insights can still be running. While holding the lock, check from another server shell with `pgrep -f -- '-m [i]nstagram_agent daily([[:space:]]|$)'` and wait until it reports no matching processes before switching versions.
+
+Use the configured `--media` directory if it differs from the default. Keep the lock process running and do not remove or replace the lock file: deployment reinstalls the cron entry, but both workers skip a tick while this lock is held. Release it only once the deployed worker honors both **Skipped** and temporary review retry delays. The old worker ignores both and can consume queued media even with automatic publishing off.
 
 - **What posts:** only owner-approved reels with a text review score of at least 70 and a passing image review, subject to the usual render and scheduling checks.
 - **When:** at `max(scheduled_for, created_at + 1 hour)`, so there is always at least an hour to reject a draft. A draft more than 3 hours past its time is skipped rather than posted late.
