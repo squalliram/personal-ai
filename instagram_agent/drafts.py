@@ -808,7 +808,7 @@ def store_clip_draft(
             else {
                 **draft["reel"],
                 "file": name,
-                "has_audio": bool(json.loads(clip["facts"] or "{}").get("audio_codec")),
+                "has_audio": render.audio_presence(folder / name, json.loads(clip["facts"] or "{}")),
             }
         )
         with conn:

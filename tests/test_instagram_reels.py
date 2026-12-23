@@ -426,6 +426,20 @@ class ReelDraftTests(Case):
             titles = [e["title"] for e in notifications.recent(notes)[0]]
         self.assertTrue(any("reel" in t.lower() for t in titles), titles)
 
+    def test_as_filmed_uses_measured_audibility_not_just_the_aac_header(self):
+        self.waiting_clip()
+        draft = drafts.normalise_reel_draft(REEL, 10.0)
+        draft["review_score"] = 85
+        caps = {"ffmpeg": "ffmpeg", "volumedetect": True}
+        with (
+            patch.object(render, "capabilities", return_value=caps),
+            patch.object(render, "_audible", return_value=False) as probe,
+        ):
+            draft_id = drafts.store_clip_draft(self.conn, draft, clips.oldest(self.conn), self.media, NOW)
+        probe.assert_called_once_with(self.media / draft_id / "reel.mp4", "ffmpeg", pass_fds=())
+        row = self.conn.execute("SELECT reel FROM drafts WHERE draft_id=?", (draft_id,)).fetchone()
+        self.assertIs(json.loads(row["reel"])["has_audio"], False)
+
     def test_a_clip_that_fails_text_review_does_not_block_the_next_clip(self):
         first = self.waiting_clip()
         second = self.waiting_clip(when=NOW - timedelta(minutes=30))

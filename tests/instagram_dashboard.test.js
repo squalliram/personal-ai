@@ -111,6 +111,8 @@ cards.draft.reel.app_video = true;
 assert.ok(!textNodes(vm.runInContext('draftCard(draft, true, true)', cards)).includes('Manual posting kit'));
 cards.draft.reel.manual = true;
 assert.ok(textNodes(vm.runInContext('draftCard(draft, true, true)', cards)).includes('Manual posting kit'));
+cards.draft.reel.has_audio = null;
+assert.ok(textNodes(vm.runInContext('draftCard(draft, true, true)', cards)).includes('Audio could not be verified. Listen to the reel before approving.'));
 
 async function dashboard(savedHolds = {}, permission = 'recommend', holdFailures = new Map()) {
   const renderedDrafts = [];

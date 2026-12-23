@@ -2241,6 +2241,9 @@
       isReel && draft.reel.has_audio === false
         ? el("p", {}, el("strong", {}, "Audio warning: "), "This reel is silent if approved as-is. Add audio before posting it yourself.")
         : null,
+      isReel && draft.reel.has_audio == null && !["pending", "failed"].includes(draft.reel.render)
+        ? muted("Audio could not be verified. Listen to the reel before approving.")
+        : null,
       draft.kind === "reel" && draft.status === "pending" && draft.text_review_passed === false
         ? muted("This reel did not pass text review and cannot be approved.")
         : null,

@@ -313,6 +313,12 @@ class RealRenderTests(Case):
         self.assertEqual(problems, [])
         self.assertIsNone(facts.get("audio_codec"))
         self.assertEqual(facts["width"], 1080)
+        with patch.object(render, "_audible", side_effect=render.RenderError("probe failed")) as probe:
+            unverified = render.render(self.conn, self.media, draft_id, draft["reel"], PROBE())
+        probe.assert_called_once()
+        self.assertEqual(unverified["render"], "done")
+        self.assertIsNone(unverified["has_audio"])
+        self.assertTrue((self.media / draft_id / "reel.mp4").is_file())
 
     def test_renders_a_reel_that_meets_meta_spec(self):
         folder = self.media / "d1"
