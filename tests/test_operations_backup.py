@@ -87,6 +87,7 @@ class OperationsBackupTests(unittest.TestCase):
             self.assertFalse(backup.exists())
             result = self.run_backup(home, checkout, {**env, "CAREER_DB_FOR_BACKUP": str(source)})
             self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(stat.S_IMODE(backup.stat().st_mode), 0o600)
             missing = source.with_name("missing.sqlite3")
             result = self.run_backup(home, checkout, {**env, "CAREER_DB_FOR_BACKUP": str(missing)})
             self.assertNotEqual(result.returncode, 0)
