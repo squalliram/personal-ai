@@ -122,6 +122,7 @@ def _candidates(client, deadline, attempts):
             {"fields": "id,timestamp,permalink", "limit": "100"},
             limit=None,
             continue_fetch=lambda: monotonic() < deadline,
+            retry_time_left=lambda: deadline - monotonic(),
         ):
             media_id, posted = media.get("id"), parse_time(media.get("timestamp"))
             if isinstance(media_id, str) and media_id.isdigit() and posted:

@@ -520,7 +520,7 @@ def make_drafts(conn, env: dict, media_dir: Path, now: datetime | None = None, *
     return outcome
 
 
-def _notify_cron_failure(env: dict, now: datetime, kind: str, title: str) -> None:
+def _notify_cron_failure(env: dict, now: datetime, kind: str, title: str, *, details: str | None = None) -> None:
     today = now.astimezone(LONDON).date().isoformat()
     notify(
         "instagram",
@@ -530,6 +530,7 @@ def _notify_cron_failure(env: dict, now: datetime, kind: str, title: str) -> Non
         key=f"instagram-{kind}:{today}",
         env=env,
         now=now,
+        details=details,
     )
 
 
@@ -571,6 +572,7 @@ def _capture_stories(conn, env: dict, now: datetime | None = None) -> str:
             now or _now(),
             f"story-insights-failed:{type(exc).__name__}",
             f"Story insights capture failed ({type(exc).__name__})",
+            details=exc.diagnostic if isinstance(exc, GraphAPIError) else None,
         )
         return f"Story insights failed ({type(exc).__name__})"
 

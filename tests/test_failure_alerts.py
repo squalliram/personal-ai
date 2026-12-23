@@ -5,7 +5,7 @@ import runpy
 import sqlite3
 import unittest
 import urllib.error
-from contextlib import redirect_stderr
+from contextlib import closing, redirect_stderr
 from datetime import datetime, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -279,6 +279,93 @@ class HostCronFailureAlertTests(unittest.TestCase):
             conn.row_factory = sqlite3.Row
             rows, _ = notifications.recent(conn, limit=20)
             return rows
+
+    def _story_discovery(self, side_effect, *, elapsed=None):
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        notify_db = Path(directory.name) / "notifications.sqlite3"
+        env = {
+            "INSTAGRAM_ACCESS_TOKEN": "IG-test-private",
+            "INSTAGRAM_USER_ID": "12345",
+            "COMMAND_CENTRE_NOTIFICATIONS_DB": str(notify_db),
+            "JARVIS_ALERT_WEBHOOK_URL": "https://hooks.example.test/jarvis",
+        }
+        client = ig_cli.graph_client(env, timeout=5, retries=0)
+        with (
+            closing(storage.connect(Path(directory.name) / "ig.sqlite3")) as conn,
+            patch.object(ig_cli, "graph_client", return_value=client),
+            patch.object(client._opener, "open", side_effect=side_effect) as request,
+            patch.object(graph.time, "sleep") as sleep,
+            patch.object(ig_cli.story_insights, "monotonic", side_effect=elapsed or (lambda: 0)),
+            patch.object(notifications, "send_webhook") as webhook,
+        ):
+            result = ig_cli._capture_stories(conn, env, NOW)
+        return result, request, sleep, webhook
+
+    def _story_http_error(self, status, *, code=2, subcode=463):
+        return urllib.error.HTTPError(
+            "https://graph.instagram.com/error?access_token=IG-test-private",
+            status,
+            "private reason",
+            {},
+            io.BytesIO(
+                json.dumps({"error": {"code": code, "error_subcode": subcode, "message": "private body"}}).encode()
+            ),
+        )
+
+    def test_story_discovery_retries_transient_failures_without_alerting(self):
+        for error in (
+            self._story_http_error(429),
+            self._story_http_error(503),
+            urllib.error.URLError("private reason"),
+            TimeoutError("private reason"),
+            _Response(body=b"not JSON"),
+        ):
+            with self.subTest(error=type(error).__name__):
+                result, request, sleep, webhook = self._story_discovery([error, _Response(body=b'{"data":[]}')])
+                self.assertEqual(result, "Story insights 0")
+                self.assertEqual(request.call_count, 2)
+                self.assertEqual(request.call_args_list[0].args[0].full_url, request.call_args.args[0].full_url)
+                self.assertIn("/12345/stories?", request.call_args.args[0].full_url)
+                sleep.assert_called_once_with(1)
+                webhook.assert_not_called()
+
+    def test_persistent_story_discovery_failure_alerts_with_safe_diagnostics(self):
+        result, request, _, webhook = self._story_discovery([self._story_http_error(503), self._story_http_error(503)])
+        self.assertEqual(result, "Story insights failed (GraphAPIError)")
+        self.assertEqual(request.call_count, 2)
+        webhook.assert_called_once()
+        body = webhook.call_args.args[1]
+        self.assertEqual(body["title"], "Story insights capture failed (GraphAPIError)")
+        self.assertEqual(body["details"], "HTTP 503, code 2, error_subcode 463")
+        for secret in ("IG-test-private", "access_token", "private reason", "private body", "graph.instagram.com"):
+            self.assertNotIn(secret, json.dumps(body))
+
+    def test_story_discovery_does_not_retry_auth_failure(self):
+        result, request, sleep, webhook = self._story_discovery(
+            [self._story_http_error(403, code=190, subcode="private subcode")]
+        )
+        request.assert_called_once()
+        sleep.assert_not_called()
+        self.assertEqual(result, "Story insights failed (GraphAPIError)")
+        self.assertEqual(webhook.call_args.args[1]["details"], "HTTP 403, code 190")
+
+    def test_story_discovery_retry_timeout_fits_remaining_budget(self):
+        result, request, _, webhook = self._story_discovery(
+            [TimeoutError("private reason"), TimeoutError("private reason")], elapsed=[0, 0, 7, 8]
+        )
+        self.assertEqual(result, "Story insights failed (GraphAPIError)")
+        self.assertEqual([call.kwargs["timeout"] for call in request.call_args_list], [5, 2])
+        self.assertEqual(webhook.call_args.args[1]["details"], "TimeoutError")
+
+    def test_story_discovery_does_not_retry_after_budget_expires(self):
+        result, request, sleep, webhook = self._story_discovery(
+            [TimeoutError("private reason")], elapsed=[0, 0, ig_cli.story_insights.DISCOVERY_BUDGET]
+        )
+        request.assert_called_once()
+        sleep.assert_not_called()
+        self.assertEqual(result, "Story insights failed (GraphAPIError)")
+        self.assertEqual(webhook.call_args.args[1]["details"], "TimeoutError")
 
     def test_story_insights_followers_and_post_reports_alert_on_failure(self):
         with TemporaryDirectory() as directory:

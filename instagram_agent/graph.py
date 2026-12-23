@@ -21,6 +21,15 @@ BENCHMARK_MEDIA_FIELDS = "id,caption,media_type,timestamp,permalink,like_count,c
 class GraphAPIError(RuntimeError):
     """A safe API error: it never includes the access token, URLs or response bodies."""
 
+    def __init__(self, message: str, *, diagnostic: str | None = None, retryable: bool = False) -> None:
+        super().__init__(message)
+        self.diagnostic = diagnostic
+        self.retryable = retryable
+
+    @classmethod
+    def request_failed(cls, diagnostic: str, *, retryable: bool) -> GraphAPIError:
+        return cls(f"Graph API request failed ({diagnostic})", diagnostic=diagnostic, retryable=retryable)
+
 
 def _origin(url: str) -> tuple[str, str | None, int]:
     parts = urlsplit(url)
@@ -33,7 +42,9 @@ def _meta_code(exc: HTTPError) -> str:
         error = json.loads(exc.read().decode("utf-8")).get("error") or {}
     except (OSError, ValueError, AttributeError):
         return ""
-    codes = [f"{k} {error[k]}" for k in ("code", "error_subcode") if isinstance(error.get(k), int)]
+    if not isinstance(error, dict):
+        return ""
+    codes = [f"{k} {error[k]}" for k in ("code", "error_subcode") if type(error.get(k)) is int]
     return ", " + ", ".join(codes) if codes else ""
 
 
@@ -73,22 +84,36 @@ class GraphClient:
             raise GraphAPIError("Graph API URL left the trusted origin")
         return url
 
-    def _send(self, request: Request, retries: int) -> dict[str, Any]:
+    def _send(self, request: Request, retries: int, *, timeout: float | None = None) -> dict[str, Any]:
         for attempt in range(retries + 1):
             try:
-                with self._opener.open(request, timeout=self.timeout) as response:
+                with self._opener.open(request, timeout=self.timeout if timeout is None else timeout) as response:
                     return json.loads(response.read().decode("utf-8"))
             except HTTPError as exc:
                 retryable = exc.code == 429 or 500 <= exc.code < 600
                 if not retryable or attempt == retries:
-                    raise GraphAPIError(f"Graph API request failed (HTTP {exc.code}{_meta_code(exc)})") from None
+                    raise GraphAPIError.request_failed(
+                        f"HTTP {exc.code}{_meta_code(exc)}", retryable=retryable
+                    ) from None
             except (URLError, TimeoutError, json.JSONDecodeError) as exc:
                 if attempt == retries:
-                    raise GraphAPIError(f"Graph API request failed ({type(exc).__name__})") from None
+                    kind = next(
+                        kind.__name__
+                        for kind in (URLError, TimeoutError, json.JSONDecodeError)
+                        if isinstance(exc, kind)
+                    )
+                    raise GraphAPIError.request_failed(kind, retryable=True) from None
             time.sleep(min(8, 2**attempt))
         raise AssertionError("unreachable")
 
-    def get(self, path_or_url: str, params: dict[str, str] | None = None) -> dict[str, Any]:
+    def get(
+        self,
+        path_or_url: str,
+        params: dict[str, str] | None = None,
+        *,
+        timeout: float | None = None,
+        retry: bool = True,
+    ) -> dict[str, Any]:
         url = self._url(path_or_url)
         query = dict(params or {})
         if "access_token=" not in urlsplit(url).query:
@@ -96,7 +121,7 @@ class GraphClient:
         if query:
             url += ("&" if "?" in url else "?") + urlencode(query)
         request = Request(url, headers={"Accept": "application/json", "User-Agent": "personal-ai-instagram/1.0"})
-        return self._send(request, self.retries)
+        return self._send(request, self.retries if retry else 0, timeout=timeout)
 
     def post(self, path: str, params: dict[str, str], *, retry: bool = True) -> dict[str, Any]:
         """A form POST with the token in the body. Pass retry=False where a repeat could post twice."""
@@ -126,11 +151,23 @@ class GraphClient:
         *,
         limit: int | None = 100,
         continue_fetch: Callable[[], bool] | None = None,
+        retry_time_left: Callable[[], float] | None = None,
     ) -> Iterator[dict]:
+        """Fetch pages, optionally allowing one extra attempt within a caller's time budget."""
         seen: set[str] = set()
         count = 0
         while continue_fetch is None or continue_fetch():
-            page = self.get(path, params) if params is not None else self.get(path)
+            try:
+                page = self.get(path, params) if params is not None else self.get(path)
+            except GraphAPIError as exc:
+                if not exc.retryable or retry_time_left is None or retry_time_left() <= 1:
+                    raise
+                time.sleep(1)
+                remaining = retry_time_left()
+                if remaining <= 0:
+                    raise
+                retry_time_left = None
+                page = self.get(path, params, timeout=min(self.timeout, remaining), retry=False)
             for item in page.get("data", []):
                 yield item
                 count += 1
