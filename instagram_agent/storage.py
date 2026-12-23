@@ -346,10 +346,12 @@ def take_for_app(conn: sqlite3.Connection, draft_id: str, taken_at: str) -> str:
         except ValueError:
             reel = {}
         reel = reel if isinstance(reel, dict) else {}
-        if not text_review_passed(row[3]) or not image_review_passed(reel):
+        if not image_review_passed(reel):
             return "not_reviewed"
         if reel.get("manual_at"):
             return "unchanged"
+        if not text_review_passed(row[3]):
+            return "not_reviewed"
         reel["manual_at"] = taken_at
         conn.execute("UPDATE drafts SET reel=? WHERE draft_id=?", (json.dumps(reel), draft_id))
     return "ok"

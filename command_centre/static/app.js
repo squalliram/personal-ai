@@ -2185,7 +2185,7 @@
 
   function publishNote(draft, auto) {
     if (draft.publishing) return muted("Posting to Instagram now. It can no longer be approved or rejected.");
-    if (draft.kind === "reel" && draft.reel && draft.reel.manual) return muted(draft.status === "pending"
+    if (draft.kind === "reel" && draft.reel && draft.reel.manual) return muted(draft.status === "pending" && draft.text_review_passed !== false
       ? "You're posting this one from the Instagram app, so Jarvis won't post it. Approve it instead if you'd rather Jarvis posts it."
       : "You're posting this one from the Instagram app, so Jarvis won't post it.");
     if (draft.publish_error) return muted(`Last publish attempt failed: ${draft.publish_error}`);
@@ -2265,7 +2265,7 @@
     };
     // taking an approved reel for the app stops the publisher posting it (recorded before the video is handed out)
     const open = ["pending", "approved"].includes(draft.status);
-    if (isReel && draft.reel.app_video && draft.text_review_passed !== false && open && !draft.publishing && canDecide) children.push(appKit(draft, taken));
+    if (isReel && draft.reel.app_video && (draft.reel.manual || draft.text_review_passed !== false) && open && !draft.publishing && canDecide) children.push(appKit(draft, taken));
     if (draft.status === "approved" && !draft.publishing && canDecide) {
       const reject = el("button", { type: "button" }, "Reject");
       const status = el("p", { class: "muted", role: "status" });

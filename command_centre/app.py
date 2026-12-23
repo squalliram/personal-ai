@@ -1846,13 +1846,13 @@ class CommandCentreApp:
         return _error(404, "not_found")
 
     def _reviewed_reel(self, draft_id: str) -> bool:
-        """A reel draft whose frames passed the image review, so its video may leave Command Centre."""
+        """A reviewed reel or an existing manual handoff whose frames passed image review."""
         path = self.settings.instagram_db
         if path is None or path.is_symlink() or not path.is_file():
             return False
         conn = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True, timeout=5)
         try:
-            row = conn.execute("SELECT kind, reel FROM drafts WHERE draft_id=?", (draft_id,)).fetchone()
+            row = conn.execute("SELECT kind, reel, review_score FROM drafts WHERE draft_id=?", (draft_id,)).fetchone()
         except sqlite3.Error:
             return False
         finally:
@@ -1860,7 +1860,10 @@ class CommandCentreApp:
         if row is None or row[0] != "reel":
             return False
         try:
-            return instagram_storage.image_review_passed(json.loads(row[1] or "{}"))
+            reel = json.loads(row[1] or "{}")
+            return instagram_storage.image_review_passed(reel) and (
+                bool(reel.get("manual_at")) or instagram_storage.text_review_passed(row[2])
+            )
         except ValueError:
             return False
 

@@ -106,6 +106,11 @@ assert.ok(textNodes(weakDraft).includes('Audio warning: '));
 assert.ok(textNodes(weakDraft).includes('This reel did not pass text review and cannot be approved.'));
 const approval = weakDraft.children.find(child => buttonLabels(child).includes('Approve')).children[0];
 assert.equal(approval.disabled, true);
+cards.appKit = () => 'Manual posting kit';
+cards.draft.reel.app_video = true;
+assert.ok(!textNodes(vm.runInContext('draftCard(draft, true, true)', cards)).includes('Manual posting kit'));
+cards.draft.reel.manual = true;
+assert.ok(textNodes(vm.runInContext('draftCard(draft, true, true)', cards)).includes('Manual posting kit'));
 
 async function dashboard(savedHolds = {}, permission = 'recommend', holdFailures = new Map()) {
   const renderedDrafts = [];

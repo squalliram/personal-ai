@@ -360,6 +360,22 @@ class AppVideoRouteTests(unittest.TestCase):
         )
         self.assertEqual(anonymous.request("GET", "/api/v1/instagram/app-video", query=f"draft={DRAFT}").status, 401)
 
+    def test_low_scoring_video_can_be_retrieved_only_for_an_existing_handoff(self):
+        (self.media / DRAFT / "app.mp4").write_bytes(b"reviewed")
+        stamp = POSTED.isoformat()
+        with closing(storage.connect(self.root / "instagram.sqlite3")) as conn:
+            with conn:
+                conn.execute("UPDATE drafts SET review_score=69 WHERE draft_id=?", (DRAFT,))
+            self.assertEqual(storage.take_for_app(conn, DRAFT, stamp), "not_reviewed")
+            self.assertEqual(self.get().status, 404)
+            with conn:
+                conn.execute("UPDATE drafts SET review_score=80 WHERE draft_id=?", (DRAFT,))
+            self.assertEqual(storage.take_for_app(conn, DRAFT, stamp), "ok")
+            with conn:
+                conn.execute("UPDATE drafts SET review_score=69 WHERE draft_id=?", (DRAFT,))
+            self.assertEqual(storage.take_for_app(conn, DRAFT, (POSTED + timedelta(minutes=1)).isoformat()), "unchanged")
+        self.assertEqual((self.get().status, self.get().body), (200, b"reviewed"))
+
     def test_symlinked_video_is_not_served(self):
         (self.root / "secret.mp4").write_bytes(b"secret")
         (self.media / DRAFT / "app.mp4").symlink_to(self.root / "secret.mp4")
