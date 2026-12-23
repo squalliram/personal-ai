@@ -108,7 +108,8 @@ def _instagram_daily(health: dict | None, instagram: dict | None) -> dict:
         "local_cron": None,
         "stop_control": None,
         "execution_history": [
-            {"started_at": run["started_at"], "status": run["outcome"], "error_category": None} for run in runs
+            {"started_at": run["started_at"], "status": run["outcome"], "error_category": None, "drafts": run["drafts"]}
+            for run in runs
         ],
         "controls": CONTROLS,
     }

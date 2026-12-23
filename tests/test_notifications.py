@@ -316,6 +316,33 @@ class InboxApiTests(NotifierTestCase):
         data = self.client(db=self.root / "missing.sqlite3").request("GET", "/api/v1/notifications").json()
         self.assertEqual((data["state"], data["entries"], data["pages"]), ("not_configured", [], 1))
 
+    def test_inbox_filters_before_paginating_and_reports_the_archive_count(self):
+        env = {"COMMAND_CENTRE_NOTIFICATIONS_DB": str(self.db)}
+        for n in range(33):
+            notifications.notify("instagram", ("ok", "failed", "info")[n % 3], f"n{n}", env=env)
+        client = self.client()
+
+        def fetch(query):
+            return client.request("GET", "/api/v1/notifications", query=query).json()
+
+        archive = fetch("inbox=archive&page=2&per_page=10")
+        self.assertEqual((archive["total"], archive["archive_total"], archive["pages"]), (11, 11, 2))
+        self.assertEqual([(r["outcome"], r["title"]) for r in archive["entries"]], [("ok", "n0")])
+        attention = fetch("inbox=attention&page=2&per_page=10")
+        self.assertEqual((attention["total"], attention["archive_total"], attention["pages"]), (22, 11, 3))
+        self.assertEqual([r["title"] for r in attention["entries"]], [f"n{n}" for n in range(17, 2, -1) if n % 3])
+        self.assertEqual({r["outcome"] for r in attention["entries"]}, {"failed", "info"})
+        default = fetch("")
+        self.assertEqual(default["total"], 33)
+        self.assertNotIn("archive_total", default)
+        self.assertEqual(fetch("inbox=archive&page=3&per_page=10")["entries"], [])
+        self.assertEqual(
+            self.client(db=self.root / "missing.sqlite3")
+            .request("GET", "/api/v1/notifications", query="inbox=archive")
+            .json()["archive_total"],
+            0,
+        )
+
     def test_a_corrupt_database_is_unavailable(self):
         self.db.write_bytes(b"not sqlite at all" * 100)
         data = self.client().request("GET", "/api/v1/notifications").json()
@@ -323,7 +350,7 @@ class InboxApiTests(NotifierTestCase):
 
     def test_bad_parameters_are_refused(self):
         client = self.client()
-        for query in ("page=0", "page=x", "per_page=7", "per_page=1000", "page=1000000"):
+        for query in ("page=0", "page=x", "per_page=7", "per_page=1000", "page=1000000", "inbox=all"):
             with self.subTest(query=query):
                 self.assertEqual(client.request("GET", "/api/v1/notifications", query=query).status, 400)
 
