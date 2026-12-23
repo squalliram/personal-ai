@@ -436,6 +436,35 @@ class PostReportTests(Case):
         self.assertEqual(second.calls, [])
         self.assertIn("follows 2", self.inbox()[0][1])
 
+    def test_live_report_measures_age_after_fetch_and_reuses_it_on_notification_retry(self):
+        self.publish()
+        started = PUBLISHED + timedelta(hours=25)
+        finished = started + timedelta(seconds=37)
+        retry = started + timedelta(minutes=15)
+        first, second = InsightsGraph({"reach": 500}), InsightsGraph({"reach": 1000})
+        current = started
+        real_fetch = post_report.fetch
+
+        def fetch(client, media_id):
+            nonlocal current
+            result = real_fetch(client, media_id)
+            current = finished
+            return result
+
+        with mock.patch.object(post_report, "datetime", wraps=datetime) as clock:
+            clock.now.side_effect = lambda _: current
+            with (
+                mock.patch.object(post_report, "fetch", side_effect=fetch),
+                mock.patch.object(post_report, "notify", return_value=None),
+            ):
+                post_report.tick(self.conn, self.env, client=first)
+            current = retry
+            post_report.tick(self.conn, self.env, client=second)
+        row = self.conn.execute("SELECT age_seconds, captured_at, reach FROM post_reports").fetchone()
+        self.assertEqual(tuple(row), (90_033, finished.isoformat(), 500))
+        self.assertEqual(second.calls, [])
+        self.assertIn("Measured at 25h 0m 33s", self.inbox()[0][1])
+
     def test_times_are_london_time(self):
         summer = datetime(2026, 7, 1, 17, 0, tzinfo=timezone.utc)
         text = post_report.summarise("Iced latte", "reel", "24h", summer, {"reach": 1}, {"posts": 0, "medians": {}})

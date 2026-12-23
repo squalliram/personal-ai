@@ -227,6 +227,35 @@ class AppPostTests(unittest.TestCase):
         with sqlite3.connect(self.root / "notifications.sqlite3") as notes:
             self.assertIn("Measured at 4h 45m 0s", notes.execute("SELECT title FROM notifications").fetchone()[0])
 
+    def test_live_watch_measures_pulse_age_after_fetch_and_reuses_it_on_notification_retry(self):
+        graph = AppGraph([reel("100", "Cold night menu, sorted!\nThree bowls.")])
+        started = POSTED + timedelta(hours=2)
+        finished = started + timedelta(seconds=17)
+        current = started
+        real_fetch = post_report.fetch
+
+        def fetch(client, media_id):
+            nonlocal current
+            result = real_fetch(client, media_id)
+            current = finished
+            return result
+
+        with (
+            patch.object(post_report, "datetime", wraps=datetime) as clock,
+            patch.object(post_report, "fetch", side_effect=fetch) as fetched,
+        ):
+            clock.now.side_effect = lambda _: current
+            with patch.object(post_report, "notify", return_value=None):
+                self.assertTrue(post_report.watch(self.conn, self.env, client=graph).endswith("pulses 0"))
+            current = started + timedelta(minutes=15)
+            graph.views = 999
+            self.assertTrue(post_report.watch(self.conn, self.env, client=graph).endswith("pulses 1"))
+            fetched.assert_called_once()
+        stored = self.conn.execute("SELECT age_seconds, captured_at, views, notified FROM post_pulses").fetchone()
+        self.assertEqual(tuple(stored), (7_217, finished.isoformat(), 120, 1))
+        with sqlite3.connect(self.root / "notifications.sqlite3") as notes:
+            self.assertIn("Measured at 2h 0m 17s", notes.execute("SELECT title FROM notifications").fetchone()[0])
+
     def test_pulses_report_each_new_reel_once_at_two_and_six_hours(self):
         graph = AppGraph([reel("100", "Cold night menu, sorted!\nThree bowls.")])
         post_report.discover(self.conn, graph, POSTED + timedelta(minutes=30))
@@ -373,7 +402,9 @@ class AppVideoRouteTests(unittest.TestCase):
             self.assertEqual(storage.take_for_app(conn, DRAFT, stamp), "ok")
             with conn:
                 conn.execute("UPDATE drafts SET review_score=69 WHERE draft_id=?", (DRAFT,))
-            self.assertEqual(storage.take_for_app(conn, DRAFT, (POSTED + timedelta(minutes=1)).isoformat()), "unchanged")
+            self.assertEqual(
+                storage.take_for_app(conn, DRAFT, (POSTED + timedelta(minutes=1)).isoformat()), "unchanged"
+            )
         self.assertEqual((self.get().status, self.get().body), (200, b"reviewed"))
 
     def test_symlinked_video_is_not_served(self):
