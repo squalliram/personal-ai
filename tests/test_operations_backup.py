@@ -29,9 +29,9 @@ class OperationsBackupTests(unittest.TestCase):
         env.pop("COMMAND_CENTRE_CAREER_DB", None)
         return {**env, "HOME": str(home), **(environ or {})}
 
-    def run_backup(self, home, checkout, environ=None):
+    def run_backup(self, home, checkout, environ=None, *, prefix=""):
         return subprocess.run(
-            ["sh", "-c", self.snippet],
+            ["sh", "-c", prefix + self.snippet],
             cwd=checkout,
             env=self.backup_env(home, environ),
             capture_output=True,
@@ -85,7 +85,7 @@ class OperationsBackupTests(unittest.TestCase):
             result = self.run_backup(home, checkout, env)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertFalse(backup.exists())
-            result = self.run_backup(home, checkout, {**env, "CAREER_DB_FOR_BACKUP": str(source)})
+            result = self.run_backup(home, checkout, {**env, "CAREER_DB_FOR_BACKUP": str(source)}, prefix="umask 022\n")
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(stat.S_IMODE(backup.stat().st_mode), 0o600)
             missing = source.with_name("missing.sqlite3")
