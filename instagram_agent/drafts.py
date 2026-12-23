@@ -220,7 +220,9 @@ REVIEW = (
 )
 
 GENERIC_OPENER = re.compile(r"^\W*co[sz]y\b", re.I)
-RECIPE_TIME = r"(\d+(?:\.\d+)?)(?:\s*[–—-]\s*(\d+(?:\.\d+)?))?[\s-]*(minutes?|mins?|hours?|hrs?)\b"
+RECIPE_NUMBER_RANGE = r"(\d+(?:\.\d+)?)(?:\s*[–—-]\s*(\d+(?:\.\d+)?))?"
+RECIPE_MINUTES = rf"{RECIPE_NUMBER_RANGE}[\s-]*(?:minutes?|mins?)\b"
+RECIPE_TIME = rf"(?:{RECIPE_NUMBER_RANGE}[\s-]*(?:hours?|hrs?)\b(?:\s*(?:and\s+)?{RECIPE_MINUTES})?|{RECIPE_MINUTES})"
 TOTAL_TIMES = (
     re.compile(rf"\b(?:total(?:\s+time)?\s*[:=]?\s*|(?:ready|done|on the table)\s+in\s+){RECIPE_TIME}", re.I),
     re.compile(rf"\b{RECIPE_TIME}\s*(?:total\b|from start to finish\b)", re.I),
@@ -236,9 +238,13 @@ COOK_TIME = re.compile(rf"\bcook\s*(?:time\s*)?:\s*{RECIPE_TIME}", re.I)
 
 
 def _minute_range(match: re.Match) -> tuple[float, float]:
-    start, end, unit = match.groups()
-    scale = 60 if unit.lower().startswith("h") else 1
-    return float(start) * scale, float(end or start) * scale
+    hours, end_hours, minutes, end_minutes, plain_minutes, end_plain_minutes = match.groups()
+    if hours is None:
+        return float(plain_minutes), float(end_plain_minutes or plain_minutes)
+    return (
+        float(hours) * 60 + float(0 if end_hours else minutes or 0),
+        float(end_hours or hours) * 60 + float(end_minutes or minutes or 0),
+    )
 
 
 def _text_review_issue(draft: dict) -> str | None:

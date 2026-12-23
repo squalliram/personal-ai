@@ -230,6 +230,18 @@ class DraftTests(unittest.TestCase):
         self.assertIn("generic Cozy/Cosy opener", feedback[1][0])
         self.assertIn("shorter than a stated step", feedback[2][0])
 
+    def test_text_review_reads_mixed_hour_and_minute_totals_and_ranges(self):
+        for caption, score in [
+            ("Ready in 1 hour 30 minutes. Bake for 75 minutes. Total: 90 min.", 99),
+            ("Ready in 1 hour and 30–45 minutes. Total: 100 min.", 99),
+            ("Ready in 1–2 hours 30 minutes. Total: 150 min.", 99),
+            ("Ready in 1 hour 30 minutes. Total: 60 min.", 0),
+        ]:
+            with self.subTest(caption=caption):
+                draft = {**drafts.normalise(raw_draft("Bean soup")), "caption": caption}
+                drafts.review(FakeAI([], [[99]]), drafts.context(self.conn, MORNING), [draft], rules="")
+                self.assertEqual(draft["review_score"], score)
+
     def test_text_review_rejects_conflicting_totals_and_too_short_combined_recipe_steps(self):
         drafts_to_review = [
             {**drafts.normalise(raw_draft("15-minute soup")), "caption": "Ready in 20 minutes."},
