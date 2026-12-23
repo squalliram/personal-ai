@@ -20,7 +20,7 @@ class ContentPlanTests(unittest.TestCase):
         self.addCleanup(self.conn.close)
 
     def test_week_has_stable_london_slots_and_never_repeats_adjacent_pillars(self):
-        with patch.object(content_plan.learnings, "growth_hours", side_effect=[[], [17], []]):
+        with patch.object(content_plan.learnings, "growth_hours", side_effect=[[], [10, 14, 17], []]):
             for n in range(3):
                 day = MONDAY + timedelta(weeks=n)
                 content_plan.ensure_week(self.conn, day)
@@ -29,7 +29,7 @@ class ContentPlanTests(unittest.TestCase):
         timings = [datetime.fromisoformat(e["slot"]) for e in entries]
         pillars = [e["pillar"] for e in entries]
         self.assertEqual([t.weekday() for t in timings], [0, 2, 4] * 3)
-        self.assertEqual([t.hour for t in timings], [16] * 3 + [17] * 3 + [16] * 3)
+        self.assertEqual([t.hour for t in timings], [18] * 3 + [14] * 3 + [18] * 3)
         self.assertNotEqual(timings[0].utcoffset(), timings[3].utcoffset())
         self.assertTrue(all(a != b for a, b in zip(pillars, pillars[1:], strict=False)))
         self.assertEqual(len(set(pillars[1::3])), 1)
@@ -51,6 +51,7 @@ class ContentPlanTests(unittest.TestCase):
                     "caption": "",
                     "hashtags": [],
                     "kind": "reel",
+                    "review_score": 80,
                     "reel": reel,
                 },
                 entry["slot"][:10],
@@ -96,6 +97,25 @@ class ContentPlanTests(unittest.TestCase):
             self.conn.execute("UPDATE drafts SET status='published' WHERE draft_id='dish'")
         self.assertEqual(content_plan.rows(self.conn, MONDAY, True)[0]["status"], "Posted")
 
+    def test_an_approved_manual_handoff_is_not_scheduled_in_the_calendar(self):
+        content_plan.ensure_week(self.conn, MONDAY)
+        entry = content_plan.slot_today(self.conn, MONDAY)
+        self.add_draft(entry, "dish", "Soup", reviewed=True)
+        self.assertTrue(storage.decide_draft(self.conn, "dish", "approved", MONDAY.isoformat()))
+        self.assertEqual(content_plan.rows(self.conn, MONDAY, True)[0]["status"], "Scheduled")
+        self.assertEqual(storage.take_for_app(self.conn, "dish", MONDAY.isoformat()), "ok")
+        self.assertEqual(content_plan.rows(self.conn, MONDAY, True)[0]["status"], "Approved")
+
+    def test_a_legacy_approval_below_the_floor_is_not_scheduled_in_the_calendar(self):
+        content_plan.ensure_week(self.conn, MONDAY)
+        self.add_draft(content_plan.slot_today(self.conn, MONDAY), "dish", "Soup", reviewed=True)
+        with self.conn:
+            self.conn.execute("UPDATE drafts SET status='approved', review_score=69 WHERE draft_id='dish'")
+        for auto_publish in (True, False):
+            row = content_plan.rows(self.conn, MONDAY, auto_publish)[0]
+            self.assertEqual(row["status"], "Blocked by text review")
+            self.assertFalse(row["needs_approval"])
+
     def test_draft_ready_notification_does_not_promise_posting_a_held_passing_reel(self):
         content_plan.ensure_week(self.conn, MONDAY)
         self.add_draft(content_plan.slot_today(self.conn, MONDAY), "dish", "Soup")
@@ -129,6 +149,9 @@ class ContentPlanTests(unittest.TestCase):
         entry = content_plan.rows(self.conn, MONDAY, True)[0]
         self.assertEqual((entry["status"], entry["next_status"]), ("Scripted", "Filmed"))
         self.assertTrue(entry["needs_approval"])
+        with self.conn:
+            self.conn.execute("UPDATE drafts SET review_score=69 WHERE draft_id='rendered'")
+        self.assertFalse(content_plan.rows(self.conn, MONDAY, True)[0]["needs_approval"])
         self.assertEqual(content_plan.advance(self.conn, slot["id"], "Scripted"), "Filmed")
         self.assertEqual(content_plan.advance(self.conn, slot["id"], "Filmed"), "Edited")
 

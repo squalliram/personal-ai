@@ -6,7 +6,7 @@ from datetime import date, datetime, time, timedelta
 
 from notifications import command_centre_link, notify
 
-from . import learnings
+from . import learnings, storage
 from .analysis import LONDON
 from .pillar_config import PILLARS, POSTING_DAYS, RESERVE
 
@@ -41,7 +41,7 @@ def ensure_week(conn, now: datetime) -> None:
     if recent and others[offset] == recent[0]:
         offset = (offset + 1) % len(others)
     selected = (others[offset], anchor, others[(offset + 1) % len(others)])
-    hour = next((h for h in learnings.growth_hours(conn, now) if h >= 12), 16)
+    hour = next((h for h in learnings.growth_hours(conn, now) if h >= 12), storage.PEAK_DEFAULT)
     with conn:
         for pillar, day in zip(selected, POSTING_DAYS, strict=True):
             slot = datetime.combine(first + timedelta(days=day), time(hour), LONDON)
@@ -102,7 +102,7 @@ def alternate(reel: str | None) -> bool:
 
 
 def rows(conn, now, auto_publish=False):
-    from .publish import held, rendered, will_post
+    from .publish import held, manual, rendered, will_post
 
     if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='content_plan'").fetchone():
         return []
@@ -125,12 +125,19 @@ def rows(conn, now, auto_publish=False):
 
         if draft_status == "published":
             status = "Posted"
+        elif draft_status == "approved" and draft["kind"] == "reel" and not storage.text_review_passed(score):
+            status = "Blocked by text review"
         elif draft_status == "approved":
-            status = "Scheduled" if auto_publish and entry["scheduled_for"] and rendered(draft) else "Approved"
+            status = (
+                "Scheduled"
+                if auto_publish and entry["scheduled_for"] and rendered(draft) and not manual(draft)
+                else "Approved"
+            )
         entry.update(
             status=status,
             alternate=metadata.get("pillar_match") is False,
             needs_approval=draft_status == "pending"
+            and storage.text_review_passed(score)
             and (status == "Edited" or metadata.get("render") == "done")
             and rendered(draft)
             and not (auto_publish and will_post(draft_status, score, held(draft))),

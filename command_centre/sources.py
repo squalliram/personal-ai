@@ -794,6 +794,7 @@ def instagram_drafts(settings: Settings, limit: int = 30, now: datetime | None =
                 "hashtags": (row["hashtags"] or "").split(),
                 "posts_at": _posts_at(row),
                 "kind": draft_kind,
+                "text_review_passed": instagram_storage.text_review_passed(row["review_score"]),
                 "reel": _reel(reel, now) if draft_kind == "reel" else None,
                 "will_post": not instagram_publish.manual(row)
                 and instagram_publish.will_post(row["status"], row["review_score"], instagram_publish.held(row))
@@ -836,6 +837,7 @@ def _reel(reel, now: datetime) -> dict:
         "source": "photos" if reel.get("source") == "photos" else "clip",
         "render": reel.get("render") if reel.get("render") in ("pending", "done", "failed") else None,
         "render_error": str(reel.get("render_error", "")) or None,
+        "has_audio": reel.get("has_audio") if type(reel.get("has_audio")) is bool else None,
         "hold": reel.get("hold") is True,
         "hold_version": reel["hold_version"] if type(reel.get("hold_version")) is int else 0,
         "image_review": reel.get("image_review") if isinstance(reel.get("image_review"), dict) else None,
@@ -864,7 +866,7 @@ def _fresh_sound(sound, now: datetime) -> bool:
 def _clips(conn) -> tuple[list[dict], dict[str, str]]:
     """Clips waiting to become reels, oldest (next) first, and the owner's note for each drafted one."""
     try:
-        rows = conn.execute("SELECT clip_id,created_at,note,status,facts,draft_id FROM clips").fetchall()
+        rows = conn.execute("SELECT * FROM clips").fetchall()
     except sqlite3.OperationalError:
         return [], {}  # the daily run hasn't added the table yet
     waiting = []
@@ -882,9 +884,10 @@ def _clips(conn) -> tuple[list[dict], dict[str, str]]:
                 "created_at": row["created_at"],
                 "note": row["note"],
                 "seconds": seconds if isinstance(seconds, (int, float)) else None,
+                **_owner_media_review_error(row),
             }
         )
-    waiting.sort(key=lambda c: (c["created_at"], c["clip_id"]))
+    waiting.sort(key=lambda c: (bool(c.get("review_error")), c["created_at"], c["clip_id"]))
     return waiting, {row["draft_id"]: row["note"] for row in rows if row["draft_id"]}
 
 
@@ -899,13 +902,18 @@ def _uploads(conn) -> tuple[list[dict], dict[str, str]]:
             {
                 **{k: row[k] for k in ("upload_id", "created_at", "note", "photos")},
                 "reel": bool(row["reel"]) if "reel" in row.keys() else False,
+                **_owner_media_review_error(row),
             }
             for row in rows
             if row["status"] == "waiting"
         ),
-        key=lambda u: (u["created_at"], u["upload_id"]),
+        key=lambda u: (bool(u.get("review_error")), u["created_at"], u["upload_id"]),
     )
     return waiting, {row["draft_id"]: row["note"] for row in rows if row["draft_id"]}
+
+
+def _owner_media_review_error(row) -> dict:
+    return {"review_error": row["review_error"]} if "review_error" in row.keys() and row["review_error"] else {}
 
 
 def instagram_health(snapshot: dict, now: datetime) -> dict:

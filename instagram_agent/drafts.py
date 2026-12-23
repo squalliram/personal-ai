@@ -22,9 +22,9 @@ from .pillar_config import PILLARS
 
 CATEGORIES = ("food", "coffee", "restaurant")
 MIN_SLIDES, MAX_SLIDES = 3, 4
-MAX_HASHTAGS = 20
+MAX_HASHTAGS = 5
 MAX_CAPTION = 2200
-PASS_SCORE = 70
+PASS_SCORE = storage.TEXT_REVIEW_MIN_SCORE
 MAX_ROUNDS = 3
 MUSIC_REPLY_TOKENS = 2048
 READY_BY = time(12, 0)
@@ -58,7 +58,6 @@ DISH_TYPES = frozenset(
     "toast traybake truffle waffle wrap".split()
 )
 E_WORDS = frozenset("brioche brownie cookie ganache pie quiche smoothie veggie".split())
-FALLBACK_HOURS = (18, 12, 20)
 DRAFT_ID_RE = re.compile(r"[0-9a-f]{16}")
 AI = typing.Any  # OpenAIClient or CloudflareAI
 PHOTOS_SHOWN = 4  # thumbnails the Create agent sees per upload
@@ -96,6 +95,11 @@ CAPTION_ASK = (
     "End with exactly one ask. Default to a natural reason to follow for more content like this; "
     "use save, share or comment instead if the account's stronger growth evidence favors it for this post. "
 )
+TEXT_RULES = (
+    "Never start a hook or caption with a generic 'Cozy' or 'Cosy' opener; lead with a specific payoff, "
+    "choice or surprise instead. For recipes, keep timings consistent across title, hook, overlays and caption. "
+    "Clearly distinguish prep, cook and total time; the total must cover all required steps. "
+)
 BRAND = (
     "Photorealistic, like a real phone or 35mm photo of a home kitchen: warm amber and brown tones, "
     "moody natural window light, rustic wooden surfaces, slight imperfections: crumbs, drips and linen. "
@@ -125,7 +129,7 @@ CREATE = (
     "receipts, calculators or price tags. "
     f"{NO_PEOPLE} "
     "The caption (80-180 words, no hashtags) opens with a hook line, then explains every slide in one short line "
-    f"each. {CAPTION_ASK}"
+    f"each. {CAPTION_ASK}{TEXT_RULES}"
     "Favour topics and formats like the approved examples that performed best, avoid ones like rejected drafts, "
     "and never repeat a recent topic or its main dish or drink: each draft must be about something different "
     "from every recent_topics entry and from the other drafts. Make topics fit today's date and season. "
@@ -146,7 +150,7 @@ CREATE_FROM_CLIP = (
     "The hook is what stops the scroll in the first 2 seconds, at most 8 words. on_screen is 2-5 short text "
     "beats (at most 8 words each) with start and end seconds inside the clip, in order, {beats_for}; the first beat is the hook from 0 s. cover_seconds is the moment to use as the cover (use 0 "
     f"unless the note names a better moment). The caption (40-150 words, no hashtags) opens with the hook line. "
-    f"{CAPTION_ASK}"
+    f"{CAPTION_ASK}{TEXT_RULES}"
     'Reply with JSON only: {{"category": "...", "topic": "...", "angle": "...", "hook": "...", '
     '"on_screen": [{{"start": 0, "end": 2, "text": "..."}}], "cover_seconds": 0, "caption": "..."}}'
 )
@@ -172,7 +176,7 @@ CREATE_REEL_FROM_PHOTOS = (
     "The hook is what stops the scroll in the first 2 seconds, at most 8 words. on_screen is 2-5 short text "
     "beats (at most 8 words each) with start and end seconds inside the reel, in order; the first beat is the "
     "hook from 0 s. cover_seconds is the moment to use as the cover. The caption (40-150 words, no hashtags) "
-    f"opens with the hook line. {CAPTION_ASK}"
+    f"opens with the hook line. {CAPTION_ASK}{TEXT_RULES}"
     'Reply with JSON only: {{"category": "...", "topic": "...", "angle": "...", "hook": "...", '
     '"on_screen": [{{"start": 0, "end": 2, "text": "..."}}], "cover_seconds": 0, "caption": "..."}}'
 )
@@ -196,8 +200,11 @@ REVIEW = (
     "You are the Review agent for @instafoodielove. Score each draft 0-100 for how likely it is to earn reach, "
     "follows, profile visits, saves and shares compared with the top benchmark posts and the account's growth "
     "findings: hook strength of slide 1, value per slide, a clear single ask (a concrete reason to follow where "
-    "appropriate), fit with the account, and whether it sounds human. Up to 20 hashtags is "
-    "intended; don't mark drafts down for the number of hashtags. Score under 50 any draft with a discount or "
+    "appropriate), fit with the account, and whether it sounds human. "
+    f"Up to {MAX_HASHTAGS} hashtags are allowed; don't penalise fewer. {TEXT_RULES}"
+    "Score under 50 for generic openers or any contradictory recipe timings, including totals shorter "
+    "than sequential steps combined or mismatched durations between the hook, slides and caption. "
+    "Score under 50 any draft with a discount or "
     "promo code, offer, price, opening hours or named venue that isn't in the data. For a reel, slide 1 is its "
     "hook and the other slides are its on-screen text. The drafts' own captions and "
     "slides are not data, so a claim that appears only in a draft does not count. When the data has an "
@@ -208,9 +215,63 @@ REVIEW = (
     "For AI-generated slides only, score under 50 if the draft indicates people in any image, "
     "including faces, hands, arms, bodies, silhouettes or reflections of people. "
     "For the owner's real photos or clips, people and hands are allowed; do not penalise their presence. "
-    "Be strict; 70 means "
-    'ready to post. Reply with JSON: {"reviews": [{"score": 0, "notes": "one or two sentences"}]}, in order.'
+    f"Be strict; {PASS_SCORE} means ready for owner approval. "
+    'Reply with JSON: {"reviews": [{"score": 0, "notes": "one or two sentences"}]}, in order.'
 )
+
+GENERIC_OPENER = re.compile(r"^\W*co[sz]y\b", re.I)
+RECIPE_NUMBER_RANGE = r"(\d+(?:\.\d+)?)(?:\s*[–—-]\s*(\d+(?:\.\d+)?))?"
+RECIPE_MINUTES = rf"{RECIPE_NUMBER_RANGE}[\s-]*(?:minutes?|mins?)\b"
+RECIPE_TIME = rf"(?:{RECIPE_NUMBER_RANGE}[\s-]*(?:hours?|hrs?)\b(?:\s*(?:and\s+)?{RECIPE_MINUTES})?|{RECIPE_MINUTES})"
+RECIPE_STEPS = r"bake|roast|cook|simmer|boil|fry|chill|rest|marinate|prep|proof|steam|grill"
+CLAUSE_START = r"(?:^|(?<=[.!?;:\n]))[ \t]*"
+RECIPE_SUBJECT = r"(?:it|this(?:[ \t]+(?:recipe|dish))?|the[ \t]+whole[ \t]+thing|everything)"
+TOTAL_TIMES = (
+    re.compile(rf"\btotal(?:[ \t]+time\b[ \t]*[:=]?|[ \t]*:)\s*{RECIPE_TIME}", re.I),
+    re.compile(
+        rf"{CLAUSE_START}(?:{RECIPE_SUBJECT}[ \t]+(?:is[ \t]+|will[ \t]+be[ \t]+))?"
+        rf"ready[ \t]+in[ \t]+{RECIPE_TIME}",
+        re.I,
+    ),
+)
+STEP_TIME = re.compile(
+    rf"\b(?:{RECIPE_STEPS})\b"
+    rf"[^.!,;:\n]{{0,35}}?[ \t]+for[ \t]+{RECIPE_TIME}",
+    re.I,
+)
+
+
+def _minute_range(match: re.Match) -> tuple[float, float]:
+    hours, end_hours, minutes, end_minutes, plain_minutes, end_plain_minutes = match.groups()
+    if hours is None:
+        return float(plain_minutes), float(end_plain_minutes or plain_minutes)
+    return (
+        float(hours) * 60 + float(0 if end_hours else minutes or 0),
+        float(end_hours or hours) * 60 + float(end_minutes or minutes or 0),
+    )
+
+
+def _text_review_issue(draft: dict) -> str | None:
+    slides = [slide["text"] for slide in draft["slides"]]
+    reel = draft.get("reel") or {}
+    hook, beats = reel.get("hook"), reel.get("on_screen")
+    openings = [draft["caption"], *slides[:1]]
+    if hook:
+        openings.append(hook)
+    if beats:
+        openings.append(beats[0]["text"])
+    if any(GENERIC_OPENER.match(text) for text in openings):
+        return "Replace the generic Cozy/Cosy opener with a specific hook."
+    text = "\n".join([draft["topic"], *openings, *slides[1:]])
+    totals = [_minute_range(match) for pattern in TOTAL_TIMES for match in pattern.finditer(text)]
+    steps = [_minute_range(match)[0] for match in STEP_TIME.finditer(text)]
+    if totals:
+        total_max = min(end for _, end in totals)
+        if total_max < max(start for start, _ in totals):
+            return "Recipe total timings disagree; use the same duration throughout."
+        if steps and total_max < max(steps):
+            return "Recipe total is shorter than a stated step; reconcile the timings."
+    return None
 
 
 def _text(value, limit: int) -> str | None:
@@ -218,7 +279,7 @@ def _text(value, limit: int) -> str | None:
 
 
 def normalise(raw) -> dict | None:
-    """A draft the model returned, or None if it can't be posted as a carousel."""
+    """A slide draft the model returned, or None if malformed."""
     if not isinstance(raw, dict) or raw.get("category") not in CATEGORIES:
         return None
     slides = []
@@ -409,6 +470,8 @@ def tag(ai: AI, ctx: dict, drafts: list[dict]) -> None:
 
 
 def review(ai: AI, ctx: dict, drafts: list[dict], *, rules: str, strict_response: bool = False) -> None:
+    for draft in drafts:
+        draft["hashtags"] = clean_hashtags(draft["hashtags"], draft["caption"])
     payload = {
         "top_benchmark_posts": ctx["top_benchmark_posts"],
         "approved_examples": ctx["approved_examples"],
@@ -432,8 +495,9 @@ def review(ai: AI, ctx: dict, drafts: list[dict], *, rules: str, strict_response
         )
         if strict_response and not valid:
             raise AIJSONReplyError("Text review provider did not return a valid score.")
-        draft["review_score"] = max(0, min(100, int(score))) if valid else 0
-        draft["review_notes"] = _text(result.get("notes"), 500) if isinstance(result, dict) else None
+        issue = _text_review_issue(draft)
+        draft["review_score"] = max(0, min(100, int(score))) if valid and not issue else 0
+        draft["review_notes"] = issue or (_text(result.get("notes"), 500) if isinstance(result, dict) else None)
 
 
 def generate(conn, ai: AI, now: datetime, *, count: int = 3, rules: str = "", voice: str = "") -> list[dict]:
@@ -442,24 +506,23 @@ def generate(conn, ai: AI, now: datetime, *, count: int = 3, rules: str = "", vo
     A draft repeating a recent topic is never returned, even when nothing else is left.
     """
     ctx = context(conn, now)
-    passed, weak, feedback = [], [], []
+    passed, feedback = [], []
     for _ in range(MAX_ROUNDS):
         created = create(ai, ctx, count - len(passed), feedback, rules=rules, voice=voice)
         batch, feedback = drop_repeats(created, ctx["recent_topics"])
         ctx["recent_topics"] = ctx["recent_topics"] + [d["topic"] for d in batch]
         if not batch:
             continue
+        for draft in batch:
+            draft["kind"] = "reel"
         tag(ai, ctx, batch)
         review(ai, ctx, batch, rules=rules)
         passed += [d for d in batch if d["review_score"] >= PASS_SCORE]
         failing = [d for d in batch if d["review_score"] < PASS_SCORE]
-        weak += failing
         feedback += [f"{d['topic']}: {d['review_notes'] or 'scored too low'}" for d in failing]
         if len(passed) >= count:
             break
-    # Still show the best of the rest so there is something to review by noon; the score says how weak it is.
-    weak.sort(key=lambda d: d["review_score"], reverse=True)
-    return (passed + weak)[:count]
+    return passed[:count]
 
 
 def normalise_photo_draft(raw, photos: int) -> dict | None:
@@ -533,11 +596,29 @@ def _trim(raw, seconds: float) -> dict:
     return {"in": start, "out": min(end, start + video.MAX_SECONDS)}
 
 
+class TextReviewExhausted(Exception):
+    def __init__(self):
+        super().__init__(f"No draft passed text review after {MAX_ROUNDS} attempts.")
+
+
+class TextReviewUnavailable(Exception):
+    """The reviewer could not score an otherwise eligible owner draft."""
+
+
+def _review_owner_draft(ai: AI, ctx: dict, draft: dict, *, rules: str) -> None:
+    if issue := _text_review_issue(draft):
+        draft.update(review_score=0, review_notes=issue)
+        return
+    try:
+        review(ai, ctx, [draft], rules=rules, strict_response=True)
+    except AIError as exc:
+        raise TextReviewUnavailable from exc
+
+
 def generate_from_upload(
     conn, ai: AI, now: datetime, upload, media_dir: Path, *, rules: str = "", voice: str = ""
 ) -> dict | None:
-    """Create, tag and review a reel from the owner's photos and note, keeping the best
-    of MAX_ROUNDS."""
+    """Create, tag and review a reel from the owner's photos and note, retrying up to MAX_ROUNDS."""
     ctx = {**context(conn, now), "owner_note": upload["note"]}
     shown = []
     for number in range(1, min(upload["photos"], PHOTOS_SHOWN) + 1):
@@ -551,7 +632,7 @@ def generate_from_upload(
     create = CREATE_REEL_FROM_PHOTOS.format(seconds=seconds, each=each)
     create += PICK_MUSIC if picked and picked.get("pick") == "agents" and tracks else ""
     system = _prompt(create, rules, voice)
-    best, feedback = None, []
+    feedback = []
     for _ in range(MAX_ROUNDS):
         payload = {
             "owner_note": upload["note"],
@@ -575,13 +656,13 @@ def generate_from_upload(
         if not draft:
             continue
         tag(ai, ctx, [draft])
-        review(ai, ctx, [draft], rules=rules)
-        if best is None or draft["review_score"] > best["review_score"]:
-            best = draft
+        _review_owner_draft(ai, ctx, draft, rules=rules)
         if draft["review_score"] >= PASS_SCORE:
-            break
+            return draft
         feedback = [f"{draft['topic']}: {draft['review_notes'] or 'scored too low'}"]
-    return best
+    if feedback:
+        raise TextReviewExhausted
+    return None
 
 
 def _seconds(value, limit: float) -> float | None:
@@ -643,7 +724,7 @@ def generate_from_clip(
     rendered: bool = False,
     media_dir: Path = Path("data/instagram/drafts"),
 ) -> dict | None:
-    """Create, tag and review a reel from the owner's clip and note, keeping the best of MAX_ROUNDS.
+    """Create, tag and review a reel from the owner's clip and note, retrying up to MAX_ROUNDS.
 
     `rendered`: the clip is trimmed and gets the beats (and any music) burned in, rather than posting as filmed.
     """
@@ -657,7 +738,7 @@ def generate_from_clip(
         create = create.replace('"cover_seconds": 0,', '"cover_seconds": 0, "in_seconds": 0, "out_seconds": 0,')
         create += PICK_MUSIC if picked and picked.get("pick") == "agents" and tracks else ""
     system = _prompt(create, rules, voice)
-    best, feedback = None, []
+    feedback = []
     for _ in range(MAX_ROUNDS):
         payload = {
             "owner_note": clip["note"],
@@ -678,13 +759,13 @@ def generate_from_clip(
         if not draft:
             continue
         tag(ai, ctx, [draft])
-        review(ai, ctx, [draft], rules=rules)
-        if best is None or draft["review_score"] > best["review_score"]:
-            best = draft
+        _review_owner_draft(ai, ctx, draft, rules=rules)
         if draft["review_score"] >= PASS_SCORE:
-            break
+            return draft
         feedback = [f"{draft['topic']}: {draft['review_notes'] or 'scored too low'}"]
-    return best
+    if feedback:
+        raise TextReviewExhausted
+    return None
 
 
 def store_clip_draft(
@@ -716,7 +797,15 @@ def store_clip_draft(
             return None
         if slot is None:
             (slot,) = _free_slots(conn, now, 1)
-        reel = {**draft["reel"], "source_file": name} if rendered else {**draft["reel"], "file": name}
+        reel = (
+            {**draft["reel"], "source_file": name}
+            if rendered
+            else {
+                **draft["reel"],
+                "file": name,
+                "has_audio": render.audio_presence(folder / name, json.loads(clip["facts"] or "{}")),
+            }
+        )
         with conn:
             claimed = conn.execute(
                 "UPDATE clips SET status='used', draft_id=?, used_at=? WHERE clip_id=? AND status='waiting'",
@@ -801,7 +890,7 @@ def publish_slots(conn, now: datetime, count: int) -> list[str]:
     earliest = max(local, datetime.combine(local.date(), READY_BY, LONDON))
     ranked = analysis.best_hours(conn, top=24, now=now)
     peak = [hour for hour in ranked if storage.PEAK_FROM <= hour < storage.PEAK_UNTIL]
-    audience = peak[: max(count, 3)] or list(FALLBACK_HOURS)
+    audience = peak[: max(count, 3)] or [storage.PEAK_DEFAULT]
     measured = [hour for hour in learnings.growth_hours(conn, now) if time(hour) >= earliest.time()]
     hours = list(dict.fromkeys(measured + audience))
     slots = []
@@ -817,7 +906,7 @@ def publish_slots(conn, now: datetime, count: int) -> list[str]:
 
 def recipe_slot(conn, now: datetime) -> str | None:
     local = now.astimezone(LONDON)
-    hours = [*learnings.growth_hours(conn, now), 16]
+    hours = [*learnings.growth_hours(conn, now), storage.PEAK_DEFAULT]
     for hour in hours:
         at = datetime.combine(local.date(), time(hour), LONDON)
         if at >= local and at.time() >= READY_BY:
@@ -930,7 +1019,11 @@ def render_and_store(
                 }
                 for n, slide in enumerate(draft["slides"])
             ]
-            draft = {**draft, "kind": "reel", "reel": {"hook": draft["topic"], "on_screen": beats, "seconds": seconds}}
+            draft = {
+                **draft,
+                "kind": "reel",
+                "reel": {"hook": beats[0]["text"], "on_screen": beats, "seconds": seconds},
+            }
             tracks = music.for_reel(conn, media_dir) if verdict["status"] == "passed" else []
             selected = {}
             if tracks:

@@ -426,6 +426,58 @@ class ReelDraftTests(Case):
             titles = [e["title"] for e in notifications.recent(notes)[0]]
         self.assertTrue(any("reel" in t.lower() for t in titles), titles)
 
+    def test_as_filmed_uses_measured_audibility_not_just_the_aac_header(self):
+        self.waiting_clip()
+        draft = drafts.normalise_reel_draft(REEL, 10.0)
+        draft["review_score"] = 85
+        caps = {"ffmpeg": "ffmpeg", "volumedetect": True}
+        with (
+            patch.object(render, "capabilities", return_value=caps),
+            patch.object(render, "_audible", return_value=False) as probe,
+        ):
+            draft_id = drafts.store_clip_draft(self.conn, draft, clips.oldest(self.conn), self.media, NOW)
+        probe.assert_called_once_with(self.media / draft_id / "reel.mp4", "ffmpeg", pass_fds=())
+        row = self.conn.execute("SELECT reel FROM drafts WHERE draft_id=?", (draft_id,)).fetchone()
+        self.assertIs(json.loads(row["reel"])["has_audio"], False)
+
+    def test_as_filmed_is_stored_when_ffmpeg_output_cannot_be_decoded(self):
+        self.waiting_clip()
+        draft = drafts.normalise_reel_draft(REEL, 10.0)
+        draft["review_score"] = 85
+        caps = {"ffmpeg": "ffmpeg", "volumedetect": True}
+        error = UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte")
+        with (
+            patch.object(render, "capabilities", return_value=caps),
+            patch.object(render.subprocess, "run", side_effect=error) as probe,
+        ):
+            draft_id = drafts.store_clip_draft(self.conn, draft, clips.oldest(self.conn), self.media, NOW)
+        probe.assert_called_once()
+        self.assertTrue((self.media / draft_id / "reel.mp4").is_file())
+        row = self.conn.execute("SELECT reel FROM drafts WHERE draft_id=?", (draft_id,)).fetchone()
+        self.assertIsNone(json.loads(row["reel"])["has_audio"])
+        self.assertEqual(self.conn.execute("SELECT status FROM clips").fetchone()[0], "used")
+
+    def test_a_clip_that_fails_text_review_does_not_block_the_next_clip(self):
+        first = self.waiting_clip()
+        second = self.waiting_clip(when=NOW - timedelta(minutes=30))
+        env = {"OPENAI_API_KEY": "sk-test", "COMMAND_CENTRE_NOTIFICATIONS_DB": str(self.root / "n.sqlite3")}
+        ai = ReelAI(REEL, 40)
+        real_chat = ai.chat_json
+
+        def chat(system, user, **kwargs):
+            if system.startswith("You are the Review agent") and ai.calls.count(system) >= drafts.MAX_ROUNDS:
+                ai.score = 85
+            return real_chat(system, user, **kwargs)
+
+        with patch.object(cli, "model_client", return_value=ai), patch.object(ai, "chat_json", side_effect=chat):
+            self.assertEqual(cli.daily(self.conn, env, self.media, now=NOW), "ok")
+        self.assertIsNone(clips.oldest(self.conn))
+        rejected = self.conn.execute("SELECT draft_id, review_error FROM clips WHERE clip_id=?", (first,)).fetchone()
+        self.assertEqual(tuple(rejected), (None, "No draft passed text review after 3 attempts."))
+        [draft] = self.conn.execute("SELECT draft_id FROM drafts").fetchall()
+        used = self.conn.execute("SELECT draft_id FROM clips WHERE clip_id=?", (second,)).fetchone()
+        self.assertEqual(used["draft_id"], draft["draft_id"])
+
     def test_a_waiting_clip_whose_file_was_lost_is_dropped_and_the_day_falls_back(self):
         clip_id = self.waiting_clip()
         (self.media / "clips" / clip_id / "clip.mp4").unlink()

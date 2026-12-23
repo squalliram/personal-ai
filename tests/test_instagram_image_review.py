@@ -143,9 +143,8 @@ class CreationTests(unittest.TestCase):
         self.ai = FakeAI([], [])
 
     def create(self, vision):
-        return drafts.render_and_store(
-            self.conn, self.ai, [drafts.normalise(raw_draft("Soup", slides=3))], self.media, MORNING, reviewer=vision
-        )
+        draft = {**drafts.normalise(raw_draft("Soup", slides=3)), "review_score": 80}
+        return drafts.render_and_store(self.conn, self.ai, [draft], self.media, MORNING, reviewer=vision)
 
     def row(self):
         return self.conn.execute("SELECT * FROM drafts").fetchone()
@@ -365,7 +364,7 @@ class ApprovalTests(PublishCase):
             )
             self.assertEqual(graph.posts, [])
 
-    def test_late_or_unscheduled_approval_publishes_at_next_tick(self):
+    def test_late_approval_publishes_at_next_tick_but_unscheduled_uses_default_slot(self):
         draft_id = self.add(approved=False)
         late = DUE + timedelta(days=2)
         self.assertTrue(storage.decide_draft(self.conn, draft_id, "approved", late.isoformat()))
@@ -374,7 +373,9 @@ class ApprovalTests(PublishCase):
         self.assertEqual(self.tick(FakeGraph(), late + timedelta(minutes=1)), "published 1, failed 0")
         draft_id = self.add("b" * 16, approved=False, slot=None)
         self.assertTrue(storage.decide_draft(self.conn, draft_id, "approved", late.isoformat()))
-        self.assertEqual(len(publish.due(self.conn, late)), 1)
+        self.assertEqual(publish.due(self.conn, late), [])
+        slot = (late + timedelta(days=1)).replace(minute=0)
+        self.assertEqual([row["draft_id"] for row in publish.due(self.conn, slot)], [draft_id])
 
     def test_holds_default_true_for_all_new_reel_sources(self):
         for source in ("ai", "photos", "clip"):

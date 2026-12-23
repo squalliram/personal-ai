@@ -49,6 +49,9 @@ class TrendingAudioTests(unittest.TestCase):
         self.assertTrue(entries)
         raw = json.loads(trending_audio.FILE.read_text())
         self.assertEqual(len(entries), len(raw))
+        refreshed_on = datetime(2026, 12, 23, tzinfo=timezone.utc)
+        for entry in entries:
+            self.assertIsNotNone(trending_audio.pick(entry["fits"][0], refreshed_on, [entry]))
         with tempfile.TemporaryDirectory() as tmp:
             bad = Path(tmp) / "t.json"
             bad.write_text(json.dumps([{**SOUNDS[0], "source": "http://x"}, {**SOUNDS[0], "seen_on": "soon"}, "x"]))
@@ -57,16 +60,17 @@ class TrendingAudioTests(unittest.TestCase):
 
 class ApprovedSlotTests(unittest.TestCase):
     def test_late_approvals_wait_for_the_next_uk_peak(self):
-        self.assertEqual(storage.approved_slot(None, "2026-12-11T14:00:00+00:00"), "2026-12-11T14:00:00+00:00")
-        self.assertEqual(storage.approved_slot(None, "2026-12-11T00:30:00+00:00"), "2026-12-11T16:00+00:00")
+        self.assertEqual(storage.approved_slot(None, "2026-12-11T14:00:00+00:00"), "2026-12-11T18:00+00:00")
+        self.assertEqual(storage.approved_slot(None, "2026-12-11T00:30:00+00:00"), "2026-12-11T18:00+00:00")
         late = storage.approved_slot("2026-12-10T19:00+00:00", "2026-12-10T22:30:00+00:00")
         self.assertEqual(late, "2026-12-11T19:00+00:00")  # the slot's own peak hour, the next day
-        self.assertEqual(storage.approved_slot(None, "2026-12-11T11:15:00+00:00"), "2026-12-11T16:00+00:00")
-        self.assertEqual(storage.approved_slot(None, "2026-12-11T20:45:00+00:00"), "2026-12-12T16:00+00:00")
+        self.assertEqual(storage.approved_slot(None, "2026-12-11T11:15:00+00:00"), "2026-12-11T18:00+00:00")
+        self.assertEqual(storage.approved_slot(None, "2026-12-11T20:45:00+00:00"), "2026-12-12T18:00+00:00")
         made = "2026-12-11T19:45:00+00:00"  # the veto hour runs to 20:45, too close to the 21:00 close
-        self.assertEqual(storage.approved_slot(None, "2026-12-11T20:00:00+00:00", made), "2026-12-12T16:00+00:00")
+        self.assertEqual(storage.approved_slot(None, "2026-12-11T20:00:00+00:00", made), "2026-12-12T18:00+00:00")
         early = "2026-12-11T14:30:00+00:00"
-        self.assertEqual(storage.approved_slot(None, "2026-12-11T15:00:00+00:00", early), "2026-12-11T15:00:00+00:00")
+        self.assertEqual(storage.approved_slot(None, "2026-12-11T15:00:00+00:00", early), "2026-12-11T18:00+00:00")
+        self.assertEqual(storage.approved_slot(None, "2026-03-28T21:00:00+00:00"), "2026-03-29T18:00+01:00")
         self.assertEqual(storage.approved_slot(None, "t1"), "t1")
 
 
@@ -219,6 +223,38 @@ class AppPostTests(unittest.TestCase):
         )
         rows = self.conn.execute("SELECT checkpoint, views, notified FROM post_pulses").fetchall()
         self.assertEqual([tuple(r) for r in rows], [("2h", 120, 1)])
+        self.assertEqual(self.conn.execute("SELECT age_seconds FROM post_pulses").fetchone()[0], 17_100)
+        with sqlite3.connect(self.root / "notifications.sqlite3") as notes:
+            self.assertIn("Measured at 4h 45m 0s", notes.execute("SELECT title FROM notifications").fetchone()[0])
+
+    def test_live_watch_measures_pulse_age_after_fetch_and_reuses_it_on_notification_retry(self):
+        graph = AppGraph([reel("100", "Cold night menu, sorted!\nThree bowls.")])
+        started = POSTED + timedelta(hours=2)
+        finished = started + timedelta(seconds=17)
+        current = started
+        real_fetch = post_report.fetch
+
+        def fetch(client, media_id):
+            nonlocal current
+            result = real_fetch(client, media_id)
+            current = finished
+            return result
+
+        with (
+            patch.object(post_report, "datetime", wraps=datetime) as clock,
+            patch.object(post_report, "fetch", side_effect=fetch) as fetched,
+        ):
+            clock.now.side_effect = lambda _: current
+            with patch.object(post_report, "notify", return_value=None):
+                self.assertTrue(post_report.watch(self.conn, self.env, client=graph).endswith("pulses 0"))
+            current = started + timedelta(minutes=15)
+            graph.views = 999
+            self.assertTrue(post_report.watch(self.conn, self.env, client=graph).endswith("pulses 1"))
+            fetched.assert_called_once()
+        stored = self.conn.execute("SELECT age_seconds, captured_at, views, notified FROM post_pulses").fetchone()
+        self.assertEqual(tuple(stored), (7_217, finished.isoformat(), 120, 1))
+        with sqlite3.connect(self.root / "notifications.sqlite3") as notes:
+            self.assertIn("Measured at 2h 0m 17s", notes.execute("SELECT title FROM notifications").fetchone()[0])
 
     def test_pulses_report_each_new_reel_once_at_two_and_six_hours(self):
         graph = AppGraph([reel("100", "Cold night menu, sorted!\nThree bowls.")])
@@ -352,6 +388,24 @@ class AppVideoRouteTests(unittest.TestCase):
             make_app(make_settings(self.root, instagram_media=self.media), clock=Clock(POSTED.timestamp()))
         )
         self.assertEqual(anonymous.request("GET", "/api/v1/instagram/app-video", query=f"draft={DRAFT}").status, 401)
+
+    def test_low_scoring_video_can_be_retrieved_only_for_an_existing_handoff(self):
+        (self.media / DRAFT / "app.mp4").write_bytes(b"reviewed")
+        stamp = POSTED.isoformat()
+        with closing(storage.connect(self.root / "instagram.sqlite3")) as conn:
+            with conn:
+                conn.execute("UPDATE drafts SET review_score=69 WHERE draft_id=?", (DRAFT,))
+            self.assertEqual(storage.take_for_app(conn, DRAFT, stamp), "not_reviewed")
+            self.assertEqual(self.get().status, 404)
+            with conn:
+                conn.execute("UPDATE drafts SET review_score=80 WHERE draft_id=?", (DRAFT,))
+            self.assertEqual(storage.take_for_app(conn, DRAFT, stamp), "ok")
+            with conn:
+                conn.execute("UPDATE drafts SET review_score=69 WHERE draft_id=?", (DRAFT,))
+            self.assertEqual(
+                storage.take_for_app(conn, DRAFT, (POSTED + timedelta(minutes=1)).isoformat()), "unchanged"
+            )
+        self.assertEqual((self.get().status, self.get().body), (200, b"reviewed"))
 
     def test_symlinked_video_is_not_served(self):
         (self.root / "secret.mp4").write_bytes(b"secret")

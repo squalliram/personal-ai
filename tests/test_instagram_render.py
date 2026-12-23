@@ -307,11 +307,18 @@ class RealRenderTests(Case):
         facts, problems = video.check(self.media / draft_id / "reel.mp4")
         self.assertEqual(problems, [])
         self.assertEqual(facts["audio_codec"], "aac")
+        self.assertIs(reel["has_audio"], False)  # an AAC stream filled with zeroes is still silent
         self.assertEqual(reel["app_file"], "app.mp4")
         facts, problems = video.check(self.media / draft_id / "app.mp4")
         self.assertEqual(problems, [])
         self.assertIsNone(facts.get("audio_codec"))
         self.assertEqual(facts["width"], 1080)
+        with patch.object(render, "_audible", side_effect=render.RenderError("probe failed")) as probe:
+            unverified = render.render(self.conn, self.media, draft_id, draft["reel"], PROBE())
+        probe.assert_called_once()
+        self.assertEqual(unverified["render"], "done")
+        self.assertIsNone(unverified["has_audio"])
+        self.assertTrue((self.media / draft_id / "reel.mp4").is_file())
 
     def test_renders_a_reel_that_meets_meta_spec(self):
         folder = self.media / "d1"
@@ -322,6 +329,7 @@ class RealRenderTests(Case):
             reel = render.render(self.conn, self.media, "d1", photo_reel(photos=1, seconds=7.0), text_caps)
             self.assertEqual((reel["render"], reel["file"], reel["seconds"]), ("done", "reel.mp4", 9.0))
             self.assertEqual(reel["app_file"], "reel.mp4")  # no library music, so the same file posts from the app
+            self.assertIs(reel["has_audio"], False)
             self.assertFalse((folder / "app.mp4").exists())
             facts, problems = video.check(folder / "reel.mp4")
             self.assertEqual(problems, [])

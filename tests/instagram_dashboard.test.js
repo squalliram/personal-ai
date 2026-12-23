@@ -74,7 +74,7 @@ class Element {
 const cards = vm.createContext({
   el: (tag, attrs, ...children) => new Element(tag, attrs, children),
   card: (title, ...children) => new Element('article', {}, children),
-  muted: text => text, keyValues: () => '', when: () => '', publishNote: () => '',
+  muted: text => text, keyValues: entries => new Element('dl', {}, entries.flat()), when: () => '', publishNote: () => '',
   reelScript: () => '', postKit: () => '', DRAFT_STATUS: {}, decide: () => {},
 });
 vm.runInContext(source.slice(source.indexOf('  function draftCard('), source.indexOf('  const MAX_PHOTOS =')), cards);
@@ -96,6 +96,24 @@ cards.review = {status:'unavailable', reasons:['image review unavailable'], fram
 assert.ok(textNodes(vm.runInContext('visualReview(review)', cards)).includes('image review unavailable'));
 cards.review.frames = [{second:0,status:'unavailable',reasons:['image review unavailable']}];
 assert.equal(textNodes(vm.runInContext('visualReview(review)', cards)).filter(text => text.includes('image review unavailable')).length, 1);
+cards.visualReview = () => '';
+cards.draft = {
+  status: 'pending', kind: 'reel', reel: {has_audio: false, image_review: {status: 'passed'}},
+  text_review_passed: false, hashtags: [], slides: [],
+};
+const weakDraft = vm.runInContext('draftCard(draft, true, true)', cards);
+assert.ok(textNodes(weakDraft).includes('Audio warning: '));
+assert.ok(textNodes(weakDraft).includes('Review score (inferred)'));
+assert.ok(textNodes(weakDraft).includes('This reel did not pass text review and cannot be approved.'));
+const approval = weakDraft.children.find(child => buttonLabels(child).includes('Approve')).children[0];
+assert.equal(approval.disabled, true);
+cards.appKit = () => 'Manual posting kit';
+cards.draft.reel.app_video = true;
+assert.ok(!textNodes(vm.runInContext('draftCard(draft, true, true)', cards)).includes('Manual posting kit'));
+cards.draft.reel.manual = true;
+assert.ok(textNodes(vm.runInContext('draftCard(draft, true, true)', cards)).includes('Manual posting kit'));
+cards.draft.reel.has_audio = null;
+assert.ok(textNodes(vm.runInContext('draftCard(draft, true, true)', cards)).includes('Automatic-post audio could not be verified. The Instagram app download may have different audio and does not verify the automatic-post version.'));
 
 async function dashboard(savedHolds = {}, permission = 'recommend', holdFailures = new Map(), hash = '#instagram') {
   const renderedDrafts = [];

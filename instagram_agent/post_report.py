@@ -237,7 +237,15 @@ def _plural(fmt: str, n: int) -> str:
     return fmt + ("" if n == 1 else "es" if fmt.endswith("ch") else "s")
 
 
-def summarise(topic: str, fmt: str, checkpoint: str, posted_at: datetime | None, values: dict, base: dict) -> str:
+def _age_text(seconds: int) -> str:
+    hours, remainder = divmod(seconds, 3600)
+    minutes, seconds = divmod(remainder, 60)
+    return f"{hours}h {minutes}m {seconds}s"
+
+
+def summarise(
+    topic: str, fmt: str, checkpoint: str, posted_at: datetime | None, values: dict, base: dict, *, age_seconds=None
+) -> str:
     """One short what-worked / what-didn't line set, at most TITLE_LIMIT characters."""
     medians, ratios = base["medians"], {}
     for metric, _ in SHOWN:
@@ -245,6 +253,8 @@ def summarise(topic: str, fmt: str, checkpoint: str, posted_at: datetime | None,
             ratios[metric] = values[metric] / medians[metric]
     when = f", posted {posted_at.astimezone(LONDON):%d %b %H:%M}" if posted_at else ""
     head = f"{checkpoint} report: {{topic}} ({fmt}{when})."
+    if age_seconds is not None:
+        head += f" Measured at {_age_text(age_seconds)}."
     labels = dict(SHOWN)
     worked = [labels[m] for m, r in sorted(ratios.items(), key=lambda i: -i[1]) if r >= WORKED]
     weak = [labels[m] for m, r in sorted(ratios.items(), key=lambda i: i[1]) if r <= DID_NOT]
@@ -291,8 +301,8 @@ def _attempt_failed(conn, post, checkpoint: str, env: dict, now: datetime, page:
 
 
 def _story_summary(post, checkpoint: str, posted: datetime, stamp: datetime, values: dict, base: dict) -> str:
-    minutes = int((stamp - posted).total_seconds() // 60)
-    head = f"{checkpoint} Story report: {post['topic'][:50]}. Captured live at {minutes // 60}h {minutes % 60}m."
+    age = _age_text(int((stamp - posted).total_seconds()))
+    head = f"{checkpoint} Story report: {post['topic'][:50]}. Captured live at {age}."
     labels = (
         ("reach", "reach"), ("views", "views"), ("replies", "replies"), ("navigation", "navigation"),
         ("follows", "follows"), ("profile_visits", "profile visits"), ("shares", "shares"),
@@ -355,7 +365,9 @@ def _deliver_report(conn, post, checkpoint: str, text: str, link: str | None, en
     return True
 
 
-def report_one(conn, client: GraphClient | None, post, checkpoint: str, env: dict, now: datetime) -> bool:
+def report_one(
+    conn, client: GraphClient | None, post, checkpoint: str, env: dict, now: datetime, *, capture_clock=None
+) -> bool:
     page = command_centre_link(env, "instagram")
     previous = conn.execute(
         "SELECT attempts,captured_at,summary,permalink FROM post_reports WHERE media_id=? AND checkpoint=?",
@@ -385,13 +397,15 @@ def report_one(conn, client: GraphClient | None, post, checkpoint: str, env: dic
         )
         posted = parse_time(media.get("timestamp")) or posted
         link = safe_link(media.get("permalink"))
-        stamp = now.isoformat(timespec="seconds")
+        captured = capture_clock() if capture_clock else now
+        stamp = captured.isoformat(timespec="seconds")
+    age_seconds = int((captured - posted).total_seconds()) if posted else None
     base = baseline(conn, fmt, checkpoint, post["media_id"], now)
     creative = creative_snapshot(conn, post, fmt, posted)
     if fmt == "story":
         text = _story_summary(post, checkpoint, posted, captured, values, base)
     else:
-        text = summarise(post["topic"], fmt, checkpoint, posted, values, base)
+        text = summarise(post["topic"], fmt, checkpoint, posted, values, base, age_seconds=age_seconds)
     with conn:
         if media.get("timestamp"):
             storage.upsert_post(conn, media, stamp)
@@ -399,10 +413,11 @@ def report_one(conn, client: GraphClient | None, post, checkpoint: str, env: dic
             storage.link_published_drafts(conn)
         conn.execute(
             f"INSERT INTO post_reports(media_id,checkpoint,draft_id,format,posted_at,permalink,captured_at,reported_at,"
-            f"summary,creative,{','.join(METRICS)}) VALUES(?,?,?,?,?,?,?,?,?,?,{','.join('?' * len(METRICS))}) "
+            f"age_seconds,summary,creative,{','.join(METRICS)}) VALUES(?,?,?,?,?,?,?,?,?,?,?,{','.join('?' * len(METRICS))}) "
             f"ON CONFLICT(media_id,checkpoint) DO UPDATE SET format=excluded.format, posted_at=excluded.posted_at, "
             f"permalink=excluded.permalink, captured_at=excluded.captured_at, reported_at=excluded.reported_at, "
-            f"summary=excluded.summary, creative=excluded.creative, " + ", ".join(f"{m}=excluded.{m}" for m in METRICS),
+            "age_seconds=excluded.age_seconds, summary=excluded.summary, creative=excluded.creative, "
+            + ", ".join(f"{m}=excluded.{m}" for m in METRICS),
             (
                 post["media_id"],
                 checkpoint,
@@ -411,7 +426,8 @@ def report_one(conn, client: GraphClient | None, post, checkpoint: str, env: dic
                 posted.isoformat(timespec="seconds") if posted else None,
                 link,
                 stamp,
-                now.astimezone(timezone.utc).isoformat(timespec="seconds"),
+                max(now, captured).astimezone(timezone.utc).isoformat(timespec="seconds"),
+                age_seconds,
                 text,
                 json.dumps(creative),
                 *(values.get(m) for m in METRICS),
@@ -422,6 +438,7 @@ def report_one(conn, client: GraphClient | None, post, checkpoint: str, env: dic
 
 def tick(conn, env: dict, now: datetime | None = None, client: GraphClient | None = None) -> str:
     """Report every checkpoint that has come due, a few per run. Needs the Instagram token and user ID."""
+    capture_clock = (lambda: datetime.now(timezone.utc)) if now is None else None
     now = now or datetime.now(timezone.utc)
     pending = due(conn, now)
     if not pending:
@@ -437,7 +454,7 @@ def tick(conn, env: dict, now: datetime | None = None, client: GraphClient | Non
             client = graph_client(env)
     sent = failed = 0
     for post, checkpoint in pending[:PER_TICK]:
-        if report_one(conn, client, post, checkpoint, env, now):
+        if report_one(conn, client, post, checkpoint, env, now, capture_clock=capture_clock):
             sent += 1
         else:
             failed += 1
@@ -498,7 +515,7 @@ def discover(conn: sqlite3.Connection, client: GraphClient, now: datetime) -> st
     return f"app posts {found}"
 
 
-def pulses(conn: sqlite3.Connection, client: GraphClient, env: dict, now: datetime) -> str:
+def pulses(conn: sqlite3.Connection, client: GraphClient, env: dict, now: datetime, *, capture_clock=None) -> str:
     """2- and 6-hour checks on each new reel: its numbers so far against earlier reels at the same age."""
     taken = {(row["media_id"], row["checkpoint"]): dict(row) for row in conn.execute("SELECT * FROM post_pulses")}
     sent = 0
@@ -517,14 +534,18 @@ def pulses(conn: sqlite3.Connection, client: GraphClient, env: dict, now: dateti
                 except (GraphAPIError, ValueError, KeyError, TypeError, AttributeError):
                     continue  # retried on the next tick while the check is still open
                 link = safe_link(media.get("permalink")) or link
+                captured = capture_clock() if capture_clock else now
+                posted = parse_time(media.get("timestamp")) or at
+                age_seconds = int((captured - posted).total_seconds())
                 with conn:  # kept before the note, so a note that fails to store is retried from it
                     conn.execute(
-                        f"INSERT OR IGNORE INTO post_pulses(media_id,checkpoint,captured_at,{','.join(PULSE_METRICS)}) "
-                        f"VALUES(?,?,?,{','.join('?' * len(PULSE_METRICS))})",
+                        f"INSERT OR IGNORE INTO post_pulses(media_id,checkpoint,captured_at,age_seconds,{','.join(PULSE_METRICS)}) "
+                        f"VALUES(?,?,?,?,{','.join('?' * len(PULSE_METRICS))})",
                         (
                             post["media_id"],
                             name,
-                            now.isoformat(timespec="seconds"),
+                            captured.isoformat(timespec="seconds"),
+                            age_seconds,
                             *(values.get(m) for m in PULSE_METRICS),
                         ),
                     )
@@ -532,10 +553,14 @@ def pulses(conn: sqlite3.Connection, client: GraphClient, env: dict, now: dateti
                 continue
             else:
                 values = stored
+                posted = at
+                age_seconds = stored["age_seconds"]
+                if age_seconds is None and (captured := parse_time(stored["captured_at"])):
+                    age_seconds = int((captured - at).total_seconds())
             earlier = conn.execute(
                 "SELECT * FROM post_pulses WHERE checkpoint=? AND media_id!=?", (name, post["media_id"])
             )
-            text = _pulse_summary(post["topic"], name, at, values, [dict(row) for row in earlier])
+            text = _pulse_summary(post["topic"], name, posted, values, [dict(row) for row in earlier], age_seconds)
             key = f"instagram-pulse:{post['media_id']}:{name}"
             if notify("instagram", "info", text, link, key=key, env=env, now=now) is None:
                 continue  # the stored check is noted again, under the same key, on a later tick
@@ -547,7 +572,7 @@ def pulses(conn: sqlite3.Connection, client: GraphClient, env: dict, now: dateti
     return f"pulses {sent}"
 
 
-def _pulse_summary(topic: str, name: str, posted: datetime, values: dict, earlier: list[dict]) -> str:
+def _pulse_summary(topic: str, name: str, posted: datetime, values: dict, earlier: list[dict], age_seconds) -> str:
     labels = dict(SHOWN)
     parts = [f"{_number(m, values[m])} {labels[m]}" for m in PULSE_METRICS if isinstance(values.get(m), int)]
     short = topic if len(topic) <= 60 else topic[:59].rstrip() + "…"
@@ -559,12 +584,14 @@ def _pulse_summary(topic: str, name: str, posted: datetime, values: dict, earlie
         verdict = f"{ratio:.1f}x your usual views at {name}: {pace} your recent reels."
     else:
         verdict = f"Early-check comparisons start once a few reels have a {name} check."
-    text = f"{head}: {', '.join(parts) or 'no numbers yet'}. {verdict}"
+    age = f"Measured at {_age_text(age_seconds)}. " if age_seconds is not None else ""
+    text = f"{head}: {', '.join(parts) or 'no numbers yet'}. {age}{verdict}"
     return text if len(text) <= TITLE_LIMIT else text[: TITLE_LIMIT - 1] + "…"
 
 
 def watch(conn: sqlite3.Connection, env: dict, now: datetime | None = None, client: GraphClient | None = None) -> str:
     """Find app-posted reels, then take any early checks that have come due. Needs the Instagram token."""
+    capture_clock = (lambda: datetime.now(timezone.utc)) if now is None else None
     now = now or datetime.now(timezone.utc)
     if client is None:
         if not (env.get("INSTAGRAM_ACCESS_TOKEN") and env.get("INSTAGRAM_USER_ID")):
@@ -574,7 +601,7 @@ def watch(conn: sqlite3.Connection, env: dict, now: datetime | None = None, clie
         client = graph_client(env)
     found = discover(conn, client, now)  # a failure here propagates: the publisher must not run unchecked
     try:
-        checks = pulses(conn, client, env, now)
+        checks = pulses(conn, client, env, now, capture_clock=capture_clock)
     except Exception as exc:  # noqa: BLE001
         checks = f"pulses failed ({type(exc).__name__})"
     return f"{found}, {checks}"

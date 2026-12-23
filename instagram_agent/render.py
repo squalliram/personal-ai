@@ -30,6 +30,7 @@ ZOOM = 0.14
 TRANSITION = 0.35
 TRANSITIONS = ("fade", "slideleft", "smoothup")
 TIMEOUT = 600
+AUDIO_PROBE_TIMEOUT = 30
 NICE = 10
 THREADS = "4"
 ATTEMPTS = 3
@@ -51,10 +52,10 @@ class RenderError(RuntimeError):
 def capabilities() -> dict:
     """What this host's ffmpeg (and Python) can do for reels."""
     found = {"ffmpeg": find_tool("ffmpeg"), "zoompan": False, "drawtext": False, "libx264": False, "aac": False}
-    found.update(loudnorm=False, xfade=False, pillow=_pillow())
+    found.update(loudnorm=False, xfade=False, volumedetect=False, pillow=_pillow())
     if found["ffmpeg"]:
         filters, encoders = _list(found["ffmpeg"], "-filters"), _list(found["ffmpeg"], "-encoders")
-        for name in ("zoompan", "drawtext", "loudnorm", "xfade"):
+        for name in ("zoompan", "drawtext", "loudnorm", "xfade", "volumedetect"):
             found[name] = name in filters
         found["libx264"], found["aac"] = "libx264" in encoders, "aac" in encoders
     return found
@@ -336,28 +337,31 @@ def _beats(reel: dict) -> list[dict]:
     return beats
 
 
-def _run(argv: list[str], *, pass_fds: tuple[int, ...] = ()) -> None:
+def _run(argv: list[str], *, pass_fds: tuple[int, ...] = (), timeout: int | None = None) -> str:
+    timeout = TIMEOUT if timeout is None else timeout
     command = ["nice", "-n", str(NICE), *argv] if shutil.which("nice") else argv
     if pass_fds:
-        command = ["timeout", "--signal=KILL", str(TIMEOUT), *command]
+        command = ["timeout", "--signal=KILL", str(timeout), *command]
+    limit = f"{timeout // 60} minutes" if timeout >= 60 else f"{timeout} seconds"
     try:
         result = subprocess.run(
             command,
             stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
-            timeout=TIMEOUT + 5 if pass_fds else TIMEOUT,
+            timeout=timeout + 5 if pass_fds else timeout,
             check=False,
             pass_fds=pass_fds,
         )
     except subprocess.TimeoutExpired:
-        raise RenderError(f"ffmpeg took over {TIMEOUT // 60} minutes") from None
+        raise RenderError(f"ffmpeg took over {limit}") from None
     except OSError as exc:
         raise RenderError(f"ffmpeg couldn't start ({type(exc).__name__})") from None
     if pass_fds and result.returncode in (-9, 124, 137):
-        raise RenderError(f"ffmpeg took over {TIMEOUT // 60} minutes")
+        raise RenderError(f"ffmpeg took over {limit}")
     if result.returncode != 0:
         raise RenderError(f"ffmpeg failed (exit {result.returncode})")
+    return result.stderr
 
 
 def render(
@@ -384,6 +388,7 @@ def render(
         facts, problems = video.check(work / OUT, pass_fds=pass_fds)
         if problems:
             raise RenderError("the rendered reel broke Instagram's rules: " + "; ".join(problems))
+        has_audio = audio_presence(work / OUT, facts, caps, pass_fds=pass_fds)
         os.replace(work / OUT, draft_dir / OUT)
         app_file = OUT
         if track is not None:
@@ -394,7 +399,45 @@ def render(
     start = (reel.get("trim") or {}).get("in", 0) if reel.get("source") != "photos" else 0
     cover = min(max(int(reel.get("cover_ms", 0)) - int(start * 1000), 0), max(int(seconds * 1000) - 100, 0))
     done = {"file": OUT, "app_file": app_file, "render": "done", "seconds": seconds, "cover_ms": cover}
-    return {**reel, **done, "bytes": facts["bytes"]}
+    return {**reel, **done, "bytes": facts["bytes"], "has_audio": has_audio}
+
+
+def audio_presence(path: Path, facts: dict, caps: dict | None = None, *, pass_fds: tuple[int, ...] = ()) -> bool | None:
+    """Return True for audible audio, False for silence, or None if the probe cannot verify it."""
+    if not facts.get("audio_codec"):
+        return False
+    caps = caps if caps is not None else capabilities()
+    if not caps.get("volumedetect"):
+        return None
+    try:
+        return _audible(path, caps["ffmpeg"], pass_fds=pass_fds)
+    except (RenderError, UnicodeDecodeError):
+        return None
+
+
+def _audible(path: Path, ffmpeg: str, *, pass_fds: tuple[int, ...] = ()) -> bool | None:
+    output = _run(
+        [
+            ffmpeg,
+            "-hide_banner",
+            "-loglevel",
+            "info",
+            "-nostdin",
+            "-i",
+            str(path),
+            "-map",
+            "0:a:0",
+            "-af",
+            "volumedetect",
+            "-f",
+            "null",
+            "-",
+        ],
+        pass_fds=pass_fds,
+        timeout=AUDIO_PROBE_TIMEOUT,
+    )
+    peak = re.search(r"max_volume:\s*(-?\d+(?:\.\d+)?)\s+dB", output)
+    return float(peak[1]) > -90 if peak else None
 
 
 def _app_version(draft_dir: Path, reel: dict, work: Path, caps: dict, *, pass_fds: tuple[int, ...] = ()) -> None:

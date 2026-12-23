@@ -34,7 +34,9 @@ CREATE TABLE IF NOT EXISTS clips (
     facts TEXT,
     draft_id TEXT,
     used_at TEXT,
-    music TEXT
+    music TEXT,
+    review_error TEXT,
+    review_retry_at INTEGER
 )
 """
 
@@ -242,13 +244,27 @@ def delete(conn: sqlite3.Connection, media_dir: Path, clip_id: str) -> bool:
     return bool(changed)
 
 
-def oldest(conn: sqlite3.Connection, *, note_matches=None):
+def oldest(conn: sqlite3.Connection, *, note_matches=None, at: int | None = None):
     with conn:
         uploads.add_columns(conn, "clips")
     rows = conn.execute(
-        "SELECT clip_id, created_at, note, facts, music FROM clips WHERE status='waiting' ORDER BY created_at, clip_id"
+        "SELECT clip_id, created_at, note, facts, music FROM clips "
+        "WHERE status='waiting' AND review_error IS NULL "
+        "AND (? IS NULL OR review_retry_at IS NULL OR review_retry_at <= ?) "
+        "ORDER BY created_at, clip_id",
+        (at, at),
     )
     return next((row for row in rows if note_matches is None or note_matches(row["note"])), None)
+
+
+def defer_review(conn: sqlite3.Connection, clip_id: str, until: int) -> None:
+    with conn:
+        conn.execute("UPDATE clips SET review_retry_at=? WHERE clip_id=? AND status='waiting'", (until, clip_id))
+
+
+def reject_review(conn: sqlite3.Connection, clip_id: str, reason: str) -> None:
+    with conn:
+        conn.execute("UPDATE clips SET review_error=? WHERE clip_id=? AND status='waiting'", (reason, clip_id))
 
 
 def is_waiting(conn: sqlite3.Connection, clip_id: str) -> bool:

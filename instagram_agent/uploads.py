@@ -38,7 +38,9 @@ CREATE TABLE IF NOT EXISTS uploads (
     draft_id TEXT,
     used_at TEXT,
     reel INTEGER NOT NULL DEFAULT 0,
-    music TEXT
+    music TEXT,
+    review_error TEXT,
+    review_retry_at INTEGER
 )
 """
 
@@ -217,22 +219,39 @@ def delete(conn: sqlite3.Connection, media_dir: Path, upload_id: str) -> bool:
 
 
 def add_columns(conn: sqlite3.Connection, table: str = "uploads") -> None:
-    """Add the reel and music choices to a table made before reels could be rendered."""
+    """Add owner media columns missing from older databases."""
     have = {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
     if "music" not in have:
         conn.execute(f"ALTER TABLE {table} ADD COLUMN music TEXT")
+    if "review_error" not in have:
+        conn.execute(f"ALTER TABLE {table} ADD COLUMN review_error TEXT")
+    if "review_retry_at" not in have:
+        conn.execute(f"ALTER TABLE {table} ADD COLUMN review_retry_at INTEGER")
     if table == "uploads" and "reel" not in have:
         conn.execute("ALTER TABLE uploads ADD COLUMN reel INTEGER NOT NULL DEFAULT 0")
 
 
-def oldest(conn: sqlite3.Connection, *, note_matches=None):
+def oldest(conn: sqlite3.Connection, *, note_matches=None, at: int | None = None):
     with conn:
         add_columns(conn)
     rows = conn.execute(
-        "SELECT upload_id, created_at, note, photos, reel, music FROM uploads WHERE status='waiting' "
-        "ORDER BY created_at, upload_id"
+        "SELECT upload_id, created_at, note, photos, reel, music FROM uploads "
+        "WHERE status='waiting' AND review_error IS NULL "
+        "AND (? IS NULL OR review_retry_at IS NULL OR review_retry_at <= ?) "
+        "ORDER BY created_at, upload_id",
+        (at, at),
     )
     return next((row for row in rows if note_matches is None or note_matches(row["note"])), None)
+
+
+def defer_review(conn: sqlite3.Connection, upload_id: str, until: int) -> None:
+    with conn:
+        conn.execute("UPDATE uploads SET review_retry_at=? WHERE upload_id=? AND status='waiting'", (until, upload_id))
+
+
+def reject_review(conn: sqlite3.Connection, upload_id: str, reason: str) -> None:
+    with conn:
+        conn.execute("UPDATE uploads SET review_error=? WHERE upload_id=? AND status='waiting'", (reason, upload_id))
 
 
 def is_waiting(conn: sqlite3.Connection, upload_id: str) -> bool:

@@ -1,7 +1,7 @@
 """Publish due reels to @instafoodielove, followed by one Story of the same video.
 
-A draft is due at max(scheduled_for, created_at + VETO_LEAD) when it was approved, or is still
-pending and passed review (unless it's a reel the owner held for approval). Rejecting it in the
+A draft is due at max(scheduled_for, created_at + VETO_LEAD) when it passed review and was approved.
+Rejecting it in the
 Command Centre before then stops it. Meta fetches the video from a public URL, so it is copied
 to an unguessable folder under INSTAGRAM_PUBLIC_DIR for the length of the call and removed afterwards.
 """
@@ -83,7 +83,7 @@ def manual(row) -> bool:
 
 
 def will_post(status: str, review_score: int | None, is_held: bool = False) -> bool:
-    return status == "approved"
+    return status == "approved" and storage.text_review_passed(review_score)
 
 
 def set_state(conn, value: str, now: datetime) -> None:

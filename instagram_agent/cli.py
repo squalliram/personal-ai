@@ -11,6 +11,7 @@ import sqlite3
 import sys
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
+from functools import partial
 from pathlib import Path
 
 from notifications import command_centre_link, notify
@@ -47,6 +48,8 @@ DEFAULT_MEDIA = Path("data/instagram/drafts")
 DAILY_FROM_HOUR = 9
 DAILY_ATTEMPTS = 3
 DAILY_DRAFTS = 1
+OWNER_MEDIA_PER_RUN = 3
+OWNER_REVIEW_RETRY_DELAY = timedelta(minutes=30)
 DAILY_REVIEW_REJECTIONS = 2
 
 INSIGHT_WINDOW = timedelta(days=30)
@@ -160,8 +163,9 @@ def model_client(env: dict):
 
 def daily(conn, env: dict, media_dir: Path, now: datetime | None = None) -> str:
     """`make_drafts`, then tell the owner when a day's drafts are ready or a run went wrong."""
+    clock = _now if now is None else None
     now = now or _now()
-    outcome = make_drafts(conn, env, media_dir, now)
+    outcome = make_drafts(conn, env, media_dir, now, clock=clock)
     if outcome != "skipped":
         _notify_daily(conn, env, outcome, now)
     return outcome
@@ -204,9 +208,20 @@ def _notify_visual_review(conn, env: dict, now: datetime) -> None:
                 env=env,
                 now=now,
             )
-        elif row["status"] == "pending" and review.get("status") == "passed" and publish.rendered(row):
+        elif (
+            row["status"] == "pending"
+            and storage.text_review_passed(row["review_score"])
+            and review.get("status") == "passed"
+            and publish.rendered(row)
+        ):
             title = f"Reel for {_short(row['topic'])} ready for your approval; nothing posts unless you approve it"
             reel = json.loads(row["reel"] or "{}")
+            if reel.get("has_audio") is False:
+                title += ". Audio warning: the reel is silent if approved as-is"
+            elif reel.get("has_audio") is None:
+                title += (
+                    ". Automatic-post audio could not be verified; the Instagram app download may have different audio"
+                )
             sound, slot = reel.get("app_sound"), row["scheduled_for"]
             if reel.get("app_file") and slot:
                 at = publish.posts_at(slot, row["created_at"]).astimezone(LONDON).strftime("%a %H:%M")
@@ -312,12 +327,41 @@ def _queued_clip(conn, media_dir, **filter_args):
     return clip
 
 
-def make_drafts(conn, env: dict, media_dir: Path, now: datetime | None = None) -> str:
+def _planned_owner_media(conn, media_dir, entry, *, at=None):
+    pillar = PILLARS[entry["pillar"]].casefold()
+    retired = content_plan.replacements(conn, entry["week"])
+    protected_names = [name.casefold() for key, name in PILLARS.items() if key not in retired]
+
+    def matches(note):
+        return pillar in note.casefold()
+
+    def untagged(note):
+        folded = note.casefold()
+        return not any(name in folded for name in protected_names)
+
+    for alternate, note_matches in ((False, matches), (True, untagged)):
+        clip = _queued_clip(conn, media_dir, note_matches=note_matches, at=at)
+        if clip is not None:
+            return clip, None, alternate, False
+        photos_available = render.can_render("photos")
+        if photos_available:
+            upload = uploads.oldest(conn, note_matches=note_matches, at=at)
+            if upload is not None:
+                return None, upload, alternate, False
+        if _queued_clip(conn, media_dir, note_matches=note_matches) is not None or (
+            photos_available and uploads.oldest(conn, note_matches=note_matches) is not None
+        ):
+            return None, None, False, True
+    return None, None, False, False
+
+
+def make_drafts(conn, env: dict, media_dir: Path, now: datetime | None = None, *, clock=None) -> str:
     """One cron tick: from 09:00 London make today's draft(s), topping up to DAILY_DRAFTS until 12:00.
 
     A day stops after DAILY_ATTEMPTS failed or partial tries.
     """
-    now = now or _now()
+    clock = _now if now is None and clock is None else clock
+    now = now or clock()
     local = now.astimezone(LONDON)
     today, stamp = local.date().isoformat(), now.isoformat(timespec="seconds")
     have = storage.drafts_on(conn, today)
@@ -364,8 +408,7 @@ def make_drafts(conn, env: dict, media_dir: Path, now: datetime | None = None) -
     wanted, stored = DAILY_DRAFTS - have, 0
     try:
         rules = drafts.load_rules(Path(skills).expanduser() if skills else None)
-        owner_rules = rules
-        alternate = False
+        base_owner_rules = rules
         if entry:
             pillar = PILLARS[entry["pillar"]]
             rules = (
@@ -374,67 +417,87 @@ def make_drafts(conn, env: dict, media_dir: Path, now: datetime | None = None) -
                 f"{rules}"
             )
         voice = _read(env.get("INSTAGRAM_VOICE_FILE", "agents/instagram-voice.md"))
-        clip = _queued_clip(conn, media_dir, note_matches=recipe_series.is_recipe) if series else None
-        recipe_upload = (
-            uploads.oldest(conn, note_matches=recipe_series.is_recipe)
-            if series and clip is None and render.can_render("photos")
-            else None
-        )
-        if entry:
+        review_unavailable = False
+        at = int(now.timestamp())
 
-            def matches(note):
-                return pillar.casefold() in note.casefold()
+        def review_retry_at():
+            return int(((clock() if clock is not None else now) + OWNER_REVIEW_RETRY_DELAY).timestamp())
 
-            clip = _queued_clip(conn, media_dir, note_matches=matches)
-            if clip is None and render.can_render("photos"):
-                recipe_upload = uploads.oldest(conn, note_matches=matches)
-            if clip is None and recipe_upload is None:
-                retired = content_plan.replacements(conn, entry["week"])
-                protected_names = [name.casefold() for key, name in PILLARS.items() if key not in retired]
-
-                def untagged(note):
-                    folded = note.casefold()
-                    return not any(name in folded for name in protected_names)
-
-                clip = _queued_clip(conn, media_dir, note_matches=untagged)
-                if clip is None and render.can_render("photos"):
-                    recipe_upload = uploads.oldest(conn, note_matches=untagged)
-                alternate = clip is not None or recipe_upload is not None
+        queued_clip = partial(_queued_clip, conn, media_dir, at=at)
+        queued_upload = partial(uploads.oldest, conn, at=at)
+        for _ in range(OWNER_MEDIA_PER_RUN):
+            if stored >= wanted:
+                break
+            alternate, owner_rules = False, base_owner_rules
+            clip = queued_clip(note_matches=recipe_series.is_recipe) if series else None
+            recipe_upload = (
+                queued_upload(note_matches=recipe_series.is_recipe)
+                if series and clip is None and render.can_render("photos")
+                else None
+            )
+            if entry:
+                clip, recipe_upload, alternate, cooling_down = _planned_owner_media(conn, media_dir, entry, at=at)
+                if clip is None and recipe_upload is None:
+                    if review_unavailable:
+                        if entry["pillar"] == "east-london":
+                            raise AIError("Text review unavailable for eligible East London owner media.")
+                        raise AIError("Text review unavailable for eligible planned owner media.")
+                    if entry["pillar"] == "east-london" or cooling_down:
+                        return "skipped"
                 if alternate:
                     owner_rules = (
                         "Use only claims supported by the owner's note. Keep the framing within cosy seasonal "
                         "home cooking, using UK measures and prices.\n" + owner_rules
                     )
-        elif clip is None and recipe_upload is None:
-            clip = _queued_clip(conn, media_dir)
-        if entry and entry["pillar"] == "east-london" and clip is None and recipe_upload is None:
-            return "skipped"
-        if clip is not None:
-            rendered = render.can_render("clip")
-            clip_rules = owner_rules if alternate else rules
-            if series and recipe_series.is_recipe(clip["note"]):
-                clip_rules = f"{recipe_series.GUIDANCE}\n{rules}"
-            draft = drafts.generate_from_clip(
-                conn, ai, now, clip, rules=clip_rules, voice=voice, rendered=rendered, media_dir=media_dir
-            )
-            if draft is None:
-                raise AIError("the agents wrote no usable reel from your clip")
-            if alternate:
-                draft["reel"]["pillar_match"] = False
-            stored += drafts.store_clip_draft(conn, draft, clip, media_dir, now, **slot_args) is not None
-        if stored < wanted and not render.can_render("photos"):
-            raise AIError("photo reel rendering unavailable; queued photos preserved")
-        upload = (recipe_upload or (None if entry else uploads.oldest(conn))) if stored < wanted else None
-        if upload is not None:
-            upload_rules = owner_rules if alternate else rules
-            if series and recipe_series.is_recipe(upload["note"]):
-                upload_rules = f"{recipe_series.GUIDANCE}\n{rules}"
-            draft = drafts.generate_from_upload(conn, ai, now, upload, media_dir, rules=upload_rules, voice=voice)
-            if draft is None:
-                raise AIError("the agents wrote no usable post from your photos")
-            if alternate:
-                draft["reel"]["pillar_match"] = False
-            stored += drafts.store_upload_draft(conn, draft, upload, media_dir, now, **slot_args) is not None
+            elif clip is None and recipe_upload is None:
+                clip = queued_clip()
+            if clip is not None:
+                rendered = render.can_render("clip")
+                clip_rules = owner_rules if alternate else rules
+                if series and recipe_series.is_recipe(clip["note"]):
+                    clip_rules = f"{recipe_series.GUIDANCE}\n{rules}"
+                try:
+                    draft = drafts.generate_from_clip(
+                        conn, ai, now, clip, rules=clip_rules, voice=voice, rendered=rendered, media_dir=media_dir
+                    )
+                except drafts.TextReviewExhausted as exc:
+                    clips.reject_review(conn, clip["clip_id"], str(exc))
+                    continue
+                except drafts.TextReviewUnavailable:
+                    clips.defer_review(conn, clip["clip_id"], review_retry_at())
+                    review_unavailable = True
+                    continue
+                if draft is None:
+                    raise AIError("the agents wrote no usable reel from your clip")
+                if alternate:
+                    draft["reel"]["pillar_match"] = False
+                stored += drafts.store_clip_draft(conn, draft, clip, media_dir, now, **slot_args) is not None
+            if stored < wanted and not render.can_render("photos"):
+                raise AIError("photo reel rendering unavailable; queued photos preserved")
+            upload = (recipe_upload or (None if entry else queued_upload())) if stored < wanted else None
+            if upload is not None:
+                upload_rules = owner_rules if alternate else rules
+                if series and recipe_series.is_recipe(upload["note"]):
+                    upload_rules = f"{recipe_series.GUIDANCE}\n{rules}"
+                try:
+                    draft = drafts.generate_from_upload(
+                        conn, ai, now, upload, media_dir, rules=upload_rules, voice=voice
+                    )
+                except drafts.TextReviewExhausted as exc:
+                    uploads.reject_review(conn, upload["upload_id"], str(exc))
+                    continue
+                except drafts.TextReviewUnavailable:
+                    uploads.defer_review(conn, upload["upload_id"], review_retry_at())
+                    review_unavailable = True
+                    continue
+                if draft is None:
+                    raise AIError("the agents wrote no usable post from your photos")
+                if alternate:
+                    draft["reel"]["pillar_match"] = False
+                stored += drafts.store_upload_draft(conn, draft, upload, media_dir, now, **slot_args) is not None
+            break
+        else:
+            raise AIError("Owner media review limit reached; remaining queued media was not tried.")
         dropped: list[str] = []
         if stored < wanted:
             if series:
@@ -516,7 +579,7 @@ def _watch_posts(conn, env: dict, now: datetime | None = None) -> str:
     """App-posted reels and 2h/6h early checks; a problem here never fails the tick."""
     current = now or _now()
     try:
-        watched = post_report.watch(conn, env, current)
+        watched = post_report.watch(conn, env, now)
     except Exception as exc:  # noqa: BLE001
         _notify_cron_failure(
             env,
@@ -536,7 +599,7 @@ def _post_reports(conn, env: dict, now: datetime | None = None) -> str:
     """24h/72h post reports after publishing; a problem here never fails the tick."""
     current = now or _now()
     try:
-        return post_report.tick(conn, env, current)
+        return post_report.tick(conn, env, now)
     except Exception as exc:  # noqa: BLE001
         _notify_cron_failure(
             env,
@@ -607,12 +670,12 @@ def main(argv: list[str] | None = None) -> int:
                         )
                     _notify_visual_review(conn, env, _now())
                     content_plan.notify_scripts(conn, env, _now())
-                    watched = _watch_posts(conn, env, _now())  # first, so a reel posted from the app isn't posted again
+                    watched = _watch_posts(conn, env)  # first, so a reel posted from the app isn't posted again
                     if watched.startswith("watch failed"):
                         published = "publish skipped: couldn't check for reels posted from the app"
                     else:
                         published = publish.tick(conn, env, args.media, _now())
-                    reports = _post_reports(conn, env, _now())
+                    reports = _post_reports(conn, env)
                     followers = _capture_followers(conn, env, _now())
                     weekly_performance.tick(conn, env, _now())
                 with open(args.media / ".story-insights.lock", "w") as lock:

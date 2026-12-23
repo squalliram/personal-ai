@@ -469,6 +469,25 @@ class DailyFromUploadTests(Fixture):
         draft = self.conn.execute("SELECT reel FROM drafts WHERE draft_id=?", (row["draft_id"],)).fetchone()
         self.assertTrue(json.loads(draft["reel"])["hold"])
 
+    def test_planned_slot_waits_for_matching_upload_in_review_cooldown(self):
+        content_plan.ensure_week(self.conn, MORNING)
+        friday = MORNING + timedelta(days=1)
+        entry = content_plan.slot_today(self.conn, friday)
+        self.assertNotEqual(entry["pillar"], "east-london")
+        upload_id = self.add_upload(f"{content_plan.PILLARS[entry['pillar']]}: homemade squash soup.")
+        alternate_id = self.add_upload("Homemade squash soup.")
+        with patch.object(drafts, "generate") as generate:
+            self.assertEqual(self.tick(PhotoAI([photo_draft()], [[]]), now=friday), "failed")
+            self.assertEqual(self.tick(PhotoAI([], []), now=friday + timedelta(minutes=15)), "skipped")
+        generate.assert_not_called()
+        self.assertTrue(uploads.is_waiting(self.conn, upload_id))
+        self.assertTrue(uploads.is_waiting(self.conn, alternate_id))
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM drafts").fetchone()[0], 0)
+        retry = friday + cli.OWNER_REVIEW_RETRY_DELAY
+        self.assertEqual(self.tick(PhotoAI([photo_draft()], [[85]]), now=retry), "ok")
+        self.assertEqual(self.conn.execute("SELECT plan_id FROM drafts").fetchone()[0], entry["id"])
+        self.assertTrue(uploads.is_waiting(self.conn, alternate_id))
+
     def test_an_earlier_slot_does_not_take_a_later_pillars_upload_as_an_alternate(self):
         friday = MORNING + timedelta(days=1)
         monday = friday + timedelta(days=3)
@@ -545,7 +564,7 @@ class DailyFromUploadTests(Fixture):
         self.assertEqual(ai.calls[0][1]["owner_note"], "Recipe: homemade squash soup. Roast for 45 minutes.")
         self.assertIn("finished dish", ai.calls[0][0])
         self.assertIn("never promise a total shorter than a step", ai.calls[0][0])
-        self.assertEqual(self.conn.execute("SELECT scheduled_for FROM drafts").fetchone()[0], "2026-11-13T16:00+00:00")
+        self.assertEqual(self.conn.execute("SELECT scheduled_for FROM drafts").fetchone()[0], "2026-11-13T18:00+00:00")
         self.assertEqual(uploads.oldest(self.conn)["upload_id"], restaurant)
         self.assertFalse(uploads.is_waiting(self.conn, recipe))
         fallback = PhotoAI([photo_draft()], [[85]])
@@ -584,14 +603,91 @@ class DailyFromUploadTests(Fixture):
         self.assertEqual(self.tick(ai), "ok")
         self.assertEqual(ai.seen, [2, 0])
 
-    def test_weak_drafts_are_retried_and_the_best_kept(self):
-        self.add_upload()
-        ai = PhotoAI([photo_draft(topic="first"), {"category": "nope"}, photo_draft(topic="third")], [[40], [60]])
+    def test_weak_drafts_are_retried_without_queueing_for_approval(self):
+        upload_id = self.add_upload()
+        next_id = self.add_upload(when="2026-11-11T10:00:00+00:00")
+        ai = PhotoAI(
+            [photo_draft(topic="first"), {"category": "nope"}, photo_draft(topic="third"), photo_draft(topic="next")],
+            [[40], [60], [85]],
+        )
         self.assertEqual(self.tick(ai), "ok")
-        row = self.conn.execute("SELECT topic, review_score FROM drafts").fetchone()
-        self.assertEqual(tuple(row), ("third", 60))
+        self.assertIsNone(uploads.oldest(self.conn))
+        rejected = self.conn.execute(
+            "SELECT draft_id, review_error FROM uploads WHERE upload_id=?", (upload_id,)
+        ).fetchone()
+        self.assertEqual(tuple(rejected), (None, "No draft passed text review after 3 attempts."))
+        self.assertFalse(uploads.is_waiting(self.conn, next_id))
+        self.assertEqual([r[0] for r in self.conn.execute("SELECT topic FROM drafts")], ["next"])
+        self.assertTrue(uploads.delete(self.conn, self.media, upload_id))
         creates = [payload for system, payload in ai.calls if "owner took the attached photos" in system]
         self.assertEqual(creates[1]["feedback_on_weak_drafts"], ["first: note 40"])
+
+    def test_one_run_caps_owner_media_review_work_and_preserves_the_remaining_queue(self):
+        for hour in range(9, 9 + cli.OWNER_MEDIA_PER_RUN):
+            self.add_upload(when=f"2026-11-11T{hour:02}:00:00+00:00")
+        remaining = self.add_upload(when="2026-11-11T18:00:00+00:00")
+        ai = PhotoAI([photo_draft()] * cli.OWNER_MEDIA_PER_RUN, [[] for _ in range(cli.OWNER_MEDIA_PER_RUN)])
+        self.assertEqual(self.tick(ai), "failed")
+        self.assertEqual(len(ai.seen), cli.OWNER_MEDIA_PER_RUN)
+        run = self.conn.execute("SELECT error FROM daily_runs").fetchone()
+        self.assertIn("Owner media review limit reached", run["error"])
+        self.assertTrue(uploads.is_waiting(self.conn, remaining))
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM drafts").fetchone()[0], 0)
+        next_tick = MORNING + timedelta(minutes=15)
+        self.assertEqual(self.tick(PhotoAI([photo_draft(topic="next")], [[85]]), next_tick), "ok")
+        self.assertFalse(uploads.is_waiting(self.conn, remaining))
+        self.assertEqual(
+            self.conn.execute(
+                "SELECT COUNT(*) FROM uploads WHERE status='waiting' AND review_error IS NULL"
+            ).fetchone()[0],
+            cli.OWNER_MEDIA_PER_RUN,
+        )
+
+    def test_a_missing_review_score_defers_the_upload_temporarily(self):
+        upload_id = self.add_upload()
+        self.add_upload(when="2026-11-11T10:00:00+00:00")
+        ai = PhotoAI([photo_draft(topic="unscored"), photo_draft(topic="next")], [[], [85]])
+        self.assertEqual(self.tick(ai), "ok")
+        self.assertEqual(uploads.oldest(self.conn)["upload_id"], upload_id)
+        self.assertEqual([r[0] for r in self.conn.execute("SELECT topic FROM drafts")], ["next"])
+        self.assertEqual(self.tick(PhotoAI([photo_draft(topic="retried")], [[85]]), MORNING + timedelta(days=1)), "ok")
+        self.assertIsNone(uploads.oldest(self.conn))
+
+    def test_live_review_cooldown_starts_when_the_reviewer_fails(self):
+        upload_id = self.add_upload()
+        clock = Mock(return_value=MORNING)
+
+        def review_unavailable(*args, **kwargs):
+            clock.return_value = MORNING + timedelta(minutes=20)
+            raise drafts.TextReviewUnavailable
+
+        with (
+            patch.object(cli, "_now", clock),
+            patch.object(drafts, "generate_from_upload", side_effect=review_unavailable),
+            patch.object(drafts, "generate", return_value=[]),
+        ):
+            self.assertEqual(self.tick(PhotoAI([], []), now=None), "failed")
+        deadline = int((clock.return_value + cli.OWNER_REVIEW_RETRY_DELAY).timestamp())
+        self.assertIsNone(uploads.oldest(self.conn, at=deadline - 1))
+        self.assertEqual(uploads.oldest(self.conn, at=deadline)["upload_id"], upload_id)
+
+    def test_east_london_review_outages_count_towards_the_daily_retry_cap(self):
+        with self.conn:
+            for day in (MORNING, MORNING + timedelta(days=1)):
+                self.conn.execute(
+                    "INSERT INTO content_plan(week,pillar,slot) VALUES(?,'east-london',?)",
+                    (content_plan.monday(day).isoformat(), day.replace(hour=18).isoformat()),
+                )
+        self.assertEqual(self.tick(PhotoAI([], [])), "skipped")
+        upload_id = self.add_upload("East London food find: lamb raan, 8/10.")
+        ai = PhotoAI([photo_draft()] * cli.DAILY_ATTEMPTS, [[] for _ in range(cli.DAILY_ATTEMPTS)])
+        for attempt in range(cli.DAILY_ATTEMPTS):
+            self.assertEqual(self.tick(ai, MORNING + cli.OWNER_REVIEW_RETRY_DELAY * attempt), "failed")
+        self.assertEqual(self.tick(ai, MORNING + cli.OWNER_REVIEW_RETRY_DELAY * cli.DAILY_ATTEMPTS), "gave_up")
+        self.assertEqual(len(ai.seen), cli.DAILY_ATTEMPTS)
+        self.assertEqual(storage.runs_on(self.conn, MORNING.date().isoformat()), cli.DAILY_ATTEMPTS)
+        self.assertEqual(uploads.oldest(self.conn)["upload_id"], upload_id)
+        self.assertEqual(self.tick(PhotoAI([photo_draft()], [[85]]), MORNING + timedelta(days=1)), "ok")
 
     def test_failed_upload_run_keeps_the_upload_for_a_retry(self):
         upload_id = self.add_upload()
