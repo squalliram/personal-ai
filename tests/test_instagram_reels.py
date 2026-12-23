@@ -440,6 +440,23 @@ class ReelDraftTests(Case):
         row = self.conn.execute("SELECT reel FROM drafts WHERE draft_id=?", (draft_id,)).fetchone()
         self.assertIs(json.loads(row["reel"])["has_audio"], False)
 
+    def test_as_filmed_is_stored_when_ffmpeg_output_cannot_be_decoded(self):
+        self.waiting_clip()
+        draft = drafts.normalise_reel_draft(REEL, 10.0)
+        draft["review_score"] = 85
+        caps = {"ffmpeg": "ffmpeg", "volumedetect": True}
+        error = UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte")
+        with (
+            patch.object(render, "capabilities", return_value=caps),
+            patch.object(render.subprocess, "run", side_effect=error) as probe,
+        ):
+            draft_id = drafts.store_clip_draft(self.conn, draft, clips.oldest(self.conn), self.media, NOW)
+        probe.assert_called_once()
+        self.assertTrue((self.media / draft_id / "reel.mp4").is_file())
+        row = self.conn.execute("SELECT reel FROM drafts WHERE draft_id=?", (draft_id,)).fetchone()
+        self.assertIsNone(json.loads(row["reel"])["has_audio"])
+        self.assertEqual(self.conn.execute("SELECT status FROM clips").fetchone()[0], "used")
+
     def test_a_clip_that_fails_text_review_does_not_block_the_next_clip(self):
         first = self.waiting_clip()
         second = self.waiting_clip(when=NOW - timedelta(minutes=30))

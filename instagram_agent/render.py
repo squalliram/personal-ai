@@ -411,7 +411,7 @@ def audio_presence(path: Path, facts: dict, caps: dict | None = None, *, pass_fd
         return None
     try:
         return _audible(path, caps["ffmpeg"], pass_fds=pass_fds)
-    except RenderError:
+    except (RenderError, UnicodeDecodeError):
         return None
 
 
