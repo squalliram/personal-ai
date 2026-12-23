@@ -1716,7 +1716,7 @@
           ["Posting kill switch", "Repository variable INSTAGRAM_AUTO_PUBLISH (0 stops posting); applies on the next deploy"]])));
     });
     view.append(
-      logsFirst ? logs : null,
+      ...(logsFirst ? [logs] : []),
       card("Session", keyValues([["Permission", session.permission.toUpperCase()], ["Session expires", when(session.expires_at)],
         session.remembered ? ["Remembered device", "Yes, until the session expires or you sign out"]
           : ["Idle timeout", `${Math.round(session.idle_timeout_seconds / 60)} minutes`]]),
@@ -1726,7 +1726,7 @@
       signIn,
       preferencesCard(),
       controls,
-      logsFirst ? null : logs);
+      ...(logsFirst ? [] : [logs]));
   }
 
   async function placeholder(view, id) {

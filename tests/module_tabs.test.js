@@ -479,10 +479,15 @@ async function section(id, payloads, {refresh = true, abortSignal = AbortSignal,
   view.querySelectorAll = () => [];
   const getElementById = (key) => named[key] || ["section", "div"]
     .flatMap((tag) => view.nodes(tag)).find((node) => node.attributes.id === key) || (viaRender ? null : {});
+  const fragment = () => {
+    const node = new Element("fragment");
+    node.append = (...items) => node.children.push(...items.map((item) => item instanceof Element ? item : String(item)));
+    return node;
+  };
   const context = vm.createContext({
     window: {}, Node: Element, location: {hash: `#${id}`}, document: {
       createElement: (tag) => new Element(tag), createElementNS: (_, tag) => new Element(tag), createTextNode: String, querySelectorAll: () => [],
-      createDocumentFragment: () => new Element("fragment"), getElementById,
+      createDocumentFragment: fragment, getElementById,
     },
     requests: [], payloads, view, URLSearchParams, AbortSignal: abortSignal, AbortController, setTimeout: timer, clearTimeout,
   });
@@ -498,7 +503,8 @@ async function section(id, payloads, {refresh = true, abortSignal = AbortSignal,
       return data;
     };
     session = { permission: "read", remembered: true };
-    sessionsCard = passkeyCard = preferencesCard = () => null;
+    sessionsCard = passkeyCard = () => null;
+    preferencesCard = () => document.createElement("div");
     api = async (path) => {
       requests.push(path);
       const data = await payloads[path];
@@ -900,4 +906,5 @@ test("The Settings Logs deep link puts logs before asynchronously loaded control
   assert.equal(view.childNodes[0].attributes.id, "settings-logs");
   assert.equal(view.childNodes[0].scrolled, true);
   assert.match(view.textContent, /Logs.*No executions recorded.*Session.*Instagram controls/);
+  assert.doesNotMatch(view.textContent, /\bnull\b/);
 });
