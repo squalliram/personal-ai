@@ -253,6 +253,7 @@ def notify(
     key: str | None = None,
     env: Mapping[str, str] | None = None,
     now: datetime | None = None,
+    details: str | None = None,
     send: Callable[[str, str, str], None] = send_telegram,
     webhook: Callable[[str, Mapping[str, object], str], None] | None = None,
 ) -> int | None:
@@ -260,6 +261,7 @@ def notify(
 
     `key` makes the call idempotent: a second notification with the same key is dropped (the first one's ID
     is returned).
+    `details`, if supplied, must be safe to send to the failure webhook.
     """
     try:
         env = _env() if env is None else env
@@ -301,6 +303,8 @@ def notify(
                     "timestamp": stamp,
                     "notification_id": stored,
                 }
+                if details:
+                    alert_body["details"] = details
                 clean_link = safe_link(link)
                 if clean_link:
                     alert_body["link"] = clean_link
