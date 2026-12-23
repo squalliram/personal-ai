@@ -343,6 +343,25 @@ class InboxApiTests(NotifierTestCase):
             0,
         )
 
+    def test_successful_draft_notifications_stay_in_attention(self):
+        env = {"COMMAND_CENTRE_NOTIFICATIONS_DB": str(self.db)}
+        approvals = ("approval-ready", "drafts-ready", "upload-draft", "clip-draft")
+        titles = [f"Draft notification: {kind}" for kind in approvals]
+        for kind, title in zip(approvals, titles, strict=True):
+            notifications.notify("instagram", "ok", title, key=f"instagram-{kind}:fixture", env=env)
+        notifications.notify("instagram", "ok", "Reel published", env=env)
+        client = self.client()
+
+        attention = client.request("GET", "/api/v1/notifications", query="inbox=attention").json()
+        self.assertEqual((attention["total"], attention["archive_total"]), (4, 1))
+        self.assertEqual([r["title"] for r in attention["entries"]], titles[::-1])
+        archive = client.request("GET", "/api/v1/notifications", query="inbox=archive").json()
+        self.assertEqual((archive["total"], archive["archive_total"]), (1, 1))
+        self.assertEqual([r["title"] for r in archive["entries"]], ["Reel published"])
+        default = client.request("GET", "/api/v1/notifications").json()
+        self.assertEqual({r["outcome"] for r in default["entries"]}, {"ok"})
+        self.assertEqual(default["total"], 5)
+
     def test_a_corrupt_database_is_unavailable(self):
         self.db.write_bytes(b"not sqlite at all" * 100)
         data = self.client().request("GET", "/api/v1/notifications").json()

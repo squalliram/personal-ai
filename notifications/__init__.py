@@ -37,6 +37,21 @@ SAFE_LINK = re.compile(r"https://[A-Za-z0-9.-]+(?::[0-9]{1,5})?(?:/[A-Za-z0-9._~
 CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 ICONS = {"ok": "\u2705", "failed": "\u274c", "info": "\u2139\ufe0f"}
 
+INBOX_BUCKETS = """
+WITH inbox AS (
+    SELECT *,
+           outcome = 'ok' AND NOT (
+               source = 'instagram' AND (
+                   COALESCE(dedupe_key, '') GLOB 'instagram-approval-ready:*'
+                   OR COALESCE(dedupe_key, '') GLOB 'instagram-drafts-ready:*'
+                   OR COALESCE(dedupe_key, '') GLOB 'instagram-upload-draft:*'
+                   OR COALESCE(dedupe_key, '') GLOB 'instagram-clip-draft:*'
+               )
+           ) AS is_archived
+    FROM notifications
+)
+"""
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS notifications (
     id INTEGER PRIMARY KEY,
@@ -93,8 +108,8 @@ def recent(
 ) -> tuple[list[dict], int]:
     """Newest first. Works on a read-only connection."""
     rows = conn.execute(
-        "SELECT id, created_at, source, outcome, title, link, delivery FROM notifications "
-        "WHERE ? IS NULL OR (outcome = 'ok') = ? ORDER BY id DESC LIMIT ? OFFSET ?",
+        INBOX_BUCKETS + "SELECT id, created_at, source, outcome, title, link, delivery FROM inbox "
+        "WHERE ? IS NULL OR is_archived = ? ORDER BY id DESC LIMIT ? OFFSET ?",
         (archived, archived, limit, offset),
     ).fetchall()
     total = _bucket_count(conn, archived)
@@ -103,7 +118,7 @@ def recent(
 
 def _bucket_count(conn: sqlite3.Connection, archived: bool | None) -> int:
     return conn.execute(
-        "SELECT COUNT(*) FROM notifications WHERE ? IS NULL OR (outcome = 'ok') = ?", (archived, archived)
+        INBOX_BUCKETS + "SELECT COUNT(*) FROM inbox WHERE ? IS NULL OR is_archived = ?", (archived, archived)
     ).fetchone()[0]
 
 
