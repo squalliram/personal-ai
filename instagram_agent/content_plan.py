@@ -41,10 +41,7 @@ def ensure_week(conn, now: datetime) -> None:
     if recent and others[offset] == recent[0]:
         offset = (offset + 1) % len(others)
     selected = (others[offset], anchor, others[(offset + 1) % len(others)])
-    hour = next(
-        (h for h in learnings.growth_hours(conn, now) if storage.PEAK_FROM <= h < storage.PEAK_UNTIL),
-        storage.PEAK_DEFAULT,
-    )
+    hour = next((h for h in learnings.growth_hours(conn, now) if h >= 12), storage.PEAK_DEFAULT)
     with conn:
         for pillar, day in zip(selected, POSTING_DAYS, strict=True):
             slot = datetime.combine(first + timedelta(days=day), time(hour), LONDON)

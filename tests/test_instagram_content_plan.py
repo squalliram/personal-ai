@@ -20,7 +20,7 @@ class ContentPlanTests(unittest.TestCase):
         self.addCleanup(self.conn.close)
 
     def test_week_has_stable_london_slots_and_never_repeats_adjacent_pillars(self):
-        with patch.object(content_plan.learnings, "growth_hours", side_effect=[[], [17], []]):
+        with patch.object(content_plan.learnings, "growth_hours", side_effect=[[], [10, 14, 17], []]):
             for n in range(3):
                 day = MONDAY + timedelta(weeks=n)
                 content_plan.ensure_week(self.conn, day)
@@ -29,7 +29,7 @@ class ContentPlanTests(unittest.TestCase):
         timings = [datetime.fromisoformat(e["slot"]) for e in entries]
         pillars = [e["pillar"] for e in entries]
         self.assertEqual([t.weekday() for t in timings], [0, 2, 4] * 3)
-        self.assertEqual([t.hour for t in timings], [18] * 3 + [17] * 3 + [18] * 3)
+        self.assertEqual([t.hour for t in timings], [18] * 3 + [14] * 3 + [18] * 3)
         self.assertNotEqual(timings[0].utcoffset(), timings[3].utcoffset())
         self.assertTrue(all(a != b for a, b in zip(pillars, pillars[1:], strict=False)))
         self.assertEqual(len(set(pillars[1::3])), 1)
