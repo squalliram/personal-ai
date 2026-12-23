@@ -1525,7 +1525,8 @@
             card(job.name, statusBadge(STATUS_LABELS[job.status] || job.status, job.status,
               job.status === "operational" ? "done" : job.status === "failed" ? "failed"
                 : ["degraded", "stale"].includes(job.status) ? "warning" : "info"),
-            el("p", {}, job.summary), muted(job.trigger)))));
+            el("p", {}, job.summary), muted(job.trigger),
+            job.stop_control?.effective === false ? muted(`${job.stop_control.script}: ${job.stop_control.note}`) : null))));
   }
 
   function executionLog(jobs) {

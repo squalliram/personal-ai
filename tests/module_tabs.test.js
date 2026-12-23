@@ -829,6 +829,7 @@ test("Returning to an unchanged Inbox keeps the Archive tab usable", async () =>
 test("Settings Logs contains audit and consolidated automation history, not the Automations tab", async () => {
   const jobs = {automations: [
     {name: "Energy refresh", status: "failed", summary: "Check meter", trigger: "Cron",
+      stop_control: {effective: false, script: "scripts/stop-energy.sh", note: "It does not remove or pause the cron entry."},
       local_cron: {state: "available", marked_entries: 1},
       execution_history: [{started_at: "2027-06-07T08:00:00Z", status: "failed", error_category: "fixture failure"}]},
     {name: "Daily briefing", status: "operational", summary: "Ready", trigger: "Manual",
@@ -847,6 +848,7 @@ test("Settings Logs contains audit and consolidated automation history, not the 
   assert.ok(!requests.includes("api/v1/agents"));
   const automations = (await section("automations", params)).view;
   assert.match(automations.textContent, /Energy refresh.*Failed.*Check meter.*Daily briefing.*Operational/);
+  assert.match(automations.textContent, /scripts\/stop-energy\.sh: It does not remove or pause the cron entry/);
   assert.ok(automations.nodes("a").some((a) => a.attributes.href === "#settings/logs"));
   assert.doesNotMatch(automations.textContent, /Execution history|fixture failure|Phase 5/);
   const empty = await section("settings", {"api/v1/automations": {automations: []}}, {refresh: false});
