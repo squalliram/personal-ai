@@ -2579,13 +2579,14 @@
 
   function waitingClipsCard(clips, canDecide) {
     if (!clips.length) return null;
-    return card("Your clips waiting", muted(`Oldest first: the first clip becomes the next daily reel. ${clips.length} waiting.`),
+    return card("Your clips", muted(`Oldest eligible clip first. ${clips.filter((clip) => !clip.review_error).length} waiting.`),
       clips.map((clip, index) => {
         const status = el("p", { class: "muted", role: "status" });
         const remove = canDecide ? el("button", { type: "button" }, "Delete") : null;
         if (remove) remove.addEventListener("click", () => deleteClip(clip, remove, status));
         return el("div", { class: "ig-upload-item" },
-          el("p", {}, el("strong", {}, index === 0 ? "Next: " : `${index + 1}. `), clip.note),
+          el("p", {}, el("strong", {}, clip.review_error ? "Skipped: " : index === 0 ? "Next: " : `${index + 1}. `), clip.note),
+          clip.review_error ? muted(clip.review_error) : null,
           el("p", { class: "muted" }, `${clip.seconds === null ? "Clip" : `${Math.round(clip.seconds)} s clip`} · added ${when(clip.created_at)}`),
           remove ? el("div", { class: "ig-actions" }, remove) : null, status);
       }));
@@ -2613,13 +2614,14 @@
 
   function waitingCard(uploads, canDecide) {
     if (!uploads.length) return null;
-    return card("Your photos waiting", muted(`Oldest first: the first set becomes the next daily draft. ${uploads.length} waiting.`),
+    return card("Your photos", muted(`Oldest eligible set first. ${uploads.filter((upload) => !upload.review_error).length} waiting.`),
       uploads.map((upload, index) => {
         const status = el("p", { class: "muted", role: "status" });
         const remove = canDecide ? el("button", { type: "button" }, "Delete") : null;
         if (remove) remove.addEventListener("click", () => deleteUpload(upload, remove, status));
         return el("div", { class: "ig-upload-item" },
-          el("p", {}, el("strong", {}, index === 0 ? "Next: " : `${index + 1}. `), upload.note),
+          el("p", {}, el("strong", {}, upload.review_error ? "Skipped: " : index === 0 ? "Next: " : `${index + 1}. `), upload.note),
+          upload.review_error ? muted(upload.review_error) : null,
           el("p", { class: "muted" }, `${upload.photos} photo${upload.photos === 1 ? "" : "s"} · added ${when(upload.created_at)}`),
           el("div", { class: "ig-slides ig-thumbs" }, Array.from({ length: upload.photos }, (_, i) =>
             el("img", { src: uploadPhotoUrl(upload, i + 1), alt: `Photo ${i + 1}`, width: "135", height: "169", loading: "lazy" }))),

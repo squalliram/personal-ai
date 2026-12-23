@@ -586,10 +586,20 @@ class DailyFromUploadTests(Fixture):
 
     def test_weak_drafts_are_retried_without_queueing_for_approval(self):
         upload_id = self.add_upload()
-        ai = PhotoAI([photo_draft(topic="first"), {"category": "nope"}, photo_draft(topic="third")], [[40], [60]])
-        self.assertEqual(self.tick(ai), "failed")
-        self.assertTrue(uploads.is_waiting(self.conn, upload_id))
-        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM drafts").fetchone()[0], 0)
+        next_id = self.add_upload(when="2026-11-11T10:00:00+00:00")
+        ai = PhotoAI(
+            [photo_draft(topic="first"), {"category": "nope"}, photo_draft(topic="third"), photo_draft(topic="next")],
+            [[40], [60], [85]],
+        )
+        self.assertEqual(self.tick(ai), "ok")
+        self.assertIsNone(uploads.oldest(self.conn))
+        rejected = self.conn.execute(
+            "SELECT draft_id, review_error FROM uploads WHERE upload_id=?", (upload_id,)
+        ).fetchone()
+        self.assertEqual(tuple(rejected), (None, "No draft passed text review after 3 attempts."))
+        self.assertFalse(uploads.is_waiting(self.conn, next_id))
+        self.assertEqual([r[0] for r in self.conn.execute("SELECT topic FROM drafts")], ["next"])
+        self.assertTrue(uploads.delete(self.conn, self.media, upload_id))
         creates = [payload for system, payload in ai.calls if "owner took the attached photos" in system]
         self.assertEqual(creates[1]["feedback_on_weak_drafts"], ["first: note 40"])
 

@@ -371,8 +371,7 @@ def make_drafts(conn, env: dict, media_dir: Path, now: datetime | None = None) -
     wanted, stored = DAILY_DRAFTS - have, 0
     try:
         rules = drafts.load_rules(Path(skills).expanduser() if skills else None)
-        owner_rules = rules
-        alternate = False
+        base_owner_rules = rules
         if entry:
             pillar = PILLARS[entry["pillar"]]
             rules = (
@@ -381,67 +380,80 @@ def make_drafts(conn, env: dict, media_dir: Path, now: datetime | None = None) -
                 f"{rules}"
             )
         voice = _read(env.get("INSTAGRAM_VOICE_FILE", "agents/instagram-voice.md"))
-        clip = _queued_clip(conn, media_dir, note_matches=recipe_series.is_recipe) if series else None
-        recipe_upload = (
-            uploads.oldest(conn, note_matches=recipe_series.is_recipe)
-            if series and clip is None and render.can_render("photos")
-            else None
-        )
-        if entry:
-
-            def matches(note):
-                return pillar.casefold() in note.casefold()
-
-            clip = _queued_clip(conn, media_dir, note_matches=matches)
-            if clip is None and render.can_render("photos"):
-                recipe_upload = uploads.oldest(conn, note_matches=matches)
-            if clip is None and recipe_upload is None:
-                retired = content_plan.replacements(conn, entry["week"])
-                protected_names = [name.casefold() for key, name in PILLARS.items() if key not in retired]
-
-                def untagged(note):
-                    folded = note.casefold()
-                    return not any(name in folded for name in protected_names)
-
-                clip = _queued_clip(conn, media_dir, note_matches=untagged)
-                if clip is None and render.can_render("photos"):
-                    recipe_upload = uploads.oldest(conn, note_matches=untagged)
-                alternate = clip is not None or recipe_upload is not None
-                if alternate:
-                    owner_rules = (
-                        "Use only claims supported by the owner's note. Keep the framing within cosy seasonal "
-                        "home cooking, using UK measures and prices.\n" + owner_rules
-                    )
-        elif clip is None and recipe_upload is None:
-            clip = _queued_clip(conn, media_dir)
-        if entry and entry["pillar"] == "east-london" and clip is None and recipe_upload is None:
-            return "skipped"
-        if clip is not None:
-            rendered = render.can_render("clip")
-            clip_rules = owner_rules if alternate else rules
-            if series and recipe_series.is_recipe(clip["note"]):
-                clip_rules = f"{recipe_series.GUIDANCE}\n{rules}"
-            draft = drafts.generate_from_clip(
-                conn, ai, now, clip, rules=clip_rules, voice=voice, rendered=rendered, media_dir=media_dir
+        while stored < wanted:
+            alternate, owner_rules = False, base_owner_rules
+            clip = _queued_clip(conn, media_dir, note_matches=recipe_series.is_recipe) if series else None
+            recipe_upload = (
+                uploads.oldest(conn, note_matches=recipe_series.is_recipe)
+                if series and clip is None and render.can_render("photos")
+                else None
             )
-            if draft is None:
-                raise AIError("the agents wrote no usable reel from your clip")
-            if alternate:
-                draft["reel"]["pillar_match"] = False
-            stored += drafts.store_clip_draft(conn, draft, clip, media_dir, now, **slot_args) is not None
-        if stored < wanted and not render.can_render("photos"):
-            raise AIError("photo reel rendering unavailable; queued photos preserved")
-        upload = (recipe_upload or (None if entry else uploads.oldest(conn))) if stored < wanted else None
-        if upload is not None:
-            upload_rules = owner_rules if alternate else rules
-            if series and recipe_series.is_recipe(upload["note"]):
-                upload_rules = f"{recipe_series.GUIDANCE}\n{rules}"
-            draft = drafts.generate_from_upload(conn, ai, now, upload, media_dir, rules=upload_rules, voice=voice)
-            if draft is None:
-                raise AIError("the agents wrote no usable post from your photos")
-            if alternate:
-                draft["reel"]["pillar_match"] = False
-            stored += drafts.store_upload_draft(conn, draft, upload, media_dir, now, **slot_args) is not None
+            if entry:
+
+                def matches(note):
+                    return pillar.casefold() in note.casefold()
+
+                clip = _queued_clip(conn, media_dir, note_matches=matches)
+                if clip is None and render.can_render("photos"):
+                    recipe_upload = uploads.oldest(conn, note_matches=matches)
+                if clip is None and recipe_upload is None:
+                    retired = content_plan.replacements(conn, entry["week"])
+                    protected_names = [name.casefold() for key, name in PILLARS.items() if key not in retired]
+
+                    def untagged(note, protected_names=protected_names):
+                        folded = note.casefold()
+                        return not any(name in folded for name in protected_names)
+
+                    clip = _queued_clip(conn, media_dir, note_matches=untagged)
+                    if clip is None and render.can_render("photos"):
+                        recipe_upload = uploads.oldest(conn, note_matches=untagged)
+                    alternate = clip is not None or recipe_upload is not None
+                    if alternate:
+                        owner_rules = (
+                            "Use only claims supported by the owner's note. Keep the framing within cosy seasonal "
+                            "home cooking, using UK measures and prices.\n" + owner_rules
+                        )
+            elif clip is None and recipe_upload is None:
+                clip = _queued_clip(conn, media_dir)
+            if entry and entry["pillar"] == "east-london" and clip is None and recipe_upload is None:
+                return "skipped"
+            if clip is not None:
+                rendered = render.can_render("clip")
+                clip_rules = owner_rules if alternate else rules
+                if series and recipe_series.is_recipe(clip["note"]):
+                    clip_rules = f"{recipe_series.GUIDANCE}\n{rules}"
+                try:
+                    draft = drafts.generate_from_clip(
+                        conn, ai, now, clip, rules=clip_rules, voice=voice, rendered=rendered, media_dir=media_dir
+                    )
+                except drafts.TextReviewExhausted as exc:
+                    clips.reject_review(conn, clip["clip_id"], str(exc))
+                    continue
+                if draft is None:
+                    raise AIError("the agents wrote no usable reel from your clip")
+                if alternate:
+                    draft["reel"]["pillar_match"] = False
+                stored += drafts.store_clip_draft(conn, draft, clip, media_dir, now, **slot_args) is not None
+            if stored < wanted and not render.can_render("photos"):
+                raise AIError("photo reel rendering unavailable; queued photos preserved")
+            upload = (recipe_upload or (None if entry else uploads.oldest(conn))) if stored < wanted else None
+            if upload is not None:
+                upload_rules = owner_rules if alternate else rules
+                if series and recipe_series.is_recipe(upload["note"]):
+                    upload_rules = f"{recipe_series.GUIDANCE}\n{rules}"
+                try:
+                    draft = drafts.generate_from_upload(
+                        conn, ai, now, upload, media_dir, rules=upload_rules, voice=voice
+                    )
+                except drafts.TextReviewExhausted as exc:
+                    uploads.reject_review(conn, upload["upload_id"], str(exc))
+                    continue
+                if draft is None:
+                    raise AIError("the agents wrote no usable post from your photos")
+                if alternate:
+                    draft["reel"]["pillar_match"] = False
+                stored += drafts.store_upload_draft(conn, draft, upload, media_dir, now, **slot_args) is not None
+            break
         dropped: list[str] = []
         if stored < wanted:
             if series:

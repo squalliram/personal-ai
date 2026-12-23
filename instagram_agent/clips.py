@@ -34,7 +34,8 @@ CREATE TABLE IF NOT EXISTS clips (
     facts TEXT,
     draft_id TEXT,
     used_at TEXT,
-    music TEXT
+    music TEXT,
+    review_error TEXT
 )
 """
 
@@ -246,9 +247,15 @@ def oldest(conn: sqlite3.Connection, *, note_matches=None):
     with conn:
         uploads.add_columns(conn, "clips")
     rows = conn.execute(
-        "SELECT clip_id, created_at, note, facts, music FROM clips WHERE status='waiting' ORDER BY created_at, clip_id"
+        "SELECT clip_id, created_at, note, facts, music FROM clips "
+        "WHERE status='waiting' AND review_error IS NULL ORDER BY created_at, clip_id"
     )
     return next((row for row in rows if note_matches is None or note_matches(row["note"])), None)
+
+
+def reject_review(conn: sqlite3.Connection, clip_id: str, reason: str) -> None:
+    with conn:
+        conn.execute("UPDATE clips SET review_error=? WHERE clip_id=? AND status='waiting'", (reason, clip_id))
 
 
 def is_waiting(conn: sqlite3.Connection, clip_id: str) -> bool:

@@ -595,6 +595,11 @@ def _trim(raw, seconds: float) -> dict:
     return {"in": start, "out": min(end, start + video.MAX_SECONDS)}
 
 
+class TextReviewExhausted(Exception):
+    def __init__(self):
+        super().__init__(f"No draft passed text review after {MAX_ROUNDS} attempts.")
+
+
 def generate_from_upload(
     conn, ai: AI, now: datetime, upload, media_dir: Path, *, rules: str = "", voice: str = ""
 ) -> dict | None:
@@ -640,6 +645,8 @@ def generate_from_upload(
         if draft["review_score"] >= PASS_SCORE:
             return draft
         feedback = [f"{draft['topic']}: {draft['review_notes'] or 'scored too low'}"]
+    if feedback:
+        raise TextReviewExhausted
     return None
 
 
@@ -741,6 +748,8 @@ def generate_from_clip(
         if draft["review_score"] >= PASS_SCORE:
             return draft
         feedback = [f"{draft['topic']}: {draft['review_notes'] or 'scored too low'}"]
+    if feedback:
+        raise TextReviewExhausted
     return None
 
 
