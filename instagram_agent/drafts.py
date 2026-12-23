@@ -228,7 +228,7 @@ TOTAL_TIMES = (
     re.compile(rf"\b{RECIPE_TIME}\s*(?:total\b|from start to finish\b)", re.I),
     re.compile(
         rf"(?:^|(?<=[.!?\n]))[ \t]*(?:this (?:recipe|dish) )?takes\s+{RECIPE_TIME}"
-        r"(?![ \t]*\.?[ \t]*to\b)(?=[ \t]*(?:[.!?\n]|$))",
+        r"(?!(?:(?<=min)|(?<=mins)|(?<=hr)|(?<=hrs))\.[ \t]+(?-i:to)\b)(?=[ \t]*(?:[.!?\n]|$))",
         re.I,
     ),
 )

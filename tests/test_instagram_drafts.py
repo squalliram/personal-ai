@@ -235,6 +235,7 @@ class DraftTests(unittest.TestCase):
             ("Ready in 1 hour 30 minutes. Bake for 75 minutes. Total: 90 min.", 99),
             ("Ready in 1 hour and 30–45 minutes. Total: 100 min.", 99),
             ("Ready in 1–2 hours 30 minutes. Total: 150 min.", 99),
+            ("Ready in 1 hour 30 minutes. Total: 60 min.", 0),
             ("Ready in 1 hour 30 minutes. Bake for 95 minutes.", 0),
         ]:
             with self.subTest(caption=caption):
@@ -267,6 +268,23 @@ class DraftTests(unittest.TestCase):
                 draft = {**drafts.normalise(raw_draft("Bean soup")), "caption": caption}
                 drafts.review(FakeAI([], [[99]]), drafts.context(self.conn, MORNING), [draft], rules="")
                 self.assertEqual(draft["review_score"], 99)
+
+    def test_takes_total_is_not_excluded_by_the_next_sentence(self):
+        for duration, boundary in [
+            ("20 minutes", ". "),
+            ("20 mins", ". "),
+            ("20 minutes", "! "),
+            ("20 minutes", "? "),
+            ("20 minutes", "\n"),
+        ]:
+            with self.subTest(duration=duration, boundary=boundary):
+                draft = {
+                    **drafts.normalise(raw_draft("Bean soup")),
+                    "caption": f"Takes {duration}{boundary}To serve, add lime. Bake for 45 minutes.",
+                }
+                drafts.review(FakeAI([], [[99]]), drafts.context(self.conn, MORNING), [draft], rules="")
+                self.assertEqual(draft["review_score"], 0)
+                self.assertIn("shorter than a stated step", draft["review_notes"])
 
     def test_text_review_rejects_conflicting_totals_or_an_impossible_step_but_allows_overlap(self):
         drafts_to_review = [
