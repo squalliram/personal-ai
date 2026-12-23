@@ -242,19 +242,23 @@ class DraftTests(unittest.TestCase):
                 drafts.review(FakeAI([], [[99]]), drafts.context(self.conn, MORNING), [draft], rules="")
                 self.assertEqual(draft["review_score"], score)
 
-    def test_step_duration_headings_are_not_recipe_totals(self):
-        for topic, score in [("20-minute simmer for bean stew", 99), ("40 minutes of simmering", 0)]:
+    def test_ambiguous_headings_are_neither_recipe_totals_nor_steps(self):
+        for topic, caption in [
+            ("20-minute simmer for bean stew", "Prep: 10 min. Simmer for 20 min. Total: 30 min."),
+            ("30-minute roast chicken", "Ready in 20 minutes."),
+            ("20 minutes of active prep", "Total time: 30 minutes."),
+        ]:
             with self.subTest(topic=topic):
                 draft = {
                     **drafts.normalise(raw_draft(topic)),
-                    "caption": "Prep: 10 min. Total: 30 min.",
+                    "caption": caption,
                 }
                 drafts.review(FakeAI([], [[99]]), drafts.context(self.conn, MORNING), [draft], rules="")
-                self.assertEqual(draft["review_score"], score)
+                self.assertEqual(draft["review_score"], 99)
 
     def test_text_review_rejects_conflicting_totals_or_an_impossible_step_but_allows_overlap(self):
         drafts_to_review = [
-            {**drafts.normalise(raw_draft("15-minute soup")), "caption": "Ready in 20 minutes."},
+            {**drafts.normalise(raw_draft("Soup: ready in 15 minutes")), "caption": "Takes 20 minutes."},
             {**drafts.normalise(raw_draft("Bean soup")), "caption": "Ready in 20 minutes. Bake for 45 minutes."},
             {
                 **drafts.normalise(raw_draft("Bean soup")),

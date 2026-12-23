@@ -226,15 +226,15 @@ RECIPE_TIME = rf"(?:{RECIPE_NUMBER_RANGE}[\s-]*(?:hours?|hrs?)\b(?:\s*(?:and\s+)
 TOTAL_TIMES = (
     re.compile(rf"\b(?:total(?:\s+time)?\s*[:=]?\s*|(?:ready|done|on the table)\s+in\s+){RECIPE_TIME}", re.I),
     re.compile(rf"\b{RECIPE_TIME}\s*(?:total\b|from start to finish\b)", re.I),
+    re.compile(
+        rf"(?:^|(?<=[.!?\n]))[ \t]*(?:this (?:recipe|dish) )?takes\s+{RECIPE_TIME}(?=[ \t]*(?:[.!?\n]|$))", re.I
+    ),
 )
-RECIPE_STEPS = r"bake|roast|cook|simmer|boil|fry|chill|rest|marinate|prep|proof|steam|grill"
 STEP_TIME = re.compile(
-    rf"\b(?:{RECIPE_STEPS})"
-    rf"(?:\s+(?:time\s+)?|(?:\s+time)?\s*[:=]\s*|\b[^.!,;\n]{{0,35}}?\s+for\s+){RECIPE_TIME}",
+    rf"\b(?:bake|roast|cook|simmer|boil|fry|chill|rest|marinate|prep|proof|steam|grill)\b"
+    rf"[^.!,;:\n]{{0,35}}?[ \t]+for[ \t]+{RECIPE_TIME}",
     re.I,
 )
-QUICK_HOOK = re.compile(rf"^\W*{RECIPE_TIME}(?=\s+\w)", re.I)
-STEP_LABEL = re.compile(rf"\s+(?:of\s+)?(?:(?:{RECIPE_STEPS})(?:s|ing)?|baking|frying|marinating|prepping)\b", re.I)
 
 
 def _minute_range(match: re.Match) -> tuple[float, float]:
@@ -261,13 +261,6 @@ def _text_review_issue(draft: dict) -> str | None:
     text = "\n".join([draft["topic"], *openings, *slides[1:]])
     totals = [_minute_range(match) for pattern in TOTAL_TIMES for match in pattern.finditer(text)]
     steps = [_minute_range(match)[0] for match in STEP_TIME.finditer(text)]
-    for heading in [draft["topic"], *openings]:
-        if match := QUICK_HOOK.match(heading):
-            duration = _minute_range(match)
-            if STEP_LABEL.match(heading, match.end()):
-                steps.append(duration[0])
-            else:
-                totals.append(duration)
     if totals:
         total_max = min(end for _, end in totals)
         if total_max < max(start for start, _ in totals):
