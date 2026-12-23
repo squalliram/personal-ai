@@ -102,7 +102,7 @@ def alternate(reel: str | None) -> bool:
 
 
 def rows(conn, now, auto_publish=False):
-    from .publish import held, rendered, will_post
+    from .publish import held, manual, rendered, will_post
 
     if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='content_plan'").fetchone():
         return []
@@ -128,7 +128,11 @@ def rows(conn, now, auto_publish=False):
         elif draft_status == "approved" and draft["kind"] == "reel" and not storage.text_review_passed(score):
             status = "Blocked by text review"
         elif draft_status == "approved":
-            status = "Scheduled" if auto_publish and entry["scheduled_for"] and rendered(draft) else "Approved"
+            status = (
+                "Scheduled"
+                if auto_publish and entry["scheduled_for"] and rendered(draft) and not manual(draft)
+                else "Approved"
+            )
         entry.update(
             status=status,
             alternate=metadata.get("pillar_match") is False,

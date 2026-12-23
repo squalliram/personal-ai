@@ -168,7 +168,7 @@ For the controlled first post:
 
 Before rolling back to a version without the reel text-review gate, turn automatic publishing off on the deployed version and wait for any in-progress `daily` run to finish. Keep publishing off until older approvals below 70 have been reconciled; the old worker may otherwise treat them as eligible.
 
-Pause the Instagram `daily` cron before switching versions, and keep it paused while the old worker is deployed if any owner media is marked **Skipped**. The old worker ignores those markers and can consume the queued media even with automatic publishing off. Resume the cron on a version that honors the markers, or have the owner resolve the skipped uploads and clips first.
+Pause the Instagram `daily` cron before switching versions. Do not resume it until the deployed worker honors both **Skipped** and temporary review retry delays: the old worker ignores both and can consume the queued media even with automatic publishing off.
 
 - **What posts:** only owner-approved reels with a text review score of at least 70 and a passing image review, subject to the usual render and scheduling checks.
 - **When:** at `max(scheduled_for, created_at + 1 hour)`, so there is always at least an hour to reject a draft. A draft more than 3 hours past its time is skipped rather than posted late.

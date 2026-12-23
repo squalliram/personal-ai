@@ -97,6 +97,15 @@ class ContentPlanTests(unittest.TestCase):
             self.conn.execute("UPDATE drafts SET status='published' WHERE draft_id='dish'")
         self.assertEqual(content_plan.rows(self.conn, MONDAY, True)[0]["status"], "Posted")
 
+    def test_an_approved_manual_handoff_is_not_scheduled_in_the_calendar(self):
+        content_plan.ensure_week(self.conn, MONDAY)
+        entry = content_plan.slot_today(self.conn, MONDAY)
+        self.add_draft(entry, "dish", "Soup", reviewed=True)
+        self.assertTrue(storage.decide_draft(self.conn, "dish", "approved", MONDAY.isoformat()))
+        self.assertEqual(content_plan.rows(self.conn, MONDAY, True)[0]["status"], "Scheduled")
+        self.assertEqual(storage.take_for_app(self.conn, "dish", MONDAY.isoformat()), "ok")
+        self.assertEqual(content_plan.rows(self.conn, MONDAY, True)[0]["status"], "Approved")
+
     def test_a_legacy_approval_below_the_floor_is_not_scheduled_in_the_calendar(self):
         content_plan.ensure_week(self.conn, MONDAY)
         self.add_draft(content_plan.slot_today(self.conn, MONDAY), "dish", "Soup", reviewed=True)
