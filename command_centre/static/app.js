@@ -1538,8 +1538,9 @@
     return card("Automation & cron history", cron.length ? keyValues(cron) : null,
       runs.length ? table([["Started", (r) => when(r.started_at)], ["Automation", (r) => r.job],
         ["Result", (r) => r.status || (r.error_count ? "errors" : "completed")],
-        ["Detail", (r) => r.error_category || (r.error_count !== undefined ? plural(r.error_count, "connector error")
-          : r.drafts !== undefined ? plural(r.drafts, "draft") : "—")]], runs)
+        ["Detail", (r) => r.drafts !== undefined
+          ? [plural(r.drafts, "draft"), r.error || r.error_category].filter(Boolean).join(" · ")
+          : r.error_category || (r.error_count !== undefined ? plural(r.error_count, "connector error") : "—")]], runs)
         : emptyState("No executions recorded.", "logs"));
   }
 

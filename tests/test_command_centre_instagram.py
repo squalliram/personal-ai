@@ -333,6 +333,20 @@ class InstagramAcrossJarvisTests(unittest.TestCase):
         self.assertEqual(job["execution_history"][0]["status"], "ok")
         self.assertEqual(job["execution_history"][0]["drafts"], 3)
 
+    def test_automation_history_preserves_drafting_errors_and_counts(self):
+        self.seed()
+        conn = storage.connect(self.db)
+        with conn:
+            storage.record_run(conn, "2026-11-12", "2026-11-12T10:00:00+00:00", "failed", 0, "Provider unavailable")
+            storage.record_run(conn, "2026-11-12", "2026-11-12T10:15:00+00:00", "partial", 1, "Render failed")
+        conn.close()
+        jobs = self.get(self.client(), "/api/v1/automations")["automations"]
+        history = next(j for j in jobs if j["id"] == "instagram-daily")["execution_history"]
+        self.assertEqual(
+            [(run["status"], run["drafts"], run["error"]) for run in history],
+            [("partial", 1, "Render failed"), ("failed", 0, "Provider unavailable")],
+        )
+
     def test_malformed_slides_do_not_break_the_overview(self):
         self.seed(("2026-11-12T10:00:00+00:00", "ok"))
         conn = storage.connect(self.db)

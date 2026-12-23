@@ -771,6 +771,8 @@ test("Settings Logs contains audit and consolidated automation history, not the 
       execution_history: [{started_at: "2027-06-07T08:00:00Z", status: "failed", error_category: "fixture failure"}]},
     {name: "Daily briefing", status: "operational", summary: "Ready", trigger: "Manual",
       execution_history: [{started_at: "2027-06-07T09:00:00Z", error_count: 0}]},
+    {name: "Instagram daily drafts", status: "degraded", summary: "Partial run", trigger: "Cron",
+      execution_history: [{started_at: "2027-06-07T07:00:00Z", status: "partial", drafts: 1, error: "Render failed"}]},
   ]};
   const params = {"api/v1/automations": jobs, "api/v1/audit?page=1&per_page=25": {
     actions: [], entries: [{at: "2027-06-07T09:00:00Z", actor: "owner", action: "sign_in", outcome: "ok"}],
@@ -779,6 +781,7 @@ test("Settings Logs contains audit and consolidated automation history, not the 
   const {view, requests} = await section("settings", params, {refresh: false});
   const logs = view.nodes("section").find((item) => item.attributes.id === "settings-logs");
   assert.match(logs.textContent, /Audit log.*sign_in.*Automation & cron history.*1 marked entry.*Daily briefing.*completed.*Energy refresh.*fixture failure/);
+  assert.match(logs.textContent, /Instagram daily drafts.*partial.*1 draft · Render failed/);
   assert.ok(!requests.includes("api/v1/agents"));
   const automations = (await section("automations", params)).view;
   assert.match(automations.textContent, /Energy refresh.*Failed.*Check meter.*Daily briefing.*Operational/);
