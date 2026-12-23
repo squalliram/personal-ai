@@ -8,6 +8,8 @@ The [CodeRabbit findings log](../../.github/workflows/coderabbit-findings.yml) w
 
 In **Settings → Secrets and variables → Actions**, add the repository secret **`CODERABBIT_FINDINGS_PR_TOKEN`**. Use a fine-grained PAT scoped only to `squalliram/personal-ai` with **Contents: Read and write** and **Pull requests: Read and write** (GitHub grants **Metadata: Read** automatically). The workflow uses the built-in read-only GitHub token to collect findings.
 
+If the replacement PAT belongs to a different account, close any open refresh PR created by the previous account before rerunning the workflow.
+
 To refresh by hand:
 
 ```bash

@@ -67,8 +67,12 @@ jobs:
           remote_sha=${remote_head%%$'\t'*}
           if [[ -n "$pr_url" ]]; then
             actor=$(gh api user --jq '.login')
-            if [[ -z "$remote_sha" || "$pr_sha" != "$remote_sha" || "$pr_author" != "$actor" ]]; then
-              echo "::error::The findings PR author or head does not match the expected refresh branch."
+            if [[ "$pr_author" != "$actor" ]]; then
+              echo "::error::The refresh PR belongs to $pr_author, but the PAT belongs to $actor. Close the old refresh PR and rerun."
+              exit 1
+            fi
+            if [[ -z "$remote_sha" || "$pr_sha" != "$remote_sha" ]]; then
+              echo "::error::The findings PR head does not match the refresh branch."
               exit 1
             fi
           fi
@@ -86,12 +90,19 @@ jobs:
           fi
 
           if [[ "$unchanged" == true ]]; then
-            if [[ "$(gh pr view "$pr_url" --json headRefOid --jq '.headRefOid')" != "$remote_sha" ]]; then
-              echo "::error::The findings PR changed before cleanup; refusing to close it."
-              exit 1
-            fi
-            gh pr close "$pr_url" --comment "Closing stale refresh PR because docs/coderabbit/findings.md already matches main."
             git_with_pat push --force-with-lease="$ref:$remote_sha" origin ":$ref"
+            remaining_pr=$(gh pr view "$pr_url" --json state,headRefOid --jq '[.state, .headRefOid] | @tsv')
+            read -r pr_state pr_sha <<< "$remaining_pr"
+            reason="Closing stale refresh PR because docs/coderabbit/findings.md already matches main."
+            if [[ "$pr_state" == OPEN ]]; then
+              if [[ "$pr_sha" != "$remote_sha" ]]; then
+                echo "::error::The findings PR changed during cleanup; refusing to close it."
+                exit 1
+              fi
+              gh pr close "$pr_url" --comment "$reason"
+            elif [[ "$pr_state" == CLOSED ]]; then
+              gh pr comment "$pr_url" --body "$reason"
+            fi
             exit 0
           fi
 
