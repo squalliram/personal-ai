@@ -485,6 +485,16 @@ class PublishTests(PublishCase):
         self.assertEqual(self.tick(FakeGraph()), "published 0, failed 0")
         self.assertIsNone(self.conn.execute("SELECT 1 FROM examples").fetchone())
 
+    def test_a_legacy_approval_with_a_low_score_never_reaches_meta(self):
+        draft_id = self.add()
+        with self.conn:
+            self.conn.execute("UPDATE drafts SET review_score=69 WHERE draft_id=?", (draft_id,))
+        graph = FakeGraph()
+        self.assertEqual(publish.due(self.conn, DUE), [])
+        self.assertEqual(self.tick(graph), "published 0, failed 0")
+        self.assertEqual(graph.posts, [])
+        self.assertEqual(self.checked, [])
+
     def test_veto_window_is_at_least_an_hour_after_creation(self):
         late = datetime(2026, 11, 12, 17, 50, tzinfo=timezone.utc)
         self.add(made=late)
