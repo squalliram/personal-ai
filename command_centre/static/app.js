@@ -505,7 +505,8 @@
       const result = await (vault ? playVault("lock", revoke) : revoke);
       if (result.ok || result.status === 401) {
         history.replaceState(null, "", location.pathname + location.search);
-        showLogin("You have signed out.", false);
+        showLogin(result.data?.audit_recorded === false
+          ? "You have signed out, but the audit entry could not be recorded." : "You have signed out.", false);
       }
       else $("view-status").textContent = "Sign-out did not complete. Try again.";
     } finally {

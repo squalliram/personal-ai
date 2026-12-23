@@ -362,6 +362,7 @@ test("Career renders editorial editions, unknowns, and a read-only offline snaps
   assert.equal(posted.ended, data.session_id);
   assert.equal(nodes.get("view").textContent, "");
   await retry.finish();
+  assert.match(nodes.get("login-status").textContent, /signed out.*audit entry could not be recorded/);
 
   for (const offline of [false, true]) {
     context.resetReload();

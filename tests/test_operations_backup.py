@@ -85,10 +85,19 @@ class OperationsBackupTests(unittest.TestCase):
             result = self.run_backup(home, checkout, env)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertFalse(backup.exists())
-            result = self.run_backup(home, checkout, {**env, "CAREER_DB_FOR_BACKUP": str(source)}, prefix="umask 022\n")
+            result = self.run_backup(home, checkout, {**env, "COMMAND_CENTRE_CAREER_DB": str(source)})
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertTrue(backup.exists())
+            backup.unlink()
+            missing = source.with_name("missing.sqlite3")
+            result = self.run_backup(
+                home,
+                checkout,
+                {**env, "CAREER_DB_FOR_BACKUP": str(source), "COMMAND_CENTRE_CAREER_DB": str(missing)},
+                prefix="umask 022\n",
+            )
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(stat.S_IMODE(backup.stat().st_mode), 0o600)
-            missing = source.with_name("missing.sqlite3")
             result = self.run_backup(home, checkout, {**env, "CAREER_DB_FOR_BACKUP": str(missing)})
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("The selected Career database does not exist.", result.stderr)
