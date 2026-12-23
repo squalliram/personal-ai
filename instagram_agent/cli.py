@@ -48,6 +48,7 @@ DEFAULT_MEDIA = Path("data/instagram/drafts")
 DAILY_FROM_HOUR = 9
 DAILY_ATTEMPTS = 3
 DAILY_DRAFTS = 1
+OWNER_MEDIA_PER_RUN = 3
 DAILY_REVIEW_REJECTIONS = 2
 
 INSIGHT_WINDOW = timedelta(days=30)
@@ -385,7 +386,9 @@ def make_drafts(conn, env: dict, media_dir: Path, now: datetime | None = None) -
         deferred_uploads: set[str] = set()
         queued_clip = partial(_queued_clip, conn, media_dir, skip_ids=deferred_clips)
         queued_upload = partial(uploads.oldest, conn, skip_ids=deferred_uploads)
-        while stored < wanted:
+        for _ in range(OWNER_MEDIA_PER_RUN):
+            if stored >= wanted:
+                break
             alternate, owner_rules = False, base_owner_rules
             clip = queued_clip(note_matches=recipe_series.is_recipe) if series else None
             recipe_upload = (
@@ -467,6 +470,8 @@ def make_drafts(conn, env: dict, media_dir: Path, now: datetime | None = None) -
                     draft["reel"]["pillar_match"] = False
                 stored += drafts.store_upload_draft(conn, draft, upload, media_dir, now, **slot_args) is not None
             break
+        else:
+            raise AIError("Owner media review limit reached; remaining queued media was not tried.")
         dropped: list[str] = []
         if stored < wanted:
             if series:

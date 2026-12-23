@@ -603,6 +603,18 @@ class DailyFromUploadTests(Fixture):
         creates = [payload for system, payload in ai.calls if "owner took the attached photos" in system]
         self.assertEqual(creates[1]["feedback_on_weak_drafts"], ["first: note 40"])
 
+    def test_one_run_caps_owner_media_review_work_and_preserves_the_remaining_queue(self):
+        for hour in range(9, 9 + cli.OWNER_MEDIA_PER_RUN):
+            self.add_upload(when=f"2026-11-11T{hour:02}:00:00+00:00")
+        remaining = self.add_upload(when="2026-11-11T18:00:00+00:00")
+        ai = PhotoAI([photo_draft()] * cli.OWNER_MEDIA_PER_RUN, [[] for _ in range(cli.OWNER_MEDIA_PER_RUN)])
+        self.assertEqual(self.tick(ai), "failed")
+        self.assertEqual(len(ai.seen), cli.OWNER_MEDIA_PER_RUN)
+        run = self.conn.execute("SELECT error FROM daily_runs").fetchone()
+        self.assertIn("Owner media review limit reached", run["error"])
+        self.assertTrue(uploads.is_waiting(self.conn, remaining))
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM drafts").fetchone()[0], 0)
+
     def test_a_missing_review_score_defers_the_upload_for_one_run(self):
         upload_id = self.add_upload()
         self.add_upload(when="2026-11-11T10:00:00+00:00")
