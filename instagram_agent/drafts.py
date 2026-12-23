@@ -223,17 +223,19 @@ GENERIC_OPENER = re.compile(r"^\W*co[sz]y\b", re.I)
 RECIPE_NUMBER_RANGE = r"(\d+(?:\.\d+)?)(?:\s*[–—-]\s*(\d+(?:\.\d+)?))?"
 RECIPE_MINUTES = rf"{RECIPE_NUMBER_RANGE}[\s-]*(?:minutes?|mins?)\b"
 RECIPE_TIME = rf"(?:{RECIPE_NUMBER_RANGE}[\s-]*(?:hours?|hrs?)\b(?:\s*(?:and\s+)?{RECIPE_MINUTES})?|{RECIPE_MINUTES})"
+RECIPE_STEPS = r"bake|roast|cook|simmer|boil|fry|chill|rest|marinate|prep|proof|steam|grill"
 TOTAL_TIMES = (
     re.compile(rf"\b(?:total(?:\s+time)?\s*[:=]?\s*|(?:ready|done|on the table)\s+in\s+){RECIPE_TIME}", re.I),
     re.compile(rf"\b{RECIPE_TIME}\s*(?:total\b|from start to finish\b)", re.I),
     re.compile(
         rf"(?:^|(?<=[.!?\n]))[ \t]*(?:this (?:recipe|dish) )?takes\s+{RECIPE_TIME}"
-        r"(?!(?:(?<=min)|(?<=mins)|(?<=hr)|(?<=hrs))\.[ \t]+(?-i:to)\b)(?=[ \t]*(?:[.!?\n]|$))",
+        rf"(?!(?:(?<=min)|(?<=mins)|(?<=hr)|(?<=hrs))\.[ \t]+to[ \t]+(?:{RECIPE_STEPS})\b)"
+        r"(?=[ \t]*(?:[.!?\n]|$))",
         re.I,
     ),
 )
 STEP_TIME = re.compile(
-    rf"\b(?:bake|roast|cook|simmer|boil|fry|chill|rest|marinate|prep|proof|steam|grill)\b"
+    rf"\b(?:{RECIPE_STEPS})\b"
     rf"[^.!,;:\n]{{0,35}}?[ \t]+for[ \t]+{RECIPE_TIME}",
     re.I,
 )

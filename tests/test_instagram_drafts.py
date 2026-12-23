@@ -263,6 +263,7 @@ class DraftTests(unittest.TestCase):
             "This recipe takes 10 min. to prep. Bake for 20 min.",
             "This dish takes 10 minutes to cook. Marinate for 20 min.",
             "Takes 10 min. to marinate. Cook for 20 min.",
+            "TAKES 10 MIN. TO PREP. BAKE FOR 20 MIN. TOTAL: 30 MIN.",
         ]:
             with self.subTest(caption=caption):
                 draft = {**drafts.normalise(raw_draft("Bean soup")), "caption": caption}
