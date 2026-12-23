@@ -74,7 +74,7 @@ class Element {
 const cards = vm.createContext({
   el: (tag, attrs, ...children) => new Element(tag, attrs, children),
   card: (title, ...children) => new Element('article', {}, children),
-  muted: text => text, keyValues: () => '', when: () => '', publishNote: () => '',
+  muted: text => text, keyValues: entries => new Element('dl', {}, entries.flat()), when: () => '', publishNote: () => '',
   reelScript: () => '', postKit: () => '', DRAFT_STATUS: {}, decide: () => {},
 });
 vm.runInContext(source.slice(source.indexOf('  function draftCard('), source.indexOf('  const MAX_PHOTOS =')), cards);
@@ -103,6 +103,7 @@ cards.draft = {
 };
 const weakDraft = vm.runInContext('draftCard(draft, true, true)', cards);
 assert.ok(textNodes(weakDraft).includes('Audio warning: '));
+assert.ok(textNodes(weakDraft).includes('Review score (inferred)'));
 assert.ok(textNodes(weakDraft).includes('This reel did not pass text review and cannot be approved.'));
 const approval = weakDraft.children.find(child => buttonLabels(child).includes('Approve')).children[0];
 assert.equal(approval.disabled, true);

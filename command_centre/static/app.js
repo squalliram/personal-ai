@@ -2253,7 +2253,7 @@
       keyValues([
         ["Status", draft.publishing ? "Posting now" : DRAFT_STATUS[draft.status] || draft.status],
         ["Category", draft.category],
-        ["Review score", draft.review_score === null ? "Not scored" : `${draft.review_score}/100`],
+        ["Review score (inferred)", draft.review_score === null ? "Not scored" : `${draft.review_score}/100`],
         ["Reviewer notes", draft.review_notes || "None"],
         [auto ? "Publish time" : "Suggested publish time", when(auto ? draft.posts_at : draft.scheduled_for)],
       ]),
