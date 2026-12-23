@@ -717,6 +717,10 @@ test("Overview prioritizes draft review without repeating it in Needs action; My
   assert.doesNotMatch(today.textContent, /Fixture refresh|System health|Planned for Phase|Electricity/);
   const empty = {...data, attention: [], instagram: {pending_drafts: 0}, energy: {}};
   assert.match((await render("overview", empty)).textContent, /Nothing needs attention.*No drafts awaiting review.*No readings available/);
+  const failed = {...empty, instagram: {pending_drafts: 0, status: "failed", summary: "The Instagram drafts database could not be read."}};
+  const failedOverview = await render("overview", failed);
+  assert.match(failedOverview.textContent, /The Instagram drafts database could not be read/);
+  assert.doesNotMatch(failedOverview.textContent, /No drafts awaiting review/);
   assert.match((await render("my-day", empty)).textContent, /Nothing to act on today/);
   assert.match((await render("overview", null)).textContent, /overview could not be loaded/);
   assert.match((await render("my-day", null)).textContent, /actions could not be loaded/);
@@ -783,6 +787,13 @@ test("Inbox distinguishes empty tabs from unavailable notifications", async () =
   assert.match(view.textContent, /No successful runs archived yet/);
   const unavailable = await section("inbox", {[attention]: {state: "unavailable"}});
   assert.match(unavailable.view.textContent, /inbox could not be loaded/);
+  const legacy = {state: "available", entries: [{outcome: "ok", title: "Unfiltered entry"}]};
+  const oldServer = await section("inbox", {[attention]: legacy, [archive]: legacy});
+  for (const tab of ["attention", "archive"]) {
+    if (tab === "archive") await oldServer.view.nodes("button")[1].click();
+    assert.match(oldServer.view.textContent, /Inbox views are not available on this server/);
+    assert.doesNotMatch(oldServer.view.textContent, /undefined|Unfiltered entry/);
+  }
 });
 
 test("Settings Logs contains audit and consolidated automation history, not the Automations tab", async () => {
@@ -812,4 +823,22 @@ test("Settings Logs contains audit and consolidated automation history, not the 
   assert.match(empty.view.textContent, /audit log could not be loaded.*No executions recorded/);
   const unavailable = await section("settings", {}, {refresh: false});
   assert.match(unavailable.view.textContent, /Execution history could not be loaded/);
+  const unreadable = {id: "instagram-daily", name: "Instagram daily drafts", status: "failed",
+    summary: "The Instagram drafts database could not be read.", execution_history: []};
+  const missingSource = await section("settings", {"api/v1/automations": {automations: [unreadable]}}, {refresh: false});
+  assert.match(missingSource.view.textContent, /Automation & cron history.*The Instagram drafts database could not be read/);
+  assert.doesNotMatch(missingSource.view.textContent, /No executions recorded/);
+});
+
+test("Settings audit is visible while automation history is still loading", async () => {
+  let resolveJobs;
+  const jobs = new Promise((resolve) => { resolveJobs = resolve; });
+  const {view} = await section("settings", {
+    "api/v1/automations": jobs,
+    "api/v1/audit?page=1&per_page=25": {actions: [], entries: [], page: 1, pages: 1, total: 0},
+  }, {refresh: false});
+  assert.match(view.textContent, /Audit log.*No audit entries.*Loading execution history/);
+  resolveJobs({automations: []});
+  await new Promise(setImmediate);
+  assert.match(view.textContent, /Audit log.*No audit entries.*No executions recorded/);
 });

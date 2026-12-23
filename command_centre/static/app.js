@@ -843,7 +843,8 @@
       ig.pending_drafts
         ? el("p", { class: "draft-total" }, el("strong", {}, String(ig.pending_drafts)),
           ig.pending_drafts === 1 ? "draft to review" : "drafts to review")
-        : ig.status === "not_configured" ? emptyState("Drafts are not available on this host.", "info")
+        : ig.status === "failed" ? emptyState(ig.summary, "warning")
+          : ig.status === "not_configured" ? emptyState("Drafts are not available on this host.", "info")
           : emptyState("No drafts awaiting review."),
       ig.next_slot ? muted(`Next scheduled slot · ${when(ig.next_slot)}`) : null,
       ig.pending_drafts ? actionLink("#instagram/review", "Review drafts", true) : actionLink("#instagram", "Open Instagram"));
@@ -852,7 +853,7 @@
   function energyWidget(energy) {
     const readings = [["electricity", "Electricity"], ["gas", "Gas"]].map(([fuel, name]) => {
       const data = energy.fuels?.[fuel];
-      return typeof data?.week?.kwh === "number" ? `${name} ${data.week.kwh.toFixed(1)} kWh`
+      return typeof data?.week?.kwh === "number" ? `${name} ${data.week.kwh.toFixed(1)} kWh (measured)`
         : data?.state === "available" ? `${name}: incomplete 7-day data` : null;
     }).filter(Boolean);
     return widget("Energy", { className: "energy-summary", icon: "energy" },
@@ -1531,18 +1532,20 @@
     if (!jobs) return card("Automation & cron history", emptyState("Execution history could not be loaded.", "warning"));
     const runs = jobs.automations.flatMap((job) => job.execution_history.map((run) => ({ ...run, job: job.name })))
       .sort((first, second) => Date.parse(second.started_at) - Date.parse(first.started_at));
+    const unreadable = jobs.automations.find((job) => job.id === "instagram-daily" && job.status === "failed");
     const cron = jobs.automations.filter((job) => job.local_cron).map(({ name, local_cron }) => {
       const count = local_cron.marked_entries;
       return [name, count === null ? `Local cron not verified (${local_cron.state})`
         : `Local cron · ${count} marked ${count === 1 ? "entry" : "entries"}`];
     });
     return card("Automation & cron history", cron.length ? keyValues(cron) : null,
+      unreadable ? emptyState(unreadable.summary, "warning") : null,
       runs.length ? table([["Started", (r) => when(r.started_at)], ["Automation", (r) => r.job],
         ["Result", (r) => r.status || (r.error_count ? "errors" : "completed")],
         ["Detail", (r) => r.drafts !== undefined
           ? [plural(r.drafts, "draft"), r.error || r.error_category].filter(Boolean).join(" · ")
           : r.error_category || (r.error_count !== undefined ? plural(r.error_count, "connector error") : "—")]], runs)
-        : emptyState("No executions recorded.", "logs"));
+        : unreadable ? null : emptyState("No executions recorded.", "logs"));
   }
 
   const SIGN_IN_METHODS = { passphrase: "Passphrase", passkey: "Passkey" };
@@ -1680,13 +1683,30 @@
   }
 
   async function settings(view) {
-    const [jobs, instagramData, sessionsSection, passkeys, audit] = await Promise.all([
-      load("api/v1/automations"), load("api/v1/instagram/drafts"), sessionsCard(), passkeyCard(),
-      auditCard()]);
+    const current = renderCount;
+    const epoch = cacheEpoch;
+    const jobs = load("api/v1/automations");
+    const devices = Promise.all([sessionsCard(), passkeyCard()]);
+    const instagram = load("api/v1/instagram/drafts");
+    const audit = await auditCard();
     if (!session) return;
     const unavailable = "Could not be loaded right now.";
     const canDecide = ["recommend", "execute"].includes(session.permission);
     const backup = cache.get(BACKUP_STATUS_PATH);
+    const history = el("div", {}, muted("Loading execution history…"));
+    const signIn = el("div", {});
+    const controls = el("div", {});
+    const active = () => session && epoch === cacheEpoch && current === renderCount;
+    void jobs.then((data) => { if (active()) history.replaceChildren(executionLog(data)); });
+    void devices.then((cards) => { if (active()) signIn.append(...cards.filter(Boolean)); });
+    void instagram.then((data) => {
+      if (!active()) return;
+      controls.append(card("Instagram controls",
+        keyValues([["Instagram draft approvals", canDecide ? "You can approve or reject drafts on the Instagram page." : "Read-only: your permission cannot approve drafts."],
+          ["Instagram automatic posting", !data ? unavailable : data.state !== "available" ? "Unknown: no Instagram database on this server"
+            : data.auto_publish ? "On: only drafts you approve can post at their publish time" : "Off: nothing posts automatically"],
+          ["Posting kill switch", "Repository variable INSTAGRAM_AUTO_PUBLISH (0 stops posting); applies on the next deploy"]])));
+    });
     view.append(
       card("Session", keyValues([["Permission", session.permission.toUpperCase()], ["Session expires", when(session.expires_at)],
         session.remembered ? ["Remembered device", "Yes, until the session expires or you sign out"]
@@ -1694,16 +1714,11 @@
       location.hash === "#settings/logs" ? null : actionLink("#settings/logs", "Jump to logs")),
       el("div", { id: "settings-backup" }, backup && Date.now() - backup.at < CACHE_SHOW_MS
         ? backupCard(JSON.parse(backup.json)) : backupCard(null, "Loading local backup status…")),
-      sessionsSection,
-      passkeys,
+      signIn,
       preferencesCard(),
-      card("Instagram controls",
-        keyValues([["Instagram draft approvals", canDecide ? "You can approve or reject drafts on the Instagram page." : "Read-only: your permission cannot approve drafts."],
-          ["Instagram automatic posting", !instagramData ? unavailable : instagramData.state !== "available" ? "Unknown: no Instagram database on this server"
-            : instagramData.auto_publish ? "On: only drafts you approve can post at their publish time" : "Off: nothing posts automatically"],
-          ["Posting kill switch", "Repository variable INSTAGRAM_AUTO_PUBLISH (0 stops posting); applies on the next deploy"]])),
+      controls,
       el("section", { id: "settings-logs", tabindex: "-1", "aria-labelledby": "settings-logs-title" },
-        el("h2", { id: "settings-logs-title" }, icon("logs"), "Logs"), audit, executionLog(jobs)));
+        el("h2", { id: "settings-logs-title" }, icon("logs"), "Logs"), audit, history));
   }
 
   async function placeholder(view, id) {
@@ -2993,7 +3008,12 @@
         return;
       }
       const data = result.data;
-      count.textContent = String(data.archive_total);
+      if (!Number.isSafeInteger(data.archive_total) || data.archive_total < 0) {
+        count.hidden = true;
+        body.replaceChildren(emptyState("These Inbox views are not available on this server. Reload the page.", "warning"));
+        return;
+      }
+      count.textContent = `${data.archive_total} recorded`;
       count.hidden = false;
       if (data.entries.length === 0) {
         body.replaceChildren(emptyState(empty, isArchive ? "archive" : "done"));
@@ -3446,7 +3466,7 @@
     const title = $("view-title").textContent;
     const previous = sectionViews.get(section[0]);
     // Reuse the nodes already built for identical content: images stay loaded and nothing re-flows.
-    const same = previous && previous.title === title && previous.status === $("view-status").textContent
+    const same = section[0] !== "settings" && previous && previous.title === title && previous.status === $("view-status").textContent
       && previous.nodes.length === fresh.length && previous.nodes.every((node, i) => node.igSnapshot === fresh[i].igSnapshot && node.isEqualNode(fresh[i]));
     const nodes = same ? previous.nodes : fresh;
     const shown = $("view").childNodes;

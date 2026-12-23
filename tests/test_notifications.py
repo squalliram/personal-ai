@@ -293,7 +293,7 @@ class SendTelegramTests(unittest.TestCase):
 class InboxApiTests(NotifierTestCase):
     def client(self, permission=Permission.READ, db=None):
         settings = make_settings(self.root, permission_ceiling=permission, notifications_db=db or self.db)
-        client = Client(make_app(settings, clock=Clock()))
+        client = Client(make_app(settings, clock=Clock(NOW.timestamp())))
         client.login()
         return client
 
@@ -319,7 +319,7 @@ class InboxApiTests(NotifierTestCase):
     def test_inbox_filters_before_paginating_and_reports_the_archive_count(self):
         env = {"COMMAND_CENTRE_NOTIFICATIONS_DB": str(self.db)}
         for n in range(33):
-            notifications.notify("instagram", ("ok", "failed", "info")[n % 3], f"n{n}", env=env)
+            notifications.notify("instagram", ("ok", "failed", "info")[n % 3], f"n{n}", env=env, now=NOW)
         client = self.client()
 
         def fetch(query):
@@ -348,8 +348,8 @@ class InboxApiTests(NotifierTestCase):
         approvals = ("approval-ready", "drafts-ready", "upload-draft", "clip-draft")
         titles = [f"Draft notification: {kind}" for kind in approvals]
         for kind, title in zip(approvals, titles, strict=True):
-            notifications.notify("instagram", "ok", title, key=f"instagram-{kind}:fixture", env=env)
-        notifications.notify("instagram", "ok", "Reel published", env=env)
+            notifications.notify("instagram", "ok", title, key=f"instagram-{kind}:fixture", env=env, now=NOW)
+        notifications.notify("instagram", "ok", "Reel published", env=env, now=NOW)
         client = self.client()
 
         attention = client.request("GET", "/api/v1/notifications", query="inbox=attention").json()
