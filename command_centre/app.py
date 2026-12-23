@@ -50,6 +50,7 @@ from . import assistant, backup_adapter, career, energy_refresh, insights, mortg
 from .audit import AuditLog
 from .automations import CronReader, list_automations, read_crontab
 from .config import Settings
+from .flags import Flags
 from .security import (
     Permission,
     RateLimiter,
@@ -297,9 +298,11 @@ class CommandCentreApp:
         cron_reader: CronReader = read_crontab,
         audit: AuditLog | None = None,
         notify: Callable[..., int | None] = notifications.notify,
+        flags: Flags | None = None,
     ) -> None:
         self.settings, self.secure, self.clock, self.cron_reader = settings, secure, clock, cron_reader
         self.notify = notify
+        self.flags = flags if flags is not None else Flags.from_env()
         self.monotonic = monotonic
         self._collect_lock = threading.Lock()
         self._collected: tuple[tuple, float, dict] | None = None
@@ -887,6 +890,10 @@ class CommandCentreApp:
         alerts = insights.attention(data, data["now"])
         instagram = next(item for item in data["integrations"] if item["id"] == "instagram")
         energy, fuels = data["energy"], data["energy_fuels"]
+        decision = self.flags.evaluate("overview-always-on-weekly-estimate", attributes={"surface": "command-centre"})
+        suggestions = insights.energy_insights(energy, fuels, weekly_baseline=decision.value is True)
+        if any(item["id"] == "electricity-always-on" for item in suggestions):
+            self.flags.record_exposure(decision)
         return (
             200,
             {
@@ -895,7 +902,7 @@ class CommandCentreApp:
                 "timezone": "Europe/London",
                 "status": insights.system_status(alerts, data["automations"]),
                 "attention": alerts,
-                "insights": insights.energy_insights(energy, fuels),
+                "insights": suggestions,
                 "briefing": {
                     "latest_run": data["briefing"]["runs"][0] if data["briefing"]["runs"] else None,
                     "latest_report_date": data["briefing"]["latest_report_date"],

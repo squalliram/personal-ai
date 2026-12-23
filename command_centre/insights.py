@@ -280,7 +280,7 @@ def _unusual_insight(fuel: str, info: dict, anomalies: list[dict]) -> dict | Non
     )
 
 
-def _always_on_insight(info: dict) -> dict | None:
+def _always_on_insight(info: dict, *, weekly_baseline: bool) -> dict | None:
     peak = info["_peak"]
     if not peak:
         return None
@@ -292,13 +292,18 @@ def _always_on_insight(info: dict) -> dict | None:
     share = baseline / average
     if share < ALWAYS_ON_SHARE:
         return None
+    detail = (
+        f"Between 01:00 and 05:00 the home still draws {baseline:.2f} kWh an hour, {share * 100:.0f}% of your "
+        f"average hour. Usage peaks at {peak['hour']:02d}:00 ({peak['kwh']:.2f} kWh)."
+    )
+    if weekly_baseline:
+        detail += f" If that load ran all week, it would use about {baseline * 24 * 7:.1f} kWh."
     return _insight(
         "electricity",
         "always-on",
         "info",
         f"Always-on load is about {baseline * 24:.1f} kWh a day",
-        f"Between 01:00 and 05:00 the home still draws {baseline:.2f} kWh an hour, {share * 100:.0f}% of your "
-        f"average hour. Usage peaks at {peak['hour']:02d}:00 ({peak['kwh']:.2f} kWh).",
+        detail,
         "Walk round at night: fridges, routers and heaters are expected; old freezers, dehumidifiers or "
         "devices on standby are worth switching off.",
         baseline_kwh_per_hour=round(baseline, 3),
@@ -308,7 +313,7 @@ def _always_on_insight(info: dict) -> dict | None:
     )
 
 
-def energy_insights(energy: dict, fuels: dict) -> list[dict]:
+def energy_insights(energy: dict, fuels: dict, *, weekly_baseline: bool = False) -> list[dict]:
     found = []
     for fuel, info in fuels.items():
         if info["state"] != "available":
@@ -319,7 +324,7 @@ def energy_insights(energy: dict, fuels: dict) -> list[dict]:
         # One trend per fuel: the week unless the month says more.
         found.append(week if week and (not month or week["severity"] == "warning") else month)
         if fuel == "electricity":
-            found.append(_always_on_insight(info))
+            found.append(_always_on_insight(info, weekly_baseline=weekly_baseline))
     found = [item for item in found if item]
     found.sort(key=lambda item: INSIGHT_ORDER[item["severity"]])
     return found[:MAX_INSIGHTS]
