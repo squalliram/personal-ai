@@ -263,8 +263,12 @@ def _text_review_issue(draft: dict) -> str | None:
     text = "\n".join([draft["topic"], *openings, *slides[1:]])
     totals = [_minute_range(match) for pattern in TOTAL_TIMES for match in pattern.finditer(text)]
     steps = [_minute_range(match)[0] for match in STEP_TIME.finditer(text)]
-    if totals and steps and max(end for _, end in totals) < max(steps):
-        return "Recipe total is shorter than a stated step; reconcile the timings."
+    if totals:
+        total_max = min(end for _, end in totals)
+        if total_max < max(start for start, _ in totals):
+            return "Recipe total timings disagree; use the same duration throughout."
+        if steps and total_max < max(steps):
+            return "Recipe total is shorter than a stated step; reconcile the timings."
     return None
 
 
