@@ -229,12 +229,10 @@ TOTAL_TIMES = (
 )
 STEP_TIME = re.compile(
     rf"\b(?:bake|roast|cook|simmer|boil|fry|chill|rest|marinate|prep|proof|steam|grill)"
-    rf"(?:\s+time\s*[:=]?|\b[^.!,;\n]{{0,35}}?\s+for)?\s+{RECIPE_TIME}",
+    rf"(?:\s+(?:time\s+)?|(?:\s+time)?\s*[:=]\s*|\b[^.!,;\n]{{0,35}}?\s+for\s+){RECIPE_TIME}",
     re.I,
 )
 QUICK_HOOK = re.compile(rf"^\W*{RECIPE_TIME}\s+\w", re.I)
-PREP_TIME = re.compile(rf"\bprep\s*(?:time\s*)?:\s*{RECIPE_TIME}", re.I)
-COOK_TIME = re.compile(rf"\bcook\s*(?:time\s*)?:\s*{RECIPE_TIME}", re.I)
 
 
 def _minute_range(match: re.Match) -> tuple[float, float]:
@@ -272,9 +270,6 @@ def _text_review_issue(draft: dict) -> str | None:
             return "Recipe total timings disagree; use the same duration throughout."
         if steps and total_max < max(steps):
             return "Recipe total is shorter than a stated step; reconcile the timings."
-        prep, cook = PREP_TIME.search(text), COOK_TIME.search(text)
-        if prep and cook and total_max < _minute_range(prep)[0] + _minute_range(cook)[0]:
-            return "Recipe total is shorter than prep and cook time combined; reconcile the timings."
     return None
 
 

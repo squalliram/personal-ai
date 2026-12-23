@@ -242,15 +242,19 @@ class DraftTests(unittest.TestCase):
                 drafts.review(FakeAI([], [[99]]), drafts.context(self.conn, MORNING), [draft], rules="")
                 self.assertEqual(draft["review_score"], score)
 
-    def test_text_review_rejects_conflicting_totals_and_too_short_combined_recipe_steps(self):
+    def test_text_review_rejects_conflicting_totals_or_an_impossible_step_but_allows_overlap(self):
         drafts_to_review = [
             {**drafts.normalise(raw_draft("15-minute soup")), "caption": "Ready in 20 minutes."},
-            {**drafts.normalise(raw_draft("Bean soup")), "caption": "Total: 25 min. Prep: 10 min. Cook: 20 min."},
+            {**drafts.normalise(raw_draft("Bean soup")), "caption": "Ready in 20 minutes. Bake for 45 minutes."},
+            {
+                **drafts.normalise(raw_draft("Bean soup")),
+                "caption": "Total: 25 min. Prep: 10 min. Cook: 20 min. Chop the toppings while the soup cooks.",
+            },
         ]
-        drafts.review(FakeAI([], [[99, 99]]), drafts.context(self.conn, MORNING), drafts_to_review, rules="")
-        self.assertEqual([d["review_score"] for d in drafts_to_review], [0, 0])
+        drafts.review(FakeAI([], [[99, 99, 99]]), drafts.context(self.conn, MORNING), drafts_to_review, rules="")
+        self.assertEqual([d["review_score"] for d in drafts_to_review], [0, 0, 99])
         self.assertIn("total timings disagree", drafts_to_review[0]["review_notes"])
-        self.assertIn("prep and cook time combined", drafts_to_review[1]["review_notes"])
+        self.assertIn("shorter than a stated step", drafts_to_review[1]["review_notes"])
 
     def test_invalid_drafts_and_hashtags_are_dropped(self):
         self.assertIsNone(drafts.normalise(raw_draft("x", slides=2)))
