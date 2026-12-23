@@ -227,12 +227,16 @@ TOTAL_TIMES = (
     re.compile(rf"\b(?:total(?:\s+time)?\s*[:=]?\s*|(?:ready|done|on the table)\s+in\s+){RECIPE_TIME}", re.I),
     re.compile(rf"\b{RECIPE_TIME}\s*(?:total\b|from start to finish\b)", re.I),
 )
+RECIPE_STEPS = r"bake|roast|cook|simmer|boil|fry|chill|rest|marinate|prep|proof|steam|grill"
 STEP_TIME = re.compile(
-    rf"\b(?:bake|roast|cook|simmer|boil|fry|chill|rest|marinate|prep|proof|steam|grill)"
+    rf"\b(?:{RECIPE_STEPS})"
     rf"(?:\s+(?:time\s+)?|(?:\s+time)?\s*[:=]\s*|\b[^.!,;\n]{{0,35}}?\s+for\s+){RECIPE_TIME}",
     re.I,
 )
-QUICK_HOOK = re.compile(rf"^\W*{RECIPE_TIME}\s+\w", re.I)
+QUICK_HOOK = re.compile(rf"^\W*{RECIPE_TIME}(?=\s+\w)", re.I)
+STEP_LABEL = re.compile(
+    rf"\s+(?:of\s+)?(?:(?:{RECIPE_STEPS})(?:s|ing)?|baking|frying|marinating|prepping)\b", re.I
+)
 
 
 def _minute_range(match: re.Match) -> tuple[float, float]:
@@ -258,14 +262,16 @@ def _text_review_issue(draft: dict) -> str | None:
         return "Replace the generic Cozy/Cosy opener with a specific hook."
     text = "\n".join([draft["topic"], *openings, *slides[1:]])
     totals = [_minute_range(match) for pattern in TOTAL_TIMES for match in pattern.finditer(text)]
+    steps = [_minute_range(match)[0] for match in STEP_TIME.finditer(text)]
     for heading in [draft["topic"], *openings]:
-        if (match := QUICK_HOOK.match(heading)) and not re.search(
-            r"\b(?:prep|cook|bake|chill|rest)(?:ing)?\b", heading.splitlines()[0], re.I
-        ):
-            totals.append(_minute_range(match))
+        if match := QUICK_HOOK.match(heading):
+            duration = _minute_range(match)
+            if STEP_LABEL.match(heading, match.end()):
+                steps.append(duration[0])
+            else:
+                totals.append(duration)
     if totals:
         total_max = min(end for _, end in totals)
-        steps = [_minute_range(match)[0] for match in STEP_TIME.finditer(text)]
         if total_max < max(start for start, _ in totals):
             return "Recipe total timings disagree; use the same duration throughout."
         if steps and total_max < max(steps):

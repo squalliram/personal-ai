@@ -242,6 +242,16 @@ class DraftTests(unittest.TestCase):
                 drafts.review(FakeAI([], [[99]]), drafts.context(self.conn, MORNING), [draft], rules="")
                 self.assertEqual(draft["review_score"], score)
 
+    def test_step_duration_headings_are_not_recipe_totals(self):
+        for topic, score in [("20-minute simmer for bean stew", 99), ("40 minutes of simmering", 0)]:
+            with self.subTest(topic=topic):
+                draft = {
+                    **drafts.normalise(raw_draft(topic)),
+                    "caption": "Prep: 10 min. Total: 30 min.",
+                }
+                drafts.review(FakeAI([], [[99]]), drafts.context(self.conn, MORNING), [draft], rules="")
+                self.assertEqual(draft["review_score"], score)
+
     def test_text_review_rejects_conflicting_totals_or_an_impossible_step_but_allows_overlap(self):
         drafts_to_review = [
             {**drafts.normalise(raw_draft("15-minute soup")), "caption": "Ready in 20 minutes."},
