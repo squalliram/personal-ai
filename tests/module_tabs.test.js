@@ -722,6 +722,27 @@ test("Overview prioritizes draft review without repeating it in Needs action; My
   assert.match((await render("my-day", null)).textContent, /actions could not be loaded/);
 });
 
+test("Overview distinguishes partial energy history from no readings", async () => {
+  const overview = {
+    generated_at: "2027-06-07T08:00:00Z",
+    status: {state: "nominal"}, attention: [], instagram: {pending_drafts: 0},
+    energy: {state: "available", fuels: {
+      electricity: {state: "available", week: {kwh: null}, days: [{date: "2027-06-06", kwh: 3}]},
+      gas: {state: "no_data"},
+    }},
+  };
+  const render = async () => (await section("overview", {"api/v1/overview": overview})).view.textContent;
+  const partial = await render();
+  assert.match(partial, /Electricity: incomplete 7-day data/);
+  assert.doesNotMatch(partial, /No readings available/);
+  overview.energy.fuels.gas = {state: "available", week: {kwh: 0}};
+  assert.match(await render(), /Electricity: incomplete 7-day data · Gas 0.0 kWh/);
+  overview.energy.fuels = {electricity: {state: "no_data"}, gas: {state: "no_data"}};
+  assert.match(await render(), /No readings available/);
+  overview.energy = {state: "refresh_required"};
+  assert.match(await render(), /Readings need a refresh/);
+});
+
 test("Inbox opens on non-success notifications and pages only successful runs in Archive", async () => {
   const entry = (outcome, title, link) => ({ outcome, title, link, created_at: "2027-06-07T08:00:00Z", source: "fixture" });
   const page = (number, pages, entries) => ({state: "available", archive_total: 26, page: number, pages, entries});

@@ -850,12 +850,13 @@
   }
 
   function energyWidget(energy) {
-    const usage = [["electricity", "Electricity"], ["gas", "Gas"]].flatMap(([fuel, name]) => {
-      const week = energy.fuels?.[fuel]?.week;
-      return typeof week?.kwh === "number" ? [`${name} ${week.kwh.toFixed(1)} kWh`] : [];
-    });
+    const readings = [["electricity", "Electricity"], ["gas", "Gas"]].map(([fuel, name]) => {
+      const data = energy.fuels?.[fuel];
+      return typeof data?.week?.kwh === "number" ? `${name} ${data.week.kwh.toFixed(1)} kWh`
+        : data?.state === "available" ? `${name}: incomplete 7-day data` : null;
+    }).filter(Boolean);
     return widget("Energy", { className: "energy-summary", icon: "energy" },
-      muted(usage.length ? `Latest 7 days · ${usage.join(" · ")}` :
+      muted(readings.length ? `Latest 7 days · ${readings.join(" · ")}` :
         energy.state === "refresh_required" ? "Readings need a refresh." : "No readings available."),
       actionLink("#energy", "Open energy"));
   }
