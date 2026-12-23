@@ -168,6 +168,8 @@ For the controlled first post:
 
 Before rolling back to a version without the reel text-review gate, turn automatic publishing off on the deployed version and wait for any in-progress `daily` run to finish. Keep publishing off until older approvals below 70 have been reconciled; the old worker may otherwise treat them as eligible.
 
+Pause the Instagram `daily` cron before switching versions, and keep it paused while the old worker is deployed if any owner media is marked **Skipped**. The old worker ignores those markers and can consume the queued media even with automatic publishing off. Resume the cron on a version that honors the markers, or have the owner resolve the skipped uploads and clips first.
+
 - **What posts:** only owner-approved reels with a text review score of at least 70 and a passing image review, subject to the usual render and scheduling checks.
 - **When:** at `max(scheduled_for, created_at + 1 hour)`, so there is always at least an hour to reject a draft. A draft more than 3 hours past its time is skipped rather than posted late.
 - **How:** Meta's [content publishing API](https://developers.facebook.com/docs/instagram-platform/content-publishing): a container per JPEG slide (`is_carousel_item=true`), a `CAROUSEL` container with the caption and hashtags (a one-photo draft gets a single image container with the caption instead), a `status_code` check, then `media_publish`. Instagram Login tokens (`IG...`) use `graph.instagram.com`, Facebook Login tokens `graph.facebook.com`.

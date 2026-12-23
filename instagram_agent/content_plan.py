@@ -125,6 +125,8 @@ def rows(conn, now, auto_publish=False):
 
         if draft_status == "published":
             status = "Posted"
+        elif draft_status == "approved" and draft["kind"] == "reel" and not storage.text_review_passed(score):
+            status = "Blocked by text review"
         elif draft_status == "approved":
             status = "Scheduled" if auto_publish and entry["scheduled_for"] and rendered(draft) else "Approved"
         entry.update(

@@ -97,6 +97,16 @@ class ContentPlanTests(unittest.TestCase):
             self.conn.execute("UPDATE drafts SET status='published' WHERE draft_id='dish'")
         self.assertEqual(content_plan.rows(self.conn, MONDAY, True)[0]["status"], "Posted")
 
+    def test_a_legacy_approval_below_the_floor_is_not_scheduled_in_the_calendar(self):
+        content_plan.ensure_week(self.conn, MONDAY)
+        self.add_draft(content_plan.slot_today(self.conn, MONDAY), "dish", "Soup", reviewed=True)
+        with self.conn:
+            self.conn.execute("UPDATE drafts SET status='approved', review_score=69 WHERE draft_id='dish'")
+        for auto_publish in (True, False):
+            row = content_plan.rows(self.conn, MONDAY, auto_publish)[0]
+            self.assertEqual(row["status"], "Blocked by text review")
+            self.assertFalse(row["needs_approval"])
+
     def test_draft_ready_notification_does_not_promise_posting_a_held_passing_reel(self):
         content_plan.ensure_week(self.conn, MONDAY)
         self.add_draft(content_plan.slot_today(self.conn, MONDAY), "dish", "Soup")
