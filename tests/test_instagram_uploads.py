@@ -614,8 +614,17 @@ class DailyFromUploadTests(Fixture):
         self.assertIn("Owner media review limit reached", run["error"])
         self.assertTrue(uploads.is_waiting(self.conn, remaining))
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM drafts").fetchone()[0], 0)
+        next_tick = MORNING + timedelta(minutes=15)
+        self.assertEqual(self.tick(PhotoAI([photo_draft(topic="next")], [[85]]), next_tick), "ok")
+        self.assertFalse(uploads.is_waiting(self.conn, remaining))
+        self.assertEqual(
+            self.conn.execute(
+                "SELECT COUNT(*) FROM uploads WHERE status='waiting' AND review_error IS NULL"
+            ).fetchone()[0],
+            cli.OWNER_MEDIA_PER_RUN,
+        )
 
-    def test_a_missing_review_score_defers_the_upload_for_one_run(self):
+    def test_a_missing_review_score_defers_the_upload_temporarily(self):
         upload_id = self.add_upload()
         self.add_upload(when="2026-11-11T10:00:00+00:00")
         ai = PhotoAI([photo_draft(topic="unscored"), photo_draft(topic="next")], [[], [85]])
@@ -636,8 +645,8 @@ class DailyFromUploadTests(Fixture):
         upload_id = self.add_upload("East London food find: lamb raan, 8/10.")
         ai = PhotoAI([photo_draft()] * cli.DAILY_ATTEMPTS, [[] for _ in range(cli.DAILY_ATTEMPTS)])
         for attempt in range(cli.DAILY_ATTEMPTS):
-            self.assertEqual(self.tick(ai, MORNING + timedelta(minutes=attempt)), "failed")
-        self.assertEqual(self.tick(ai, MORNING + timedelta(minutes=cli.DAILY_ATTEMPTS)), "gave_up")
+            self.assertEqual(self.tick(ai, MORNING + cli.OWNER_REVIEW_RETRY_DELAY * attempt), "failed")
+        self.assertEqual(self.tick(ai, MORNING + cli.OWNER_REVIEW_RETRY_DELAY * cli.DAILY_ATTEMPTS), "gave_up")
         self.assertEqual(len(ai.seen), cli.DAILY_ATTEMPTS)
         self.assertEqual(storage.runs_on(self.conn, MORNING.date().isoformat()), cli.DAILY_ATTEMPTS)
         self.assertEqual(uploads.oldest(self.conn)["upload_id"], upload_id)

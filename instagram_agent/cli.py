@@ -49,6 +49,7 @@ DAILY_FROM_HOUR = 9
 DAILY_ATTEMPTS = 3
 DAILY_DRAFTS = 1
 OWNER_MEDIA_PER_RUN = 3
+OWNER_REVIEW_RETRY_DELAY = timedelta(minutes=30)
 DAILY_REVIEW_REJECTIONS = 2
 
 INSIGHT_WINDOW = timedelta(days=30)
@@ -217,7 +218,9 @@ def _notify_visual_review(conn, env: dict, now: datetime) -> None:
             if reel.get("has_audio") is False:
                 title += ". Audio warning: the reel is silent if approved as-is"
             elif reel.get("has_audio") is None:
-                title += ". Automatic-post audio could not be verified; the Instagram app download may have different audio"
+                title += (
+                    ". Automatic-post audio could not be verified; the Instagram app download may have different audio"
+                )
             sound, slot = reel.get("app_sound"), row["scheduled_for"]
             if reel.get("app_file") and slot:
                 at = publish.posts_at(slot, row["created_at"]).astimezone(LONDON).strftime("%a %H:%M")
@@ -384,10 +387,11 @@ def make_drafts(conn, env: dict, media_dir: Path, now: datetime | None = None) -
                 f"{rules}"
             )
         voice = _read(env.get("INSTAGRAM_VOICE_FILE", "agents/instagram-voice.md"))
-        deferred_clips: set[str] = set()
-        deferred_uploads: set[str] = set()
-        queued_clip = partial(_queued_clip, conn, media_dir, skip_ids=deferred_clips)
-        queued_upload = partial(uploads.oldest, conn, skip_ids=deferred_uploads)
+        review_unavailable = False
+        at = int(now.timestamp())
+        review_retry_at = int((now + OWNER_REVIEW_RETRY_DELAY).timestamp())
+        queued_clip = partial(_queued_clip, conn, media_dir, at=at)
+        queued_upload = partial(uploads.oldest, conn, at=at)
         for _ in range(OWNER_MEDIA_PER_RUN):
             if stored >= wanted:
                 break
@@ -426,7 +430,7 @@ def make_drafts(conn, env: dict, media_dir: Path, now: datetime | None = None) -
             elif clip is None and recipe_upload is None:
                 clip = queued_clip()
             if entry and entry["pillar"] == "east-london" and clip is None and recipe_upload is None:
-                if deferred_clips or deferred_uploads:
+                if review_unavailable:
                     raise AIError("Text review unavailable for eligible East London owner media.")
                 return "skipped"
             if clip is not None:
@@ -442,7 +446,8 @@ def make_drafts(conn, env: dict, media_dir: Path, now: datetime | None = None) -
                     clips.reject_review(conn, clip["clip_id"], str(exc))
                     continue
                 except drafts.TextReviewUnavailable:
-                    deferred_clips.add(clip["clip_id"])
+                    clips.defer_review(conn, clip["clip_id"], review_retry_at)
+                    review_unavailable = True
                     continue
                 if draft is None:
                     raise AIError("the agents wrote no usable reel from your clip")
@@ -464,7 +469,8 @@ def make_drafts(conn, env: dict, media_dir: Path, now: datetime | None = None) -
                     uploads.reject_review(conn, upload["upload_id"], str(exc))
                     continue
                 except drafts.TextReviewUnavailable:
-                    deferred_uploads.add(upload["upload_id"])
+                    uploads.defer_review(conn, upload["upload_id"], review_retry_at)
+                    review_unavailable = True
                     continue
                 if draft is None:
                     raise AIError("the agents wrote no usable post from your photos")
