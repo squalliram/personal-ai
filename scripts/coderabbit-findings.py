@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Rebuild docs/coderabbit/findings.md: every CodeRabbit finding on the owner's PRs.
+"""Rebuild docs/coderabbit/findings.md with CodeRabbit findings on the owner's PRs.
 
 Reads pull requests, review comments, reviews and review threads with the `gh` CLI
 (read-only). Run from the repository root after a PR's CodeRabbit review settles:
@@ -21,6 +21,7 @@ from zoneinfo import ZoneInfo
 LONDON = ZoneInfo("Europe/London")
 BOT = "coderabbitai[bot]"
 REPOS = ("squalliram/personal-ai", "squalliram/jarvis", "squalliram/instagram-agent-skill")
+FINDINGS_PR_BRANCH = "chore/coderabbit-findings-log"
 OUTPUT = Path("docs/coderabbit/findings.md")
 SEVERITIES = ("Critical", "Major", "Minor", "Trivial", "Info")
 
@@ -127,6 +128,10 @@ def outcome(thread: dict | None) -> str:
 def collect(repo: str) -> tuple[list[dict], list[dict]]:
     prs, findings = [], []
     for pr in sorted(rest(f"repos/{repo}/pulls?state=all&per_page=100"), key=lambda p: p["number"]):
+        if repo == "squalliram/personal-ai" and pr["base"]["ref"] == "main":
+            head = pr["head"]
+            if head["ref"] == FINDINGS_PR_BRANCH and (head["repo"] or {}).get("full_name") == repo:
+                continue
         number = pr["number"]
         state = "merged" if pr.get("merged_at") else pr["state"]
         notes = [

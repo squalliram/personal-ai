@@ -1,10 +1,16 @@
 # CodeRabbit on the owner's repositories
 
-[`findings.md`](findings.md) lists every CodeRabbit finding on every pull request in [squalliram/personal-ai](https://github.com/squalliram/personal-ai), [squalliram/jarvis](https://github.com/squalliram/jarvis) and [squalliram/instagram-agent-skill](https://github.com/squalliram/instagram-agent-skill). For each finding it records the severity, category, effort, file and line, and outcome. `scripts/coderabbit-findings.py` generates it, read-only, through the `gh` CLI.
+[`findings.md`](findings.md) lists CodeRabbit findings on pull requests in [squalliram/personal-ai](https://github.com/squalliram/personal-ai), [squalliram/jarvis](https://github.com/squalliram/jarvis) and [squalliram/instagram-agent-skill](https://github.com/squalliram/instagram-agent-skill). It excludes its own automated refresh PRs so they don't trigger another refresh. For each finding it records the severity, category, effort, file and line, and outcome. `scripts/coderabbit-findings.py` generates it, read-only, through the `gh` CLI.
 
 ## Keeping the log current
 
-The [CodeRabbit findings log](../../.github/workflows/coderabbit-findings.yml) workflow rebuilds `findings.md` every day at 06:17 UTC and on demand (Actions → Run workflow). It commits to `main` only when a finding changed. Commits made with the workflow's `GITHUB_TOKEN` do not start Test, so they never trigger a deploy. To refresh by hand:
+The [CodeRabbit findings log](../../.github/workflows/coderabbit-findings.yml) workflow rebuilds `findings.md` every day at 06:17 UTC and on demand (Actions → Run workflow). When the log changes, it opens or updates a pull request from `chore/coderabbit-findings-log` to `main`. A personal access token (PAT) lets these updates trigger the required `test` check. If repository auto-merge is enabled, the workflow requests a squash merge once the required checks pass; otherwise, merge the PR manually after `test` passes.
+
+In **Settings → Secrets and variables → Actions**, add the repository secret **`CODERABBIT_FINDINGS_PR_TOKEN`**. Use a fine-grained PAT scoped only to `squalliram/personal-ai` with **Contents: Read and write** and **Pull requests: Read and write** (GitHub grants **Metadata: Read** automatically). The workflow uses the built-in read-only GitHub token to collect findings.
+
+If the replacement PAT belongs to a different account, close any open refresh PR created by the previous account before rerunning the workflow.
+
+To refresh by hand:
 
 ```bash
 python3 scripts/coderabbit-findings.py              # all three repositories

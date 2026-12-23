@@ -2,6 +2,7 @@ import importlib.util
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("coderabbit_findings", ROOT / "scripts/coderabbit-findings.py")
@@ -46,6 +47,33 @@ Based on learnings, it matters.
 
 
 class CodeRabbitFindingsTests(unittest.TestCase):
+    def test_workflow_publishes_to_findings_pr_branch(self):
+        workflow = (ROOT / ".github/workflows/coderabbit-findings.yml").read_text()
+        self.assertIn("secrets.CODERABBIT_FINDINGS_PR_TOKEN", workflow)
+        self.assertNotRegex(workflow, r"git push[^\n]*\bHEAD:(?:refs/heads/)?main\b")
+        self.assertIn(f"branch={findings.FINDINGS_PR_BRANCH}", workflow)
+        self.assertIn('ref="refs/heads/$branch"', workflow)
+        self.assertIn('origin "HEAD:$ref"', workflow)
+
+    def test_collect_excludes_its_own_refresh_pr_but_keeps_same_branch_in_a_fork(self):
+        repo = "squalliram/personal-ai"
+        base = {"ref": "main"}
+        refresh = {"number": 1, "head": {"ref": findings.FINDINGS_PR_BRANCH, "repo": {"full_name": repo}}, "base": base}
+        fork = {
+            "number": 2,
+            "head": {"ref": findings.FINDINGS_PR_BRANCH, "repo": {"full_name": "contributor/personal-ai"}},
+            "base": base,
+            "state": "open",
+            "title": "Contribution",
+            "html_url": "https://example.test/pull/2",
+            "user": {"login": "contributor"},
+        }
+        with patch.object(findings, "rest", side_effect=[[refresh, fork], [], [], []]) as rest:
+            prs, collected = findings.collect(repo)
+        self.assertEqual([pr["number"] for pr in prs], [2])
+        self.assertEqual(collected, [])
+        self.assertEqual(rest.call_count, 4)
+
     def test_parses_an_inline_finding(self):
         self.assertEqual(
             findings.parse(INLINE),
