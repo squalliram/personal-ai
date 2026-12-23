@@ -287,6 +287,21 @@ class DraftTests(unittest.TestCase):
                 self.assertEqual(draft["review_score"], 0)
                 self.assertIn("shorter than a stated step", draft["review_notes"])
 
+    def test_component_timings_are_not_recipe_totals(self):
+        for caption, score in [
+            ("The sauce is ready in 10 minutes. Total: 30 minutes.", 99),
+            ("The dough takes 10 minutes; total time: 30 minutes.", 99),
+            ("Total: 30 minutes; the rice will be ready in 10 minutes.", 99),
+            ("It is ready in 20 minutes. Total: 30 minutes.", 0),
+            ("This dish takes 20 minutes. Total time: 30 minutes.", 0),
+            ("Everything will be ready in 20 minutes. Total: 30 minutes.", 0),
+            ("The whole thing takes 20 minutes; total: 30 minutes.", 0),
+        ]:
+            with self.subTest(caption=caption):
+                draft = {**drafts.normalise(raw_draft("Bean soup")), "caption": caption}
+                drafts.review(FakeAI([], [[99]]), drafts.context(self.conn, MORNING), [draft], rules="")
+                self.assertEqual(draft["review_score"], score)
+
     def test_text_review_rejects_conflicting_totals_or_an_impossible_step_but_allows_overlap(self):
         drafts_to_review = [
             {

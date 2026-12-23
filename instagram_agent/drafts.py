@@ -224,13 +224,20 @@ RECIPE_NUMBER_RANGE = r"(\d+(?:\.\d+)?)(?:\s*[–—-]\s*(\d+(?:\.\d+)?))?"
 RECIPE_MINUTES = rf"{RECIPE_NUMBER_RANGE}[\s-]*(?:minutes?|mins?)\b"
 RECIPE_TIME = rf"(?:{RECIPE_NUMBER_RANGE}[\s-]*(?:hours?|hrs?)\b(?:\s*(?:and\s+)?{RECIPE_MINUTES})?|{RECIPE_MINUTES})"
 RECIPE_STEPS = r"bake|roast|cook|simmer|boil|fry|chill|rest|marinate|prep|proof|steam|grill"
+CLAUSE_START = r"(?:^|(?<=[.!?;:\n]))[ \t]*"
+RECIPE_SUBJECT = r"(?:it|this(?:[ \t]+(?:recipe|dish))?|the[ \t]+whole[ \t]+thing|everything)"
 TOTAL_TIMES = (
-    re.compile(rf"\b(?:total(?:\s+time)?\s*[:=]?\s*|(?:ready|done|on the table)\s+in\s+){RECIPE_TIME}", re.I),
+    re.compile(rf"\btotal(?:\s+time)?\s*[:=]?\s*{RECIPE_TIME}", re.I),
     re.compile(rf"\b{RECIPE_TIME}\s*(?:total\b|from start to finish\b)", re.I),
     re.compile(
-        rf"(?:^|(?<=[.!?\n]))[ \t]*(?:this (?:recipe|dish) )?takes\s+{RECIPE_TIME}"
+        rf"{CLAUSE_START}(?:{RECIPE_SUBJECT}[ \t]+(?:is[ \t]+|will[ \t]+be[ \t]+))?"
+        rf"(?:ready|done|on the table)[ \t]+in[ \t]+{RECIPE_TIME}",
+        re.I,
+    ),
+    re.compile(
+        rf"{CLAUSE_START}(?:{RECIPE_SUBJECT}[ \t]+)?takes[ \t]+{RECIPE_TIME}"
         rf"(?!(?:(?<=min)|(?<=mins)|(?<=hr)|(?<=hrs))\.[ \t]+to[ \t]+(?:{RECIPE_STEPS})\b)"
-        r"(?=[ \t]*(?:[.!?\n]|$))",
+        r"(?=[ \t]*(?:[.!?;:\n]|$))",
         re.I,
     ),
 )
