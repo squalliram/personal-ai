@@ -92,18 +92,23 @@ def recent(
     conn: sqlite3.Connection, limit: int = 25, offset: int = 0, *, archived: bool | None = None
 ) -> tuple[list[dict], int]:
     """Newest first. Works on a read-only connection."""
-    predicate = "" if archived is None else " WHERE outcome = 'ok'" if archived else " WHERE outcome != 'ok'"
     rows = conn.execute(
         "SELECT id, created_at, source, outcome, title, link, delivery FROM notifications "
-        f"{predicate} ORDER BY id DESC LIMIT ? OFFSET ?",
-        (limit, offset),
+        "WHERE ? IS NULL OR (outcome = 'ok') = ? ORDER BY id DESC LIMIT ? OFFSET ?",
+        (archived, archived, limit, offset),
     ).fetchall()
-    total = conn.execute(f"SELECT COUNT(*) FROM notifications{predicate}").fetchone()[0]
+    total = _bucket_count(conn, archived)
     return [{**dict(row), "link": safe_link(row["link"])} for row in rows], total
 
 
+def _bucket_count(conn: sqlite3.Connection, archived: bool | None) -> int:
+    return conn.execute(
+        "SELECT COUNT(*) FROM notifications WHERE ? IS NULL OR (outcome = 'ok') = ?", (archived, archived)
+    ).fetchone()[0]
+
+
 def archive_count(conn: sqlite3.Connection) -> int:
-    return conn.execute("SELECT COUNT(*) FROM notifications WHERE outcome = 'ok'").fetchone()[0]
+    return _bucket_count(conn, True)
 
 
 def send_telegram(token: str, chat_id: str, text: str, *, timeout: float = TELEGRAM_TIMEOUT, opener=None) -> None:
