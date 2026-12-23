@@ -747,10 +747,10 @@
 
   // Views -----------------------------------------------------------------------------------
 
-  function widget(title, subtitle, options, ...children) {
-    const classes = ["widget", options.span ? `span-${options.span}` : "", options.className || ""].filter(Boolean).join(" ");
+  function widget(title, options, ...children) {
+    const classes = ["widget", options.className].filter(Boolean).join(" ");
     return el("section", { class: classes, "aria-label": title },
-      el("header", { class: "widget-head" }, el("h2", {}, title), subtitle ? el("p", { class: "muted" }, subtitle) : null),
+      el("header", { class: "widget-head" }, el("h2", {}, options.icon && icon(options.icon), title)),
       ...children);
   }
 
@@ -759,60 +759,7 @@
     return hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
   }
 
-  const shortDay = new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", weekday: "short", day: "numeric", month: "short" });
-  const dayLabel = (iso) => shortDay.format(new Date(`${iso}T12:00:00Z`));
   const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
-
-  function dayBars(days, fuel) {
-    const known = days.filter((d) => typeof d.kwh === "number");
-    if (known.length === 0) return muted(`No measured ${fuel} days in the last fortnight.`);
-    const max = Math.max(...known.map((d) => d.kwh)) || 1;
-    const width = 280 / days.length;
-    const chart = svg("svg", { viewBox: "0 0 280 100", class: "bars day-bars", role: "img",
-      "aria-label": `${fuel === "gas" ? "Gas" : "Electricity"}, last ${days.length} days: ` +
-        days.map((d) => `${dayLabel(d.date)} ${typeof d.kwh === "number" ? `${d.kwh.toFixed(1)} kWh${d.complete === false ? " (partial)" : ""}` : "no reading"}`).join("; ") });
-    days.forEach((d, i) => {
-      const measured = typeof d.kwh === "number";
-      const partial = measured && d.complete === false;
-      const height = measured ? Math.max(2, (d.kwh / max) * 74) : 2;
-      const recent = i >= days.length - 7;
-      chart.append(svg("rect", { x: i * width + 2, y: 80 - height, width: width - 4, height, rx: 2,
-        class: measured && !partial ? (recent ? "" : "prev") : "missing" },
-      svg("title", {}, `${dayLabel(d.date)}: ${measured ? `${d.kwh.toFixed(2)} kWh (measured${partial ? ", some readings missing" : ""})` : "no reading"}` +
-        (typeof d.cost === "number" ? `, £${d.cost.toFixed(2)} (estimated)` : ""))));
-      if ((days.length - 1 - i) % 2 === 0) {
-        chart.append(svg("text", { x: i * width + width / 2, y: 96, "text-anchor": "middle" }, String(Number(d.date.slice(8)))));
-      }
-    });
-    return chart;
-  }
-
-  function fuelWidget(fuel, info) {
-    const name = fuel === "gas" ? "Gas" : "Electricity";
-    if (!info || info.state !== "available") {
-      return widget(name, "Last 14 days", { span: 2, className: "fuel" },
-        muted(info ? info.reason : "Energy data is not available yet."), el("a", { href: "#energy" }, "Open energy"));
-    }
-    const week = info.week;
-    const change = typeof week.change === "number" ? week.change : null;
-    const delta = change === null ? null : el("span", { class: `delta ${change > 0 ? "up" : "down"}` },
-      `${change > 0 ? "▲" : "▼"} ${Math.abs(change * 100).toFixed(0)}% vs previous 7 days`);
-    const peak = info.peak_hour ? `Usually peaks ${String(info.peak_hour.hour).padStart(2, "0")}:00–${String((info.peak_hour.hour + 1) % 24).padStart(2, "0")}:00` : null;
-    return widget(name, `7 days to ${dayLabel(info.through)}`, { span: 2, className: "fuel" },
-      el("div", { class: "fuel-head" },
-        el("p", { class: "big-number" }, typeof week.kwh === "number" ? week.kwh.toFixed(1) : "–", el("span", { class: "muted" }, "kWh")),
-        el("p", { class: "fuel-meta" }, typeof week.cost === "number" ? el("span", {}, `£${week.cost.toFixed(2)} `, basis("estimated")) : null, delta)),
-      dayBars(info.days, fuel),
-      el("p", { class: "fuel-foot muted" }, [peak, "Bright bars: last 7 days"].filter(Boolean).join(" · ")));
-  }
-
-  function insightItem(item) {
-    return el("li", { class: `insight insight-${item.severity}` },
-      el("strong", {}, item.title),
-      el("p", {}, item.detail),
-      el("p", { class: "insight-do" }, el("span", { class: "tag" }, "Suggestion"), " ", item.suggestion, " ",
-        el("a", { href: item.href }, "Open energy")));
-  }
 
   const HEALTH = { nominal: "Nominal", degraded: "Degraded", fault: "Fault", standby: "Standby" };
 
@@ -826,6 +773,41 @@
     return node;
   }
 
+  const ICONS = {
+    overview: "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z",
+    inbox: "M4 4h16l2 10v6H2v-6zM2 14h6l2 3h4l2-3h6",
+    "my-day": "M12 2v2m0 16v2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4M2 12h2m16 0h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4M17 12a5 5 0 1 1-10 0 5 5 0 0 1 10 0z",
+    tasks: "M9 5h12M9 12h12M9 19h12M3 5l1 1 2-2M3 12l1 1 2-2M3 19l1 1 2-2",
+    calendar: "M3 5h18v16H3zM7 3v4m10-4v4M3 10h18m-13 5h3",
+    energy: "M13 2 4 14h7l-1 8 10-12h-7z",
+    career: "M3 7h18v13H3zM8 7V4h8v3M3 12h18m-11 0v2h4v-2",
+    finance: "M3 6h18v13H3zM17 12h4M3 6l14-3v3",
+    family: "M2 20v-2a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v2m8 0v-2a4 4 0 0 0-3-4m-8-6a3 3 0 1 1-6 0 3 3 0 0 1 6 0zm5-3a3 3 0 0 1 0 6",
+    health: "M3 9a5 5 0 0 1 9-3 5 5 0 0 1 9 3c0 4-5 8-9 12-4-4-9-8-9-12zM2 12h6l2-3 3 5 2-2h7",
+    agents: "M4 7h16v13H4zM12 4v3M8 12h1m6 0h1m-8 4h8M2 11v5m20-5v5",
+    instagram: "M7 3h10a4 4 0 0 1 4 4v10a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V7a4 4 0 0 1 4-4zm9 9a4 4 0 1 1-8 0 4 4 0 0 1 8 0zm1.5-5h.1",
+    automations: "M6 8h14l-3-3m3 3-3 3M18 16H4l3 3m-3-3 3-3",
+    integrations: "M10 14l4-4m-6 6-1 1a3 3 0 0 1-4-4l4-4a3 3 0 0 1 4 0m2 6a3 3 0 0 0 4 0l4-4a3 3 0 0 0-4-4l-1 1",
+    settings: "M4 6h16M4 12h16M4 18h16M8 4v4m8 2v4m-6 2v4",
+    warning: "M12 3 2 20h20zM12 9v4m0 3h.01",
+    failed: "M8 3h8l5 5v8l-5 5H8l-5-5V8zM9 9l6 6m0-6-6 6",
+    info: "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0zM12 11v5m0-8h.01",
+    done: "m5 12 4 4L19 6",
+    archive: "M3 4h18v4H3zM5 8v12h14V8m-9 4h4",
+    arrow: "M4 12h15m-6-6 6 6-6 6",
+    logs: "M5 3h10l4 4v14H5zM14 3v5h5M8 12h8m-8 4h8",
+  };
+
+  function icon(name) {
+    return svg("svg", { class: "ui-icon", viewBox: "0 0 24 24", fill: "none", stroke: "currentColor",
+      "stroke-width": "1.65", "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true", focusable: "false" },
+      svg("path", { d: ICONS[name] }));
+  }
+
+  const emptyState = (message, glyph = "done") => el("p", { class: "empty-state muted" }, icon(glyph), message);
+  const actionLink = (href, label, primary = false) =>
+    el("a", { href, class: primary ? "action-link primary-link" : "action-link" }, label, icon("arrow"));
+
   function reactor(s) {
     const ring = svg("svg", { viewBox: "0 0 120 120", "aria-hidden": "true", focusable: "false" });
     ring.append(
@@ -836,77 +818,81 @@
       svg("circle", { class: "r-core", cx: 60, cy: 60, r: 18 }),
       svg("circle", { class: "r-heart", cx: 60, cy: 60, r: 8 }));
     const ratio = s.automations_monitored ? `${s.automations_healthy} of ${s.automations_monitored} automations healthy` : "No automation has run yet";
-    const open = [s.issues ? plural(s.issues, "issue") : null, s.actions ? `${s.actions} to act on` : null].filter(Boolean);
     let bar = null;
     if (s.automations_monitored) {
       bar = el("div", { class: "hud-bar", "aria-hidden": "true" });
       bar.style.setProperty("--v", String(s.automations_healthy / s.automations_monitored));
     }
-    return widget("System status", ratio, { className: `reactor-widget health-${s.state}` },
-      el("div", { class: "reactor", role: "img", "aria-label": `System status: ${HEALTH[s.state]}. ${ratio}.` },
-        ring, el("p", { class: "reactor-state", "aria-hidden": "true" }, HEALTH[s.state]), bar),
-      el("p", { class: "reactor-detail" }, open.length ? open.join(" · ") : "Nothing needs you right now."),
-      el("a", { href: "#automations" }, "Automations"));
+    return widget("System health", { className: `reactor-widget health-${s.state}` },
+      el("div", { class: "reactor" }, ring, el("div", {},
+        el("p", { class: "reactor-state" }, HEALTH[s.state]), el("p", { class: "reactor-detail" }, ratio), bar)),
+      actionLink("#automations", "View automations"));
   }
 
   function alertItem(a) {
-    const label = { action: "ACT NOW", critical: "FAILED", warning: "CHECK" }[a.severity] || a.severity.toUpperCase();
+    const [label, glyph] = { action: ["Action", "tasks"], critical: ["Failed", "failed"], warning: ["Check", "warning"] }[a.severity];
+    const review = a.source === "instagram" && a.severity === "action";
+    const destination = { "#automations": "View automations", "#energy": "Open energy", "#instagram": "Open Instagram" };
     return el("li", { class: `alert alert-${a.severity}` },
-      el("strong", {}, label), " ", a.fact,
-      a.href ? [" ", el("a", { href: a.href }, "Open")] : null);
+      el("div", {}, el("strong", {}, icon(glyph), label), el("p", {}, a.fact)),
+      review ? actionLink("#instagram/review", "Review drafts") : a.href ? actionLink(a.href, destination[a.href] || "Open details") : null);
   }
 
   function instagramWidget(ig) {
-    const latest = ig.latest_attempt;
-    const rows = [["Made today", typeof ig.drafts_today === "number" ? String(ig.drafts_today) : null],
-      ["Next post slot", ig.next_slot ? when(ig.next_slot) : null],
-      ["Last drafting run", latest ? `${when(latest.started_at)} · ${latest.outcome}` : null]].filter(([, v]) => v);
-    return widget("Instagram", "Daily drafts", {},
-      el("p", { class: "big-number" }, String(ig.pending_drafts), el("span", { class: "muted" }, ` draft${ig.pending_drafts === 1 ? "" : "s"} to review`)),
-      ig.status === "operational" ? null : muted(ig.summary),
-      rows.length ? keyValues(rows) : null,
-      el("a", { href: "#instagram" }, ig.pending_drafts ? "Review drafts" : "Open Instagram"));
+    return widget("Instagram", { className: "instagram-action", icon: "instagram" },
+      ig.pending_drafts
+        ? el("p", { class: "draft-total" }, el("strong", {}, String(ig.pending_drafts)),
+          ig.pending_drafts === 1 ? "draft to review" : "drafts to review")
+        : ig.status === "failed" ? emptyState(ig.summary, "warning")
+          : ig.status === "not_configured" ? emptyState("Drafts are not available on this host.", "info")
+          : emptyState("No drafts awaiting review."),
+      ig.next_slot ? muted(`Next scheduled slot · ${when(ig.next_slot)}`) : null,
+      ig.pending_drafts ? actionLink("#instagram/review", "Review drafts", true) : actionLink("#instagram", "Open Instagram"));
+  }
+
+  function energyWidget(energy) {
+    const readings = [["electricity", "Electricity"], ["gas", "Gas"]].map(([fuel, name]) => {
+      const data = energy.fuels?.[fuel];
+      return typeof data?.week?.kwh === "number" ? `${name} ${data.week.kwh.toFixed(1)} kWh (measured)`
+        : data?.state === "available" ? `${name}: incomplete 7-day data` : null;
+    }).filter(Boolean);
+    return widget("Energy", { className: "energy-summary", icon: "energy" },
+      muted(readings.length ? `Latest 7 days · ${readings.join(" · ")}` :
+        energy.state === "refresh_required" ? "Readings need a refresh." : "No readings available."),
+      actionLink("#energy", "Open energy"));
   }
 
   async function myDay(view) {
     const data = await load("api/v1/overview");
-    if (!data) return;
+    if (!data) {
+      view.append(card("Today’s actions", emptyState("Today’s actions could not be loaded.", "warning")));
+      return;
+    }
     const now = new Date(data.generated_at);
     $("view-status").textContent = new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/London", weekday: "long", day: "numeric", month: "long" }).format(now);
     const actions = data.attention.filter((a) => a.severity === "action");
-    const issues = data.attention.filter((a) => a.severity === "critical" || a.severity === "warning");
-    view.append(
-      card("Act on now", actions.length || issues.length ?
-        el("ul", { class: "alerts" }, [...actions, ...issues].map(alertItem)) :
-        muted("Nothing needs your action right now.")),
-      el("div", { class: "widgets" }, instagramWidget(data.instagram),
-        widget("Automations", "Today's state", {},
-          el("ul", { class: "plain" }, data.automations.map((j) => el("li", {}, status(j.status), ` ${j.name}`))),
-          el("a", { href: "#automations" }, "View automations"))));
-    await placeholder(view, "my-day");
+    view.append(card("Today’s actions", actions.length ? el("ul", { class: "alerts" }, actions.map(alertItem))
+      : emptyState("Nothing to act on today."), actionLink("#inbox", "Open Inbox")));
   }
 
   async function overview(view) {
     const data = await load("api/v1/overview");
-    if (!data) return;
+    if (!data) {
+      view.append(card("Overview", emptyState("The overview could not be loaded.", "warning")));
+      return;
+    }
     const now = new Date(data.generated_at);
     const longDate = new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/London", weekday: "long", day: "numeric", month: "long" }).format(now);
     $("view-title").textContent = greeting(now);
-    $("view-status").textContent = `${longDate} · Europe/London`;
-    const fuels = data.energy.fuels || {};
-    const unavailable = { state: data.energy.state, reason: data.energy.state === "refresh_required"
-      ? "The energy database needs a refresh before readings can be shown." : "Energy data is not available yet." };
-    view.append(el("div", { class: "widgets" },
+    $("view-status").textContent = longDate;
+    const attention = data.attention.filter((a) => !(a.source === "instagram" && a.severity === "action" && data.instagram.pending_drafts));
+    view.append(el("div", { class: "overview-grid" },
+      widget("Needs action", { className: "attention-widget", icon: "tasks" },
+        attention.length ? el("ul", { class: "alerts" }, attention.map(alertItem))
+          : emptyState(data.instagram.pending_drafts ? "No other items need attention." : "Nothing needs attention.")),
       reactor(data.status),
-      widget("Needs attention", "From your automations' latest runs", { span: 3 },
-        data.attention.length === 0 ? muted("All clear. Every automation ran as expected.") :
-          el("ul", { class: "alerts" }, data.attention.slice(0, 6).map(alertItem)),
-        data.attention.length > 6 ? el("a", { href: "#automations" }, `View all ${data.attention.length}`) : null),
-      fuelWidget("electricity", fuels.electricity || unavailable),
-      fuelWidget("gas", fuels.gas || unavailable),
-      data.insights.length ? widget("Worth knowing", "Suggestions from your energy data, worked out by fixed rules", { span: 3 },
-        el("ul", { class: "insights" }, data.insights.map(insightItem))) : null,
       instagramWidget(data.instagram),
+      energyWidget(data.energy),
     ));
   }
   // Energy -----------------------------------------------------------------------------------
@@ -1532,20 +1518,39 @@
 
   async function automationsView(view) {
     const data = await load("api/v1/automations");
-    if (!data) return;
-    for (const job of data.automations) {
-      const rows = [["Purpose", job.purpose], ["Trigger", job.trigger], ["Next execution", job.next_execution_note]];
-      if (job.installed_by) rows.push(["Installed by", job.installed_by]);
-      if (job.local_cron) rows.push(["Cron on this host", job.local_cron.marked_entries === null ?
-        `Not verified (${job.local_cron.state})` : `${job.local_cron.marked_entries} marked entr${job.local_cron.marked_entries === 1 ? "y" : "ies"}`]);
-      if (job.stop_control) rows.push(["Stop control", `${job.stop_control.script}: ${job.stop_control.note}`]);
-      rows.push(["Controls", "Enable, disable and run now arrive in Phase 5."]);
-      view.append(card(job.name, el("p", {}, status(job.status), " ", job.summary), keyValues(rows),
-        el("h3", {}, "Execution history"),
-        table([["Started", (r) => when(r.started_at)], ["Result", (r) => r.status || (r.error_count ? "errors" : "completed")],
-          ["Detail", (r) => r.error_category || (r.error_count !== undefined ? `${r.error_count} connector error(s)` : "")]],
-        job.execution_history, "No execution history recorded.")));
-    }
+    view.append(actionLink("#settings/logs", "Open Settings logs"),
+      !data ? card("Job status", emptyState("Automation status could not be loaded.", "warning"))
+        : !data.automations.length ? card("Job status", emptyState("No automations found.", "automations"))
+          : el("div", { class: "grid automation-grid" }, data.automations.map((job) =>
+            card(job.name, statusBadge(STATUS_LABELS[job.status] || job.status, job.status,
+              job.status === "operational" ? "done" : job.status === "failed" ? "failed"
+                : ["degraded", "stale"].includes(job.status) ? "warning" : "info"),
+            el("p", {}, job.summary), muted(job.trigger),
+            job.stop_control?.effective === false ? muted(`${job.stop_control.script}: ${job.stop_control.note}`) : null))));
+  }
+
+  function executionLog(jobs) {
+    if (!jobs) return card("Automation & cron history", emptyState("Execution history could not be loaded.", "warning"));
+    const runs = jobs.automations.flatMap((job) => job.execution_history.map((run) => ({ ...run, job: job.name })))
+      .sort((first, second) => Date.parse(second.started_at) - Date.parse(first.started_at));
+    const unreadable = jobs.automations.filter((job) =>
+      ["instagram-daily", "daily-briefing"].includes(job.id) && job.status === "failed");
+    const cron = jobs.automations.filter((job) => job.local_cron).map(({ name, local_cron }) => {
+      const count = local_cron.marked_entries;
+      return [name, count === null ? `Local cron not verified (${local_cron.state})`
+        : `Local cron · ${count} marked ${count === 1 ? "entry" : "entries"}`];
+    });
+    const energy = jobs.automations.find((job) => job.id === "energy-refresh");
+    const unverifiedEnergy = ["missing", "invalid"].includes(energy?.last_execution?.status_file);
+    return card("Automation & cron history", cron.length ? keyValues(cron) : null,
+      unverifiedEnergy ? emptyState("No valid refresh status file here; this host cannot verify production runs.", "warning") : null,
+      unreadable.map((job) => emptyState(job.summary, "warning")),
+      runs.length ? table([["Started", (r) => when(r.started_at)], ["Automation", (r) => r.job],
+        ["Result", (r) => r.status || (r.error_count ? "errors" : "completed")],
+        ["Detail", (r) => r.drafts !== undefined
+          ? [plural(r.drafts, "draft"), r.error || r.error_category].filter(Boolean).join(" · ")
+          : r.error_category || (r.error_count !== undefined ? plural(r.error_count, "connector error") : "—")]], runs)
+        : unreadable.length ? null : emptyState("No executions recorded.", "logs"));
   }
 
   const SIGN_IN_METHODS = { passphrase: "Passphrase", passkey: "Passkey" };
@@ -1682,37 +1687,47 @@
     return (await show()) ? section : null;
   }
 
-  async function settings(view) {
-    const [jobs, agentData, instagramData, sessionsSection, passkeys, audit] = await Promise.all([
-      load("api/v1/automations"), load("api/v1/agents"), load("api/v1/instagram/drafts"), sessionsCard(), passkeyCard(),
-      auditCard()]);
-    if (!session) return;
+  function settings(view) {
+    const current = renderCount;
+    const epoch = cacheEpoch;
+    const jobs = load("api/v1/automations");
+    const devices = Promise.all([sessionsCard(), passkeyCard()]);
+    const instagram = load("api/v1/instagram/drafts");
+    const audit = auditCard();
     const unavailable = "Could not be loaded right now.";
     const canDecide = ["recommend", "execute"].includes(session.permission);
     const backup = cache.get(BACKUP_STATUS_PATH);
+    const history = el("div", {}, muted("Loading execution history…"));
+    const auditPanel = el("div", {}, muted("Loading audit log…"));
+    const signIn = el("div", {});
+    const controls = el("div", {});
+    const logsFirst = location.hash === "#settings/logs";
+    const logs = el("section", { id: "settings-logs", tabindex: "-1", "aria-labelledby": "settings-logs-title" },
+      el("h2", { id: "settings-logs-title" }, icon("logs"), "Logs"), auditPanel, history);
+    const active = (panel) => session && epoch === cacheEpoch && (panel.isConnected || current === renderCount);
+    void jobs.then((data) => { if (active(history)) history.replaceChildren(executionLog(data)); });
+    void audit.then((card) => { if (card && active(auditPanel)) auditPanel.replaceChildren(card); });
+    void devices.then((cards) => { if (active(signIn)) signIn.append(...cards.filter(Boolean)); });
+    void instagram.then((data) => {
+      if (!active(controls)) return;
+      controls.append(card("Instagram controls",
+        keyValues([["Instagram draft approvals", canDecide ? "You can approve or reject drafts on the Instagram page." : "Read-only: your permission cannot approve drafts."],
+          ["Instagram automatic posting", !data ? unavailable : data.state !== "available" ? "Unknown: no Instagram database on this server"
+            : data.auto_publish ? "On: only drafts you approve can post at their publish time" : "Off: nothing posts automatically"],
+          ["Posting kill switch", "Repository variable INSTAGRAM_AUTO_PUBLISH (0 stops posting); applies on the next deploy"]])));
+    });
     view.append(
+      ...(logsFirst ? [logs] : []),
       card("Session", keyValues([["Permission", session.permission.toUpperCase()], ["Session expires", when(session.expires_at)],
         session.remembered ? ["Remembered device", "Yes, until the session expires or you sign out"]
           : ["Idle timeout", `${Math.round(session.idle_timeout_seconds / 60)} minutes`]]),
-      el("ul", {}, el("li", {}, "READ: retrieve and analyse data."),
-        el("li", {}, "RECOMMEND: suggest changes and prepare drafts."),
-        el("li", {}, "EXECUTE: perform explicitly approved operations. No execute operations exist yet."))),
+      logsFirst ? null : actionLink("#settings/logs", "Jump to logs")),
       el("div", { id: "settings-backup" }, backup && Date.now() - backup.at < CACHE_SHOW_MS
         ? backupCard(JSON.parse(backup.json)) : backupCard(null, "Loading local backup status…")),
-      sessionsSection,
-      passkeys,
+      signIn,
       preferencesCard(),
-      card("Agents and automations",
-        muted("These settings are read-only here. Schedules and agent definitions change through the repository; enable, disable and run-now controls arrive in Phase 5."),
-        jobs ? table([["Automation", (r) => r.name], ["Status", (r) => status(r.status)], ["Trigger", (r) => r.trigger]], jobs.automations, "No automations.")
-          : muted(`Automations: ${unavailable}`),
-        agentData ? table([["Agent", (r) => r.name], ["Guardrail", (r) => r.guardrail], ["Definition", (r) => el("code", {}, r.definition)]], agentData.agents, "No agents.")
-          : muted(`Agents: ${unavailable}`),
-        keyValues([["Instagram draft approvals", canDecide ? "You can approve or reject drafts on the Instagram page." : "Read-only: your permission cannot approve drafts."],
-          ["Instagram automatic posting", !instagramData ? unavailable : instagramData.state !== "available" ? "Unknown: no Instagram database on this server"
-            : instagramData.auto_publish ? "On: only drafts you approve can post at their publish time" : "Off: nothing posts automatically"],
-          ["Posting kill switch", "Repository variable INSTAGRAM_AUTO_PUBLISH (0 stops posting); applies on the next deploy"]])),
-      audit);
+      controls,
+      ...(logsFirst ? [] : [logs]));
   }
 
   async function placeholder(view, id) {
@@ -2889,7 +2904,7 @@
     const review = data.drafts.filter(needsReview);
     const drafts = data.drafts.filter((d) => ["pending", "approved", "failed"].includes(d.status) && !needsReview(d));
     const sections = [["performance", "Performance"], ["calendar", "Calendar"], ["review", `Awaiting review (${review.length})`], ["drafts", `Drafts (${drafts.length})`],
-      ["published", "Published"], ["uploads", "Uploads & music"], ["activity", "Activity & audit"]];
+      ["published", "Published"], ["uploads", "Uploads & music"], ["activity", "Account & archive"]];
     const panels = new Map();
     const buttons = new Map();
     const nav = el("div", { class: "ig-sections", role: "group", "aria-label": "Instagram sections" });
@@ -2914,9 +2929,7 @@
       published: () => igPublished(data, canDecide),
       uploads: () => el("div", {}, uploadCard(data, canDecide), waitingCard(data.uploads || [], canDecide),
         clipCard(data, canDecide), waitingClipsCard(data.clips || [], canDecide), musicCard(data, canDecide)),
-      activity: () => el("div", {}, tokenCard(data.token), card("Daily generation runs",
-        muted("Drafts run on planned posting days. Skipped ticks are normal outside those slots or when a draft already exists."),
-        table([["When", (r) => when(r.started_at)], ["Result", (r) => r.outcome], ["Drafts", (r) => r.drafts], ["Detail", (r) => r.error || "—"]], data.runs)),
+      activity: () => el("div", {}, tokenCard(data.token), actionLink("#settings/logs", "Open Settings logs"),
         el("details", {}, el("summary", {}, "Rejected drafts"), data.drafts.filter((d) => d.status === "rejected").map((d) => draftCard(d, canDecide, data.auto_publish))))
     };
     for (const [id, label] of sections) {
@@ -2924,7 +2937,10 @@
       const panel = el("section", { id: `ig-section-${id}`, "aria-label": label, hidden: "" });
       buttons.set(id, button);
       panels.set(id, panel);
-      button.addEventListener("click", () => show(id));
+      button.addEventListener("click", () => {
+        if (id !== "review" && location.hash === "#instagram/review") history.replaceState(null, "", "#instagram");
+        show(id);
+      });
       nav.append(button);
       root.append(panel);
     }
@@ -2940,7 +2956,6 @@
         filled.add(id);
         const panel = panels.get(id);
         panel.append(fills[id]());
-        if (id === "activity") auditCard().then((audit) => { if (audit) panel.append(audit); });
       }
     }
     // Recover ALL saved changes without constructing hidden draft panels. In particular, an
@@ -2960,47 +2975,78 @@
       }
     }
     const pendingHoldDraft = pendingHoldDrafts[0];
-    show(pendingHoldDraft ? needsReview(pendingHoldDraft) ? "review" : "drafts" : igView.section);
+    show(pendingHoldDraft ? needsReview(pendingHoldDraft) ? "review" : "drafts"
+      : location.hash === "#instagram/review" ? "review" : igView.section);
     view.append(root);
   }
 
 
   const OUTCOME_LABELS = { ok: "Done", failed: "Failed", info: "Info" };
   const OUTCOME_STATUS = { ok: "operational", failed: "failed", info: "unverified" };
+  const OUTCOME_ICONS = { ok: "done", failed: "failed", info: "info" };
+  const statusBadge = (label, state, glyph) => el("span", { class: `status status-${state} icon-status` }, icon(glyph), label);
   // Only stored https links become anchors; anything else is shown as plain text.
   const notificationLink = (link) => (typeof link === "string" && link.startsWith("https://")
-    ? el("a", { href: link, rel: "noopener noreferrer", target: "_blank" }, "Open")
-    : "None");
-  const inboxView = { page: 1 };
+    ? el("a", { class: "action-link", href: link, rel: "noopener noreferrer", target: "_blank" }, "Open", icon("arrow"))
+    : null);
   async function inbox(view) {
-    const body = el("div", {});
-    view.append(card("Inbox", muted("Notifications from your agents and scheduled jobs, newest first. Times are London time."), body));
+    const renderId = renderCount;
+    const body = el("div", { id: "inbox-results", "aria-live": "polite" });
+    const count = el("span", { class: "inbox-count", hidden: "" });
+    const tabs = { attention: el("button", { type: "button", "aria-controls": "inbox-results" }, icon("inbox"), "Needs attention"),
+      archive: el("button", { type: "button", "aria-controls": "inbox-results" }, icon("archive"), "Archive / Done", count) };
+    view.append(el("div", { class: "inbox-view" },
+      el("div", { class: "inbox-switch", role: "group", "aria-label": "Inbox views" }, tabs.attention, tabs.archive),
+      el("div", { class: "card inbox-body" }, body)));
     let generation = 0;
-    async function show() {
-      const ticket = ++generation; // a later page choice supersedes this request
+    let selected = "attention";
+    async function show(page = 1) {
+      const ticket = ++generation;
       const epoch = cacheEpoch;
-      const result = await api(`api/v1/notifications?page=${inboxView.page}&per_page=25`);
+      const isArchive = selected === "archive";
+      const empty = isArchive ? "No successful runs archived yet." : "Nothing needs attention.";
+      for (const [key, tab] of Object.entries(tabs)) tab.setAttribute("aria-pressed", key === selected ? "true" : "false");
+      body.replaceChildren(muted("Loading…"));
+      const result = await api(`api/v1/notifications?page=${page}&per_page=25&inbox=${selected}`);
       if (epoch !== cacheEpoch || ticket !== generation) return;
+      if (renderId !== renderCount) return;
       if (result.status === 401) { showLogin("Your session has ended. Sign in again."); return; }
-      if (!result.ok) { body.replaceChildren(muted(`The inbox could not be loaded (${(result.data && result.data.error) || result.status}).`)); return; }
+      if (!result.ok || !result.data || result.data.state === "unavailable") {
+        count.hidden = true;
+        body.replaceChildren(emptyState("The inbox could not be loaded.", "warning"));
+        return;
+      }
       const data = result.data;
-      if (data.state !== "available") {
-        body.replaceChildren(muted(data.state === "not_configured" ? "No notifications yet." : "The inbox is unavailable right now."));
+      if (!Number.isSafeInteger(data.archive_total) || data.archive_total < 0) {
+        count.hidden = true;
+        body.replaceChildren(emptyState("These Inbox views are not available on this server. Reload the page.", "warning"));
+        return;
+      }
+      count.textContent = `${data.archive_total} recorded`;
+      count.hidden = false;
+      if (data.entries.length === 0) {
+        body.replaceChildren(emptyState(empty, isArchive ? "archive" : "done"));
         return;
       }
       const prev = el("button", { type: "button" }, "Previous");
       const next = el("button", { type: "button" }, "Next");
       prev.disabled = data.page <= 1;
       next.disabled = data.page >= data.pages;
-      prev.addEventListener("click", () => { inboxView.page = Math.max(1, data.page - 1); show(); });
-      next.addEventListener("click", () => { inboxView.page = data.page + 1; show(); });
+      prev.addEventListener("click", () => show(data.page - 1));
+      next.addEventListener("click", () => show(data.page + 1));
       body.replaceChildren(
-        table([["When", (r) => when(r.created_at)], ["Source", (r) => r.source],
-          ["Outcome", (r) => el("span", { class: `status status-${OUTCOME_STATUS[r.outcome] || "unverified"}` }, OUTCOME_LABELS[r.outcome] || r.outcome)],
-          ["What happened", (r) => r.title], ["Link", (r) => notificationLink(r.link)]], data.entries, "No notifications yet."),
-        el("div", { class: "pager" }, prev,
-          el("span", { "aria-live": "polite" }, `Page ${data.page} of ${data.pages} · ${data.total} notification${data.total === 1 ? "" : "s"}`), next));
+        el("ul", { class: "inbox-list", role: "list" }, data.entries.map((r) => el("li", {},
+          statusBadge(OUTCOME_LABELS[r.outcome] || r.outcome, OUTCOME_STATUS[r.outcome] || "unverified", OUTCOME_ICONS[r.outcome] || "warning"),
+          el("div", { class: "inbox-entry" }, el("strong", {}, r.title),
+            el("p", { class: "muted" }, r.source, " · ", el("time", { datetime: r.created_at }, when(r.created_at)))),
+          notificationLink(r.link)))),
+        ...(data.pages > 1 ? [el("div", { class: "pager" }, prev, el("span", {}, `Page ${data.page} of ${data.pages}`), next)] : []));
     }
+    for (const [key, tab] of Object.entries(tabs)) tab.addEventListener("click", () => {
+      if (selected === key) return;
+      selected = key;
+      return show();
+    });
     await show();
   }
 
@@ -3345,11 +3391,11 @@
     return el("div", offline ? { class: "career", "data-offline": "" } : { class: "career" },
       offline && card("Offline copy", muted(`Saved ${when(data.saved)}. Changes are unavailable until you reconnect.`)),
       latest ? careerEdition(latest) : card("Weekly briefing", muted("No weekly briefing has been saved yet.")),
-      !offline && careerRoadmap(data.proposals, editable),
-      careerShelf(data.shelf, editable),
       card("Weekly archive", archive.length ? archive.map((edition) =>
         el("details", {}, el("summary", {}, `Week of ${formatLondonDate(edition.week)}`), careerEdition(edition)))
         : muted("Previous editions will appear here, newest first.")),
+      careerShelf(data.shelf, editable),
+      !offline && careerRoadmap(data.proposals, editable),
       !offline && careerPortfolio(data.portfolio, editable),
       !offline && card("Opportunity pipeline", data.opportunities.length
         ? el("details", {}, el("summary", {}, `All tracked roles (${data.opportunities.length})`),
@@ -3392,7 +3438,8 @@
   async function render(options) {
     if (!session) return;
     const background = Boolean(options && options.background);
-    const id = (location.hash || "#overview").slice(1);
+    const settingsLogs = location.hash === "#settings/logs";
+    const id = settingsLogs ? "settings" : location.hash === "#instagram/review" ? "instagram" : (location.hash || "#overview").slice(1);
     const section = SECTIONS.find(([key]) => key === id) || SECTIONS[0];
     for (const link of document.querySelectorAll("#nav-list a")) {
       if (link.dataset.section === section[0]) link.setAttribute("aria-current", "page");
@@ -3428,7 +3475,7 @@
     const title = $("view-title").textContent;
     const previous = sectionViews.get(section[0]);
     // Reuse the nodes already built for identical content: images stay loaded and nothing re-flows.
-    const same = previous && previous.title === title && previous.status === $("view-status").textContent
+    const same = !["settings", "inbox"].includes(section[0]) && previous && previous.title === title && previous.status === $("view-status").textContent
       && previous.nodes.length === fresh.length && previous.nodes.every((node, i) => node.igSnapshot === fresh[i].igSnapshot && node.isEqualNode(fresh[i]));
     const nodes = same ? previous.nodes : fresh;
     const shown = $("view").childNodes;
@@ -3441,6 +3488,8 @@
     sectionViews.set(section[0], { nodes, title, status: $("view-status").textContent });
     const backupPanel = section[0] === "settings" && $("settings-backup");
     if (backupPanel) void refreshBackupCard(backupPanel);
+    const logs = settingsLogs && !background && $("settings-logs");
+    if (logs) { logs.focus({ preventScroll: true }); logs.scrollIntoView(); }
     if (section[0] !== "overview" && $("view-title").textContent !== section[1]) $("view-title").textContent = section[1];
     $("nav").classList.remove("open");
     $("menu-toggle").setAttribute("aria-expanded", "false");
@@ -3451,7 +3500,7 @@
     watchCareerSessionEnd();
     document.querySelector(".skip").addEventListener("click", skipToContent);
     $("nav-list").append(...SECTIONS.map(([id, label]) =>
-      el("li", {}, el("a", { href: `#${id}`, "data-section": id }, label))));
+      el("li", {}, el("a", { href: `#${id}`, "data-section": id }, icon(id), label))));
     $("login-form").addEventListener("submit", login);
     $("logout").addEventListener("click", logout);
     $("assistant-toggle").addEventListener("click", () => ($("assistant").hidden ? openAssistant() : closeAssistant()));

@@ -472,12 +472,24 @@ test("Career worker serves only the public shell when offline", async () => {
 });
 
 async function section(id, payloads, {refresh = true, abortSignal = AbortSignal, timer = setTimeout, viaRender = false} = {}) {
+  const view = new Element("main");
+  const named = {"view": view, "view-title": new Element("h1"), "view-status": new Element("p"),
+    nav: {classList: {remove() {}}}, "menu-toggle": new Element("button")};
+  view.contains = (node) => view.nodes(node.tag).includes(node);
+  view.querySelectorAll = () => [];
+  const getElementById = (key) => named[key] || ["section", "div"]
+    .flatMap((tag) => view.nodes(tag)).find((node) => node.attributes.id === key) || (viaRender ? null : {});
+  const fragment = () => {
+    const node = new Element("fragment");
+    node.append = (...items) => node.children.push(...items.map((item) => item instanceof Element ? item : String(item)));
+    return node;
+  };
   const context = vm.createContext({
     window: {}, Node: Element, location: {hash: `#${id}`}, document: {
-      createElement: (tag) => new Element(tag), createTextNode: String, querySelectorAll: () => [],
-      createDocumentFragment: () => new Element("fragment"), getElementById: () => ({}),
+      createElement: (tag) => new Element(tag), createElementNS: (_, tag) => new Element(tag), createTextNode: String, querySelectorAll: () => [],
+      createDocumentFragment: fragment, getElementById,
     },
-    requests: [], payloads, view: new Element("main"), AbortSignal: abortSignal, AbortController, setTimeout: timer, clearTimeout,
+    requests: [], payloads, view, URLSearchParams, AbortSignal: abortSignal, AbortController, setTimeout: timer, clearTimeout,
   });
   const boot = 'document.addEventListener("DOMContentLoaded", boot);';
   assert.ok(script.includes(boot));
@@ -491,7 +503,13 @@ async function section(id, payloads, {refresh = true, abortSignal = AbortSignal,
       return data;
     };
     session = { permission: "read", remembered: true };
-    sessionsCard = passkeyCard = auditCard = preferencesCard = () => null;
+    sessionsCard = passkeyCard = () => null;
+    preferencesCard = () => document.createElement("div");
+    api = async (path) => {
+      requests.push(path);
+      const data = await payloads[path];
+      return {ok: Boolean(data) && !data.status, data, status: data?.status};
+    };
     globalThis.refreshBackup = refreshBackupCard;
     fetchData = async (path) => {
       const data = await load(path);
@@ -500,14 +518,16 @@ async function section(id, payloads, {refresh = true, abortSignal = AbortSignal,
   `), context);
   if (viaRender) await context.renderView();
   else await context.views[id](context.view);
+  if (id === "settings") await new Promise(setImmediate);
   const mountBackup = async () => {
     const panel = context.view.nodes("div").find((node) => node.attributes.id === "settings-backup");
     panel.isConnected = true;
     await context.refreshBackup(panel);
   };
   if (id === "settings" && refresh) await mountBackup();
-  for (const tag of ["form", "button", "input"]) assert.equal(context.view.nodes(tag).length, 0);
-  return { view: context.view, requests: context.requests, mountBackup };
+  for (const tag of ["form", "input"]) assert.equal(context.view.nodes(tag).length, 0);
+  if (!["inbox", "settings"].includes(id)) assert.equal(context.view.nodes("button").length, 0);
+  return { view: context.view, requests: context.requests, mountBackup, context };
 }
 
 test("Family lists dated commitments and only outstanding checklist items from the read route", async () => {
@@ -650,16 +670,16 @@ test("Settings renders independently of backup status and then shows the local m
   const { view, requests, mountBackup } = await section("settings", {"api/v1/backup-assurance": pendingBackup}, {refresh: false});
   const loading = mountBackup();
   assert.match(view.textContent, /Session.*Permission READ/);
-  assert.match(view.textContent, /Loading local backup status.*Agents and automations/);
+  assert.match(view.textContent, /Loading local backup status.*Instagram controls/);
   resolveBackup({
     state: "published", backup_id: "20270609T080000.000000Z", location: "local-only", off_machine_verified: false,
     databases: ["data/command_centre.sqlite3"], missing_databases: ["data/instagram.sqlite3"], report_count: 2,
   });
   await loading;
   assert.ok(requests.includes("api/v1/backup-assurance"));
-  const [sessionCard, backup, agents] = view.nodes("section");
+  const [sessionCard, backup, instagram] = view.nodes("section");
   assert.match(sessionCard.textContent, /Session.*Permission READ/);
-  assert.match(agents.textContent, /Agents and automations/);
+  assert.match(instagram.textContent, /Instagram controls/);
   assert.match(backup.textContent, /Backup & Recovery Assurance.*Published after a local restore drill.*Current file integrity is not checked here/);
   assert.match(backup.textContent, /Latest snapshot \(London\).*9 Jun 2027.*09:00/);
   assert.match(backup.textContent, /Local-only · Off-machine recovery has not been verified/);
@@ -692,4 +712,201 @@ test("Settings does not start a backup request if a dependency ends the session"
   const { requests } = await section("settings", {"api/v1/automations": {status: 401}}, {refresh: false, viaRender: true});
   assert.ok(requests.includes("api/v1/automations"));
   assert.ok(!requests.includes("api/v1/backup-assurance"));
+});
+
+test("Overview prioritizes draft review without repeating it in Needs action; My Day shows only actions", async () => {
+  const good = {severity: "action", source: "instagram", fact: "Review 2 Instagram drafts.", href: "#instagram"};
+  const bad = {severity: "critical", fact: "Fixture refresh failed.", href: "#automations"};
+  const data = {
+    generated_at: "2027-06-07T08:00:00Z", status: {state: "fault"}, attention: [good, bad],
+    instagram: {pending_drafts: 2}, energy: {fuels: {electricity: {week: {kwh: 24}}}},
+  };
+  const render = async (id, payload) => (await section(id, {"api/v1/overview": payload})).view;
+  const overview = await render("overview", data);
+  assert.match(overview.textContent, /Needs action.*Fixture refresh failed.*System health.*Instagram.*2 drafts to review.*Electricity 24.0 kWh/);
+  assert.doesNotMatch(overview.textContent, /Review 2 Instagram drafts/);
+  assert.ok(overview.nodes("a").some((a) => a.attributes.href === "#instagram/review" && /Review drafts/.test(a.textContent)));
+  const today = await render("my-day", data);
+  assert.match(today.textContent, /Review 2 Instagram drafts/);
+  assert.doesNotMatch(today.textContent, /Fixture refresh|System health|Planned for Phase|Electricity/);
+  const empty = {...data, attention: [], instagram: {pending_drafts: 0}, energy: {}};
+  assert.match((await render("overview", empty)).textContent, /Nothing needs attention.*No drafts awaiting review.*No readings available/);
+  const failed = {...empty, instagram: {pending_drafts: 0, status: "failed", summary: "The Instagram drafts database could not be read."}};
+  const failedOverview = await render("overview", failed);
+  assert.match(failedOverview.textContent, /The Instagram drafts database could not be read/);
+  assert.doesNotMatch(failedOverview.textContent, /No drafts awaiting review/);
+  assert.match((await render("my-day", empty)).textContent, /Nothing to act on today/);
+  assert.match((await render("overview", null)).textContent, /overview could not be loaded/);
+  assert.match((await render("my-day", null)).textContent, /actions could not be loaded/);
+});
+
+test("Overview distinguishes partial energy history from no readings", async () => {
+  const overview = {
+    generated_at: "2027-06-07T08:00:00Z",
+    status: {state: "nominal"}, attention: [], instagram: {pending_drafts: 0},
+    energy: {state: "available", fuels: {
+      electricity: {state: "available", week: {kwh: null}, days: [{date: "2027-06-06", kwh: 3}]},
+      gas: {state: "no_data"},
+    }},
+  };
+  const render = async () => (await section("overview", {"api/v1/overview": overview})).view.textContent;
+  const partial = await render();
+  assert.match(partial, /Electricity: incomplete 7-day data/);
+  assert.doesNotMatch(partial, /No readings available/);
+  overview.energy.fuels.gas = {state: "available", week: {kwh: 0}};
+  assert.match(await render(), /Electricity: incomplete 7-day data · Gas 0.0 kWh/);
+  overview.energy.fuels = {electricity: {state: "no_data"}, gas: {state: "no_data"}};
+  assert.match(await render(), /No readings available/);
+  overview.energy = {state: "refresh_required"};
+  assert.match(await render(), /Readings need a refresh/);
+});
+
+test("Inbox opens on non-success notifications and pages only successful runs in Archive", async () => {
+  const entry = (outcome, title, link) => ({ outcome, title, link, created_at: "2027-06-07T08:00:00Z", source: "fixture" });
+  const page = (number, pages, entries) => ({state: "available", archive_total: 26, page: number, pages, entries});
+  const {view, requests} = await section("inbox", {
+    "api/v1/notifications?page=1&per_page=25&inbox=attention": page(1, 1, [
+      entry("failed", "Run failed", "https://example.com/job"), entry("info", "Review needed", "javascript:alert(1)"),
+    ]),
+    "api/v1/notifications?page=1&per_page=25&inbox=archive": page(1, 2, [entry("ok", "Newer successful run")]),
+    "api/v1/notifications?page=2&per_page=25&inbox=archive": page(2, 2, [entry("ok", "Older successful run")]),
+  });
+  const [attention, archive] = view.nodes("button");
+  assert.equal(attention.attributes["aria-pressed"], "true");
+  assert.match(archive.textContent, /Archive \/ Done 26/);
+  assert.match(view.textContent, /Run failed.*Review needed/);
+  assert.ok(view.nodes("div").find((node) => node.attributes.id === "inbox-results").childNodes.every((node) => node instanceof Element));
+  assert.deepEqual(view.nodes("a").map((a) => a.attributes.href), ["https://example.com/job"]);
+  await archive.click();
+  assert.equal(archive.attributes["aria-pressed"], "true");
+  assert.match(view.textContent, /Newer successful run.*Page 1 of 2/);
+  assert.doesNotMatch(view.textContent, /Run failed|Review needed/);
+  await view.nodes("button").find((button) => button.textContent === "Next").click();
+  assert.match(view.textContent, /Older successful run.*Page 2 of 2/);
+  await attention.click();
+  assert.match(view.textContent, /Run failed/);
+  assert.deepEqual(requests.map((url) => url.split("?")[1]), [
+    "page=1&per_page=25&inbox=attention", "page=1&per_page=25&inbox=archive",
+    "page=2&per_page=25&inbox=archive", "page=1&per_page=25&inbox=attention",
+  ]);
+});
+
+test("Inbox distinguishes empty tabs from unavailable notifications", async () => {
+  const empty = {state: "not_configured", entries: [], archive_total: 0};
+  const attention = "api/v1/notifications?page=1&per_page=25&inbox=attention";
+  const archive = "api/v1/notifications?page=1&per_page=25&inbox=archive";
+  const {view} = await section("inbox", {[attention]: empty, [archive]: empty});
+  assert.match(view.textContent, /Archive \/ Done 0.*Nothing needs attention/);
+  await view.nodes("button")[1].click();
+  assert.match(view.textContent, /No successful runs archived yet/);
+  const unavailable = await section("inbox", {[attention]: {state: "unavailable"}});
+  assert.match(unavailable.view.textContent, /inbox could not be loaded/);
+  const legacy = {state: "available", entries: [{outcome: "ok", title: "Unfiltered entry"}]};
+  const oldServer = await section("inbox", {[attention]: legacy, [archive]: legacy});
+  for (const tab of ["attention", "archive"]) {
+    if (tab === "archive") await oldServer.view.nodes("button")[1].click();
+    assert.match(oldServer.view.textContent, /Inbox views are not available on this server/);
+    assert.doesNotMatch(oldServer.view.textContent, /undefined|Unfiltered entry/);
+  }
+});
+
+test("Returning to an unchanged Inbox keeps the Archive tab usable", async () => {
+  const {view, context} = await section("inbox", {
+    "api/v1/notifications?page=1&per_page=25&inbox=attention": {state: "available", archive_total: 1, entries: []},
+    "api/v1/notifications?page=1&per_page=25&inbox=archive": {state: "available", archive_total: 1, entries: [
+      {outcome: "ok", title: "Completed run", created_at: "2027-06-07T08:00:00Z", source: "fixture"},
+    ]},
+    "api/v1/health": {state: "available", entries: []},
+  }, {refresh: false, viaRender: true});
+  context.location.hash = "#family";
+  await context.renderView();
+  context.location.hash = "#inbox";
+  await context.renderView();
+  await view.nodes("button")[1].click();
+  assert.match(view.textContent, /Completed run/);
+});
+
+test("Settings Logs contains audit and consolidated automation history, not the Automations tab", async () => {
+  const jobs = {automations: [
+    {name: "Energy refresh", status: "failed", summary: "Check meter", trigger: "Cron",
+      stop_control: {effective: false, script: "scripts/stop-energy.sh", note: "It does not remove or pause the cron entry."},
+      local_cron: {state: "available", marked_entries: 1},
+      execution_history: [{started_at: "2027-06-07T08:00:00Z", status: "failed", error_category: "fixture failure"}]},
+    {name: "Daily briefing", status: "operational", summary: "Ready", trigger: "Manual",
+      execution_history: [{started_at: "2027-06-07T09:00:00Z", error_count: 0}]},
+    {name: "Instagram daily drafts", status: "degraded", summary: "Partial run", trigger: "Cron",
+      execution_history: [{started_at: "2027-06-07T07:00:00Z", status: "partial", drafts: 1, error: "Render failed"}]},
+  ]};
+  const params = {"api/v1/automations": jobs, "api/v1/audit?page=1&per_page=25": {
+    actions: [], entries: [{at: "2027-06-07T09:00:00Z", actor: "owner", action: "sign_in", outcome: "ok"}],
+    page: 1, pages: 1, total: 1,
+  }};
+  const {view, requests} = await section("settings", params, {refresh: false});
+  const logs = view.nodes("section").find((item) => item.attributes.id === "settings-logs");
+  assert.match(logs.textContent, /Audit log.*sign_in.*Automation & cron history.*1 marked entry.*Daily briefing.*completed.*Energy refresh.*fixture failure/);
+  assert.match(logs.textContent, /Instagram daily drafts.*partial.*1 draft · Render failed/);
+  assert.ok(!requests.includes("api/v1/agents"));
+  const automations = (await section("automations", params)).view;
+  assert.match(automations.textContent, /Energy refresh.*Failed.*Check meter.*Daily briefing.*Operational/);
+  assert.match(automations.textContent, /scripts\/stop-energy\.sh: It does not remove or pause the cron entry/);
+  assert.ok(automations.nodes("a").some((a) => a.attributes.href === "#settings/logs"));
+  assert.doesNotMatch(automations.textContent, /Execution history|fixture failure|Phase 5/);
+  const empty = await section("settings", {"api/v1/automations": {automations: []}}, {refresh: false});
+  assert.match(empty.view.textContent, /audit log could not be loaded.*No executions recorded/);
+  const unavailable = await section("settings", {}, {refresh: false});
+  assert.match(unavailable.view.textContent, /Execution history could not be loaded/);
+  const unreadable = {id: "instagram-daily", name: "Instagram daily drafts", status: "failed",
+    summary: "The Instagram drafts database could not be read.", execution_history: []};
+  const missingSource = await section("settings", {"api/v1/automations": {automations: [unreadable]}}, {refresh: false});
+  assert.match(missingSource.view.textContent, /Automation & cron history.*The Instagram drafts database could not be read/);
+  assert.doesNotMatch(missingSource.view.textContent, /No executions recorded/);
+  const briefing = {...unreadable, id: "daily-briefing", summary: "The briefing run history could not be read."};
+  const missingBriefing = await section("settings", {"api/v1/automations": {automations: [briefing]}}, {refresh: false});
+  assert.match(missingBriefing.view.textContent, /Automation & cron history.*The briefing run history could not be read/);
+  const energy = {...jobs.automations[0], id: "energy-refresh", last_execution: {status_file: "invalid"}};
+  const localOnly = await section("settings", {"api/v1/automations": {automations: [energy]}}, {refresh: false});
+  assert.match(localOnly.view.textContent, /Local cron.*this host cannot verify production runs/);
+});
+
+test("Settings audit is visible while automation history is still loading", async () => {
+  let resolveJobs;
+  const jobs = new Promise((resolve) => { resolveJobs = resolve; });
+  const {view} = await section("settings", {
+    "api/v1/automations": jobs,
+    "api/v1/audit?page=1&per_page=25": {actions: [], entries: [], page: 1, pages: 1, total: 0},
+  }, {refresh: false});
+  assert.match(view.textContent, /Audit log.*No audit entries.*Loading execution history/);
+  resolveJobs({automations: []});
+  await new Promise(setImmediate);
+  assert.match(view.textContent, /Audit log.*No audit entries.*No executions recorded/);
+});
+
+test("Settings history renders before audit, and the mounted audit survives a skipped refresh", async () => {
+  let resolveAudit;
+  const audit = new Promise((resolve) => { resolveAudit = resolve; });
+  const {view, context} = await section("settings", {
+    "api/v1/automations": {automations: []},
+    "api/v1/audit?page=1&per_page=25": audit,
+  }, {refresh: false, viaRender: true});
+  assert.match(view.textContent, /Loading audit log.*No executions recorded/);
+  const logs = view.nodes("section").find((node) => node.attributes.id === "settings-logs");
+  const auditPanel = logs.childNodes[1];
+  auditPanel.isConnected = true;
+  const focused = new Element("select");
+  focused.matches = () => true;
+  view.append(focused);
+  context.document.activeElement = focused;
+  await context.renderView({background: true});
+  assert.equal(view.nodes("section").find((node) => node.attributes.id === "settings-logs"), logs);
+  resolveAudit({actions: [], entries: [], page: 1, pages: 1, total: 0});
+  await new Promise(setImmediate);
+  assert.match(view.textContent, /Audit log.*No audit entries.*No executions recorded/);
+});
+
+test("The Settings Logs deep link puts logs before asynchronously loaded controls", async () => {
+  const {view} = await section("settings/logs", {"api/v1/automations": {automations: []}}, {refresh: false, viaRender: true});
+  assert.equal(view.childNodes[0].attributes.id, "settings-logs");
+  assert.equal(view.childNodes[0].scrolled, true);
+  assert.match(view.textContent, /Logs.*No executions recorded.*Session.*Instagram controls/);
+  assert.doesNotMatch(view.textContent, /\bnull\b/);
 });

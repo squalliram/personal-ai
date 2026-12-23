@@ -37,6 +37,22 @@ SAFE_LINK = re.compile(r"https://[A-Za-z0-9.-]+(?::[0-9]{1,5})?(?:/[A-Za-z0-9._~
 CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 ICONS = {"ok": "\u2705", "failed": "\u274c", "info": "\u2139\ufe0f"}
 
+INBOX_BUCKETS = """
+WITH inbox AS (
+    SELECT *,
+           outcome = 'ok' AND NOT (
+               source = 'instagram' AND (
+                   COALESCE(dedupe_key, '') GLOB 'instagram-approval-ready:*'
+                   OR COALESCE(dedupe_key, '') GLOB 'instagram-drafts-ready:*'
+                   OR COALESCE(dedupe_key, '') GLOB 'instagram-upload-draft:*'
+                   OR COALESCE(dedupe_key, '') GLOB 'instagram-clip-draft:*'
+                   OR COALESCE(dedupe_key, '') GLOB 'instagram-plan-script:*'
+               )
+           ) AS is_archived
+    FROM notifications
+)
+"""
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS notifications (
     id INTEGER PRIMARY KEY,
@@ -88,15 +104,27 @@ def connect(path: Path = DEFAULT_DATABASE) -> sqlite3.Connection:
     return conn
 
 
-def recent(conn: sqlite3.Connection, limit: int = 25, offset: int = 0) -> tuple[list[dict], int]:
+def recent(
+    conn: sqlite3.Connection, limit: int = 25, offset: int = 0, *, archived: bool | None = None
+) -> tuple[list[dict], int]:
     """Newest first. Works on a read-only connection."""
     rows = conn.execute(
-        "SELECT id, created_at, source, outcome, title, link, delivery FROM notifications "
-        "ORDER BY id DESC LIMIT ? OFFSET ?",
-        (limit, offset),
+        INBOX_BUCKETS + "SELECT id, created_at, source, outcome, title, link, delivery FROM inbox "
+        "WHERE ? IS NULL OR is_archived = ? ORDER BY id DESC LIMIT ? OFFSET ?",
+        (archived, archived, limit, offset),
     ).fetchall()
-    total = conn.execute("SELECT COUNT(*) FROM notifications").fetchone()[0]
+    total = _bucket_count(conn, archived)
     return [{**dict(row), "link": safe_link(row["link"])} for row in rows], total
+
+
+def _bucket_count(conn: sqlite3.Connection, archived: bool | None) -> int:
+    return conn.execute(
+        INBOX_BUCKETS + "SELECT COUNT(*) FROM inbox WHERE ? IS NULL OR is_archived = ?", (archived, archived)
+    ).fetchone()[0]
+
+
+def archive_count(conn: sqlite3.Connection) -> int:
+    return _bucket_count(conn, True)
 
 
 def send_telegram(token: str, chat_id: str, text: str, *, timeout: float = TELEGRAM_TIMEOUT, opener=None) -> None:

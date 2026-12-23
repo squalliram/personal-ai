@@ -1454,18 +1454,28 @@ class CommandCentreApp:
     def notifications(self, request: Request) -> Result:
         """The owner inbox from `notifications.notify`, newest first."""
         page, per_page = request.query("page") or "1", request.query("per_page") or "25"
+        inbox = request.query("inbox")
+        if inbox not in (None, "attention", "archive"):
+            return _error(400, "invalid_parameters")
         if not PAGE_NUMBER.fullmatch(page) or not PAGE_NUMBER.fullmatch(per_page):
             return _error(400, "invalid_parameters")
         page, per_page = int(page), int(per_page)
         if per_page not in AUDIT_PAGE_SIZES or not 1 <= page <= 100_000:
             return _error(400, "invalid_parameters")
         result = {"state": "not_configured", "entries": [], "page": page, "per_page": per_page, "total": 0, "pages": 1}
+        if inbox is not None:
+            result["archive_total"] = 0
         path = self.settings.notifications_db
         if path is None:
             return 200, result, []
         try:
             with closing(sources.connect_read_only(path)) as conn:
-                entries, total = notifications.recent(conn, per_page, (page - 1) * per_page)
+                conn.execute("BEGIN")
+                entries, total = notifications.recent(
+                    conn, per_page, (page - 1) * per_page, archived=None if inbox is None else inbox == "archive"
+                )
+                if inbox is not None:
+                    result["archive_total"] = total if inbox == "archive" else notifications.archive_count(conn)
         except FileNotFoundError:
             return 200, result, []
         except sqlite3.Error:

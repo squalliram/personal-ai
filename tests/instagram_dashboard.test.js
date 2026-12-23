@@ -97,7 +97,7 @@ assert.ok(textNodes(vm.runInContext('visualReview(review)', cards)).includes('im
 cards.review.frames = [{second:0,status:'unavailable',reasons:['image review unavailable']}];
 assert.equal(textNodes(vm.runInContext('visualReview(review)', cards)).filter(text => text.includes('image review unavailable')).length, 1);
 
-async function dashboard(savedHolds = {}, permission = 'recommend', holdFailures = new Map()) {
+async function dashboard(savedHolds = {}, permission = 'recommend', holdFailures = new Map(), hash = '#instagram') {
   const renderedDrafts = [];
   const sentHolds = [];
   const renderCalls = [];
@@ -115,7 +115,7 @@ async function dashboard(savedHolds = {}, permission = 'recommend', holdFailures
   };
   const context = vm.createContext({
     session: {permission}, load: async () => data, holdFailures, render: options => renderCalls.push(options), $: id => root.find(id),
-    igView: {section: 'performance'}, igNumber: Number.isFinite,
+    igView: {section: 'performance'}, igNumber: Number.isFinite, location: {hash},
     when: date => date, clearCache: () => {}, forget: () => {}, signInCount: 0,
     api: async (path, options) => {
       calendarCalls.push({path, ...options});
@@ -128,6 +128,7 @@ async function dashboard(savedHolds = {}, permission = 'recommend', holdFailures
     el: (tag, attrs, ...children) => new Element(tag, attrs, children),
     card: (title, ...children) => new Element('card', {title}, children), muted: text => new Element('p', {class: 'muted'}, [text]),
     tokenCard: () => new Element('token'), igPerformance: () => new Element('performance'),
+    actionLink: (href, label) => new Element('a', {href}, [label]),
     unconfirmedHold: id => savedHolds[id] || null,
     sendHold: (draft, body, token) => {
       sentHolds.push({id: draft.draft_id, body, token});
@@ -184,10 +185,17 @@ async function sender() {
 }
 
 (async () => {
+  const deepLinked = await dashboard({}, 'read', new Map(), '#instagram/review');
+  assert.equal(deepLinked.root.find('ig-section-performance').hidden, true);
+  assert.equal(deepLinked.root.find('ig-section-review').hidden, false);
   const normal = await dashboard();
   assert.equal(normal.renderedDrafts.length, 0, 'drafts should remain lazy on Performance');
   const panel = normal.root.find('ig-section-drafts');
   const nav = normal.root.children[0].children.find(node => node instanceof Element && node.attrs.class === 'ig-sections');
+  nav.children.find(button => button.attrs['aria-controls'] === 'ig-section-activity').events.click();
+  const account = normal.root.find('ig-section-activity');
+  assert.equal(account.hidden, false);
+  assert.ok(account.children[0].children.some(node => node.attrs?.href === '#settings/logs'));
   nav.children.find(button => button.attrs['aria-controls'] === 'ig-section-drafts').events.click();
   assert.equal(panel.hidden, false);
   assert.ok(normal.renderedDrafts.some(draft => draft.draft_id === 'failed'), 'failed publishing drafts must not disappear');
