@@ -7,10 +7,13 @@ import tempfile
 import unittest
 from datetime import date, datetime, timedelta
 from pathlib import Path
+from unittest.mock import patch
 
 from command_centre_fixtures import Client, make_app, make_settings, seed_energy
 
 from command_centre import insights
+from command_centre._atlas_sdk import Decision
+from command_centre.flags import Flags
 
 LONDON = insights.LONDON
 NOW = datetime(2026, 11, 15, 20, 0, tzinfo=LONDON)
@@ -329,6 +332,39 @@ class AttentionTests(unittest.TestCase):
 
 
 class OverviewPayloadTests(unittest.TestCase):
+    def test_weekly_always_on_estimate_is_opt_in(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            settings = make_settings(Path(tmp), inspect_crontab=False)
+            seed_energy(settings.energy_db, days=20)
+            app = make_app(settings)
+            app.flags = Flags()
+            client = Client(app)
+            client.login()
+            with patch(
+                "command_centre.app.sources.energy_dashboard", return_value={"dashboard": {"hourly": hourly(0.3)}}
+            ):
+                response = client.request("GET", "/api/v1/overview")
+                self.assertEqual(response.status, 200)
+                (baseline,) = [i for i in response.json()["insights"] if i["id"] == "electricity-always-on"]
+                self.assertNotIn("all week", baseline["detail"])
+
+                decision = Decision(True, "on", "pilot")
+                with (
+                    patch.object(app.flags, "evaluate", return_value=decision) as evaluate,
+                    patch.object(app.flags, "record_exposure") as exposure,
+                ):
+                    response = client.request("GET", "/api/v1/overview")
+                    self.assertEqual(response.status, 200)
+                    (treatment,) = [i for i in response.json()["insights"] if i["id"] == "electricity-always-on"]
+                    self.assertEqual(
+                        treatment["detail"],
+                        baseline["detail"] + " If that load ran all week, it would use about 50.4 kWh.",
+                    )
+                    evaluate.assert_called_once_with(
+                        "overview-always-on-weekly-estimate", attributes={"surface": "command-centre"}
+                    )
+                    exposure.assert_called_once_with(decision)
+
     def test_overview_carries_fuels_insights_and_status(self):
         with tempfile.TemporaryDirectory() as tmp:
             settings = make_settings(Path(tmp), inspect_crontab=False)

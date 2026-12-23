@@ -33,6 +33,7 @@ For safe local viewing, serve only the generated dashboard directory over loopba
 A local, read-only web app that brings the briefing history, energy insights, integration health and automation status into one dashboard. It needs a passphrase sign-in, only reads the existing databases, and labels every figure as measured, estimated or inferred. Modules without a connected source (career, finance, family, health, calendar sync) show as "not connected" rather than placeholder data. It cannot start or stop schedules yet.
 
 See the [Command Centre architecture](docs/command-centre/architecture.md) and [operations guide](docs/command-centre/operations.md).
+New features should ship off behind an [Atlas feature flag](docs/feature-flags.md).
 
 The authenticated local [Mortgage Product Switch Readiness API](docs/mortgage.md) tracks balances, compares recorded quotes, and checks switch deadlines without connecting to a lender.
 
