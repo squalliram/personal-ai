@@ -79,9 +79,9 @@ On the server, the deploy does this for you after every merge to `main` (`Config
 From 09:00 London time, the first tick of the day:
 
 1. Syncs analytics and benchmarks (when the Meta token is set). If Instagram is down, it drafts from the data it already has.
-2. **Create** writes carousels in the voice from `INSTAGRAM_VOICE_FILE` (default `agents/instagram-voice.md`), following the `ig-carousel`, `ig-caption` and `ig-human` rules from `INSTAGRAM_SKILLS_DIR` when the skill pack is installed. Topics are limited to food, coffee and restaurants. Approved examples that performed well count for more; rejected topics and the last 14 days' topics are avoided.
-3. **Tags** adds up to 20 hashtags per draft.
-4. **Review** scores each draft 0-100. Drafts under 70 go back to Create with the reviewer's notes, up to 3 rounds. If none passes, the best of the rest still goes in the queue, labelled with its score.
+2. **Create** writes slide-based reels in the voice from `INSTAGRAM_VOICE_FILE` (default `agents/instagram-voice.md`), following the `ig-carousel`, `ig-caption` and `ig-human` rules from `INSTAGRAM_SKILLS_DIR` when the skill pack is installed. Topics are limited to food, coffee and restaurants. Approved examples that performed well count for more; rejected topics and the last 14 days' topics are avoided.
+3. **Tags** uses reel learnings to choose up to five hashtags per draft.
+4. **Review** scores each draft 0–100 and checks for generic openers and contradictory recipe timings. Drafts under 70 go back to Create with the reviewer's notes, up to three rounds. Only passing reels can reach approval.
 5. The image model draws every slide at 1024×1280 (4:5 portrait). OpenAI's image model also draws the slide's short text onto it. Cloudflare's FLUX.2 klein garbles lettering, so with Cloudflare the slides are clean photos and the caption carries the words. A slide image that fails gets one more try; if it still fails, that draft is dropped and the reason is recorded. Cloudflare normally returns JPEGs. The OpenAI client requests JPEG and rejects other formats. The publisher accepts only JPEG images, as Meta requires.
 6. The draft gets a publish slot: the best audience hour from `best_hours`, from 12:00 onwards (18:00 until there's data). If that hour has passed today, the slot is the same hour tomorrow.
 

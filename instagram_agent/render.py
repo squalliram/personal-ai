@@ -51,10 +51,10 @@ class RenderError(RuntimeError):
 def capabilities() -> dict:
     """What this host's ffmpeg (and Python) can do for reels."""
     found = {"ffmpeg": find_tool("ffmpeg"), "zoompan": False, "drawtext": False, "libx264": False, "aac": False}
-    found.update(loudnorm=False, xfade=False, pillow=_pillow())
+    found.update(loudnorm=False, xfade=False, volumedetect=False, pillow=_pillow())
     if found["ffmpeg"]:
         filters, encoders = _list(found["ffmpeg"], "-filters"), _list(found["ffmpeg"], "-encoders")
-        for name in ("zoompan", "drawtext", "loudnorm", "xfade"):
+        for name in ("zoompan", "drawtext", "loudnorm", "xfade", "volumedetect"):
             found[name] = name in filters
         found["libx264"], found["aac"] = "libx264" in encoders, "aac" in encoders
     return found
@@ -336,7 +336,7 @@ def _beats(reel: dict) -> list[dict]:
     return beats
 
 
-def _run(argv: list[str], *, pass_fds: tuple[int, ...] = ()) -> None:
+def _run(argv: list[str], *, pass_fds: tuple[int, ...] = ()) -> str:
     command = ["nice", "-n", str(NICE), *argv] if shutil.which("nice") else argv
     if pass_fds:
         command = ["timeout", "--signal=KILL", str(TIMEOUT), *command]
@@ -358,6 +358,7 @@ def _run(argv: list[str], *, pass_fds: tuple[int, ...] = ()) -> None:
         raise RenderError(f"ffmpeg took over {TIMEOUT // 60} minutes")
     if result.returncode != 0:
         raise RenderError(f"ffmpeg failed (exit {result.returncode})")
+    return result.stderr
 
 
 def render(
@@ -384,6 +385,9 @@ def render(
         facts, problems = video.check(work / OUT, pass_fds=pass_fds)
         if problems:
             raise RenderError("the rendered reel broke Instagram's rules: " + "; ".join(problems))
+        has_audio = False
+        if facts.get("audio_codec"):
+            has_audio = _audible(work / OUT, caps["ffmpeg"], pass_fds=pass_fds) if caps.get("volumedetect") else None
         os.replace(work / OUT, draft_dir / OUT)
         app_file = OUT
         if track is not None:
@@ -394,7 +398,31 @@ def render(
     start = (reel.get("trim") or {}).get("in", 0) if reel.get("source") != "photos" else 0
     cover = min(max(int(reel.get("cover_ms", 0)) - int(start * 1000), 0), max(int(seconds * 1000) - 100, 0))
     done = {"file": OUT, "app_file": app_file, "render": "done", "seconds": seconds, "cover_ms": cover}
-    return {**reel, **done, "bytes": facts["bytes"]}
+    return {**reel, **done, "bytes": facts["bytes"], "has_audio": has_audio}
+
+
+def _audible(path: Path, ffmpeg: str, *, pass_fds: tuple[int, ...] = ()) -> bool | None:
+    output = _run(
+        [
+            ffmpeg,
+            "-hide_banner",
+            "-loglevel",
+            "info",
+            "-nostdin",
+            "-i",
+            str(path),
+            "-map",
+            "0:a:0",
+            "-af",
+            "volumedetect",
+            "-f",
+            "null",
+            "-",
+        ],
+        pass_fds=pass_fds,
+    )
+    peak = re.search(r"max_volume:\s*(-?\d+(?:\.\d+)?)\s+dB", output)
+    return float(peak[1]) > -90 if peak else None
 
 
 def _app_version(draft_dir: Path, reel: dict, work: Path, caps: dict, *, pass_fds: tuple[int, ...] = ()) -> None:

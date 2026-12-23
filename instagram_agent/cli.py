@@ -204,9 +204,16 @@ def _notify_visual_review(conn, env: dict, now: datetime) -> None:
                 env=env,
                 now=now,
             )
-        elif row["status"] == "pending" and review.get("status") == "passed" and publish.rendered(row):
+        elif (
+            row["status"] == "pending"
+            and storage.text_review_passed(row["review_score"])
+            and review.get("status") == "passed"
+            and publish.rendered(row)
+        ):
             title = f"Reel for {_short(row['topic'])} ready for your approval; nothing posts unless you approve it"
             reel = json.loads(row["reel"] or "{}")
+            if reel.get("has_audio") is False:
+                title += ". Audio warning: the reel is silent if approved as-is"
             sound, slot = reel.get("app_sound"), row["scheduled_for"]
             if reel.get("app_file") and slot:
                 at = publish.posts_at(slot, row["created_at"]).astimezone(LONDON).strftime("%a %H:%M")
@@ -516,7 +523,7 @@ def _watch_posts(conn, env: dict, now: datetime | None = None) -> str:
     """App-posted reels and 2h/6h early checks; a problem here never fails the tick."""
     current = now or _now()
     try:
-        watched = post_report.watch(conn, env, current)
+        watched = post_report.watch(conn, env, now)
     except Exception as exc:  # noqa: BLE001
         _notify_cron_failure(
             env,
@@ -536,7 +543,7 @@ def _post_reports(conn, env: dict, now: datetime | None = None) -> str:
     """24h/72h post reports after publishing; a problem here never fails the tick."""
     current = now or _now()
     try:
-        return post_report.tick(conn, env, current)
+        return post_report.tick(conn, env, now)
     except Exception as exc:  # noqa: BLE001
         _notify_cron_failure(
             env,
@@ -607,12 +614,12 @@ def main(argv: list[str] | None = None) -> int:
                         )
                     _notify_visual_review(conn, env, _now())
                     content_plan.notify_scripts(conn, env, _now())
-                    watched = _watch_posts(conn, env, _now())  # first, so a reel posted from the app isn't posted again
+                    watched = _watch_posts(conn, env)  # first, so a reel posted from the app isn't posted again
                     if watched.startswith("watch failed"):
                         published = "publish skipped: couldn't check for reels posted from the app"
                     else:
                         published = publish.tick(conn, env, args.media, _now())
-                    reports = _post_reports(conn, env, _now())
+                    reports = _post_reports(conn, env)
                     followers = _capture_followers(conn, env, _now())
                     weekly_performance.tick(conn, env, _now())
                 with open(args.media / ".story-insights.lock", "w") as lock:

@@ -313,11 +313,14 @@ class PostReportTests(Case):
         outcome, title, link, _ = rows[0]
         self.assertEqual((outcome, link), ("info", "https://www.instagram.com/p/9001/"))
         self.assertIn("24h report: Flat whites (carousel, posted 12 Nov 18:00)", title)
+        self.assertIn("Measured at 24h 4m 56s", title)
         self.assertIn("reach 500", title)
         self.assertIn("No earlier carousels to compare with yet.", title)
         self.assertLessEqual(len(title), post_report.TITLE_LIMIT)
         stored = self.conn.execute("SELECT reach, saved, format FROM post_reports WHERE checkpoint='24h'").fetchone()
         self.assertEqual(tuple(stored), (500, 12, "carousel"))
+        ages = self.conn.execute("SELECT age_seconds FROM post_reports ORDER BY checkpoint").fetchall()
+        self.assertEqual([age[0] for age in ages], [86_696, 259_496])
         self.assertEqual(self.conn.execute("SELECT permalink FROM posts").fetchone()[0], rows[0][2])
         self.assertTrue(all(not path.endswith("media_publish") for path, _ in graph.calls))
 

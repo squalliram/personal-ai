@@ -29,7 +29,7 @@ class ContentPlanTests(unittest.TestCase):
         timings = [datetime.fromisoformat(e["slot"]) for e in entries]
         pillars = [e["pillar"] for e in entries]
         self.assertEqual([t.weekday() for t in timings], [0, 2, 4] * 3)
-        self.assertEqual([t.hour for t in timings], [16] * 3 + [17] * 3 + [16] * 3)
+        self.assertEqual([t.hour for t in timings], [18] * 3 + [17] * 3 + [18] * 3)
         self.assertNotEqual(timings[0].utcoffset(), timings[3].utcoffset())
         self.assertTrue(all(a != b for a, b in zip(pillars, pillars[1:], strict=False)))
         self.assertEqual(len(set(pillars[1::3])), 1)
@@ -51,6 +51,7 @@ class ContentPlanTests(unittest.TestCase):
                     "caption": "",
                     "hashtags": [],
                     "kind": "reel",
+                    "review_score": 80,
                     "reel": reel,
                 },
                 entry["slot"][:10],
@@ -129,6 +130,9 @@ class ContentPlanTests(unittest.TestCase):
         entry = content_plan.rows(self.conn, MONDAY, True)[0]
         self.assertEqual((entry["status"], entry["next_status"]), ("Scripted", "Filmed"))
         self.assertTrue(entry["needs_approval"])
+        with self.conn:
+            self.conn.execute("UPDATE drafts SET review_score=69 WHERE draft_id='rendered'")
+        self.assertFalse(content_plan.rows(self.conn, MONDAY, True)[0]["needs_approval"])
         self.assertEqual(content_plan.advance(self.conn, slot["id"], "Scripted"), "Filmed")
         self.assertEqual(content_plan.advance(self.conn, slot["id"], "Filmed"), "Edited")
 

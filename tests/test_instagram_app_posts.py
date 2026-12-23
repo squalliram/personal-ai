@@ -49,6 +49,9 @@ class TrendingAudioTests(unittest.TestCase):
         self.assertTrue(entries)
         raw = json.loads(trending_audio.FILE.read_text())
         self.assertEqual(len(entries), len(raw))
+        refreshed_on = datetime(2026, 12, 23, tzinfo=timezone.utc)
+        for entry in entries:
+            self.assertIsNotNone(trending_audio.pick(entry["fits"][0], refreshed_on, [entry]))
         with tempfile.TemporaryDirectory() as tmp:
             bad = Path(tmp) / "t.json"
             bad.write_text(json.dumps([{**SOUNDS[0], "source": "http://x"}, {**SOUNDS[0], "seen_on": "soon"}, "x"]))
@@ -57,16 +60,17 @@ class TrendingAudioTests(unittest.TestCase):
 
 class ApprovedSlotTests(unittest.TestCase):
     def test_late_approvals_wait_for_the_next_uk_peak(self):
-        self.assertEqual(storage.approved_slot(None, "2026-12-11T14:00:00+00:00"), "2026-12-11T14:00:00+00:00")
-        self.assertEqual(storage.approved_slot(None, "2026-12-11T00:30:00+00:00"), "2026-12-11T16:00+00:00")
+        self.assertEqual(storage.approved_slot(None, "2026-12-11T14:00:00+00:00"), "2026-12-11T18:00+00:00")
+        self.assertEqual(storage.approved_slot(None, "2026-12-11T00:30:00+00:00"), "2026-12-11T18:00+00:00")
         late = storage.approved_slot("2026-12-10T19:00+00:00", "2026-12-10T22:30:00+00:00")
         self.assertEqual(late, "2026-12-11T19:00+00:00")  # the slot's own peak hour, the next day
-        self.assertEqual(storage.approved_slot(None, "2026-12-11T11:15:00+00:00"), "2026-12-11T16:00+00:00")
-        self.assertEqual(storage.approved_slot(None, "2026-12-11T20:45:00+00:00"), "2026-12-12T16:00+00:00")
+        self.assertEqual(storage.approved_slot(None, "2026-12-11T11:15:00+00:00"), "2026-12-11T18:00+00:00")
+        self.assertEqual(storage.approved_slot(None, "2026-12-11T20:45:00+00:00"), "2026-12-12T18:00+00:00")
         made = "2026-12-11T19:45:00+00:00"  # the veto hour runs to 20:45, too close to the 21:00 close
-        self.assertEqual(storage.approved_slot(None, "2026-12-11T20:00:00+00:00", made), "2026-12-12T16:00+00:00")
+        self.assertEqual(storage.approved_slot(None, "2026-12-11T20:00:00+00:00", made), "2026-12-12T18:00+00:00")
         early = "2026-12-11T14:30:00+00:00"
-        self.assertEqual(storage.approved_slot(None, "2026-12-11T15:00:00+00:00", early), "2026-12-11T15:00:00+00:00")
+        self.assertEqual(storage.approved_slot(None, "2026-12-11T15:00:00+00:00", early), "2026-12-11T18:00+00:00")
+        self.assertEqual(storage.approved_slot(None, "2026-03-28T21:00:00+00:00"), "2026-03-29T18:00+01:00")
         self.assertEqual(storage.approved_slot(None, "t1"), "t1")
 
 
@@ -219,6 +223,9 @@ class AppPostTests(unittest.TestCase):
         )
         rows = self.conn.execute("SELECT checkpoint, views, notified FROM post_pulses").fetchall()
         self.assertEqual([tuple(r) for r in rows], [("2h", 120, 1)])
+        self.assertEqual(self.conn.execute("SELECT age_seconds FROM post_pulses").fetchone()[0], 17_100)
+        with sqlite3.connect(self.root / "notifications.sqlite3") as notes:
+            self.assertIn("Measured at 4h 45m 0s", notes.execute("SELECT title FROM notifications").fetchone()[0])
 
     def test_pulses_report_each_new_reel_once_at_two_and_six_hours(self):
         graph = AppGraph([reel("100", "Cold night menu, sorted!\nThree bowls.")])

@@ -96,6 +96,16 @@ cards.review = {status:'unavailable', reasons:['image review unavailable'], fram
 assert.ok(textNodes(vm.runInContext('visualReview(review)', cards)).includes('image review unavailable'));
 cards.review.frames = [{second:0,status:'unavailable',reasons:['image review unavailable']}];
 assert.equal(textNodes(vm.runInContext('visualReview(review)', cards)).filter(text => text.includes('image review unavailable')).length, 1);
+cards.visualReview = () => '';
+cards.draft = {
+  status: 'pending', kind: 'reel', reel: {has_audio: false, image_review: {status: 'passed'}},
+  text_review_passed: false, hashtags: [], slides: [],
+};
+const weakDraft = vm.runInContext('draftCard(draft, true, true)', cards);
+assert.ok(textNodes(weakDraft).includes('Audio warning: '));
+assert.ok(textNodes(weakDraft).includes('This reel did not pass text review and cannot be approved.'));
+const approval = weakDraft.children.find(child => buttonLabels(child).includes('Approve')).children[0];
+assert.equal(approval.disabled, true);
 
 async function dashboard(savedHolds = {}, permission = 'recommend', holdFailures = new Map()) {
   const renderedDrafts = [];

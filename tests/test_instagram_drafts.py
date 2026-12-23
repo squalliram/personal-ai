@@ -112,7 +112,7 @@ class DraftTests(unittest.TestCase):
 
     def test_only_repeats_leave_the_day_short_rather_than_reuse_a_topic(self):
         ai = FakeAI(
-            creates=[[raw_draft("flat white")], [raw_draft("Flat whites")], [raw_draft("flat white")]], scores=[[40]]
+            creates=[[raw_draft("flat white")], [raw_draft("Flat whites")], [raw_draft("flat white")]], scores=[[70]]
         )
         self.assertEqual([d["topic"] for d in drafts.generate(self.conn, ai, MORNING, count=2)], ["flat white"])
 
@@ -169,16 +169,82 @@ class DraftTests(unittest.TestCase):
             with self.subTest(topic=topic, earlier=earlier):
                 self.assertEqual(drafts.repeated_topic(topic, [earlier]), earlier if repeats else None)
 
-    def test_best_weak_drafts_still_fill_the_day_after_three_rounds(self):
+    def test_no_weak_drafts_fill_the_day_after_three_rounds(self):
         ai = FakeAI(creates=[[raw_draft("a")], [raw_draft("b")], [raw_draft("c")]], scores=[[40], [60], [10]])
         found = drafts.generate(self.conn, ai, MORNING, count=2)
-        self.assertEqual([(d["topic"], d["review_score"]) for d in found], [("b", 60), ("a", 40)])
+        self.assertEqual(found, [])
+
+    def test_weak_stored_reel_cannot_be_marked_ready_approved_or_taken(self):
+        draft = {
+            **drafts.normalise(raw_draft("coffee")),
+            "kind": "reel",
+            "draft_id": "0" * 16,
+            "review_score": 69,
+            "reel": {"file": "reel.mp4", "render": "done", "has_audio": False, "image_review": {"status": "passed"}},
+        }
+        with self.conn:
+            storage.insert_draft(self.conn, draft, MORNING.date().isoformat(), MORNING.isoformat())
+        with patch.object(cli, "notify") as notify:
+            cli._notify_visual_review(self.conn, {}, MORNING)
+            notify.assert_not_called()
+            self.assertFalse(storage.decide_draft(self.conn, draft["draft_id"], "approved", MORNING.isoformat()))
+            self.assertEqual(storage.take_for_app(self.conn, draft["draft_id"], MORNING.isoformat()), "not_reviewed")
+            with self.conn:
+                self.conn.execute("UPDATE drafts SET review_score=70")
+            cli._notify_visual_review(self.conn, {}, MORNING)
+            self.assertIn("Audio warning: the reel is silent if approved as-is", notify.call_args.args[2])
+
+    def test_slide_reels_use_reel_learnings_before_tag_and_re_sanitise_for_review(self):
+        findings = [
+            {"feature": "hashtag", "format": "reel", "value": "#reel"},
+            {"feature": "hashtag", "format": "carousel", "value": "#carousel"},
+        ]
+        ctx = drafts.context(self.conn, MORNING)
+        ctx["performance_learnings"]["growth_findings"] = {"follows": findings}
+        ai = FakeAI([[raw_draft("coffee")]], [[70], [70]])
+        with patch.object(drafts, "context", return_value=ctx):
+            (draft,) = drafts.generate(self.conn, ai, MORNING, count=1)
+        prompt, tags = ai.calls[1]
+        self.assertIn("up to 5 relevant hashtags", prompt)
+        self.assertEqual(tags["drafts"][0]["format"], "reel")
+        self.assertEqual(tags["drafts"][0]["growth_findings"]["follows"], findings[:1])
+        draft["hashtags"] = [f"#tag{n}" for n in range(8)]
+        drafts.review(ai, ctx, [draft], rules="")
+        prompt, payload = ai.calls[-1]
+        self.assertIn("Up to 5 hashtags", prompt)
+        self.assertEqual(payload["drafts"][0]["hashtags"], [f"#tag{n}" for n in range(5)])
+
+    def test_text_guardrails_override_high_review_scores_and_request_a_retry(self):
+        generic = {**raw_draft("Leek soup", "food"), "caption": "🍲 Cosy soup for cold evenings."}
+        conflicting = {
+            **raw_draft("15-minute traybake", "food"),
+            "caption": "Ready in 15 minutes. Roast the vegetables for 30 minutes.",
+        }
+        consistent = {
+            **raw_draft("Bean stew", "food"),
+            "caption": "On the table in 30 minutes. Simmer for 20 minutes.",
+        }
+        ai = FakeAI([[generic], [conflicting], [consistent]], [[99], [99], [70]])
+        self.assertEqual([d["topic"] for d in drafts.generate(self.conn, ai, MORNING, count=1)], ["Bean stew"])
+        feedback = [payload["feedback_on_weak_drafts"] for prompt, payload in ai.calls if "Create agent" in prompt]
+        self.assertIn("generic Cozy/Cosy opener", feedback[1][0])
+        self.assertIn("shorter than a stated step", feedback[2][0])
+
+    def test_text_review_rejects_conflicting_totals_and_too_short_combined_recipe_steps(self):
+        drafts_to_review = [
+            {**drafts.normalise(raw_draft("15-minute soup")), "caption": "Ready in 20 minutes."},
+            {**drafts.normalise(raw_draft("Bean soup")), "caption": "Total: 25 min. Prep: 10 min. Cook: 20 min."},
+        ]
+        drafts.review(FakeAI([], [[99, 99]]), drafts.context(self.conn, MORNING), drafts_to_review, rules="")
+        self.assertEqual([d["review_score"] for d in drafts_to_review], [0, 0])
+        self.assertIn("total timings disagree", drafts_to_review[0]["review_notes"])
+        self.assertIn("prep and cook time combined", drafts_to_review[1]["review_notes"])
 
     def test_invalid_drafts_and_hashtags_are_dropped(self):
         self.assertIsNone(drafts.normalise(raw_draft("x", slides=2)))
         self.assertIsNone(drafts.normalise({**raw_draft("x"), "caption": "Nice #tag"}))
         tags = drafts.clean_hashtags([f"#tag{n}" for n in range(30)] + ["#Tag1"], "caption")
-        self.assertEqual(len(tags), 20)
+        self.assertEqual(len(tags), 5)
         self.assertEqual(drafts.clean_hashtags(["#a" * 1, "#b"], "x" * 2197), [])
 
     def test_ai_slide_count_is_three_or_four_and_meets_minimum_duration(self):
@@ -213,7 +279,7 @@ class DraftTests(unittest.TestCase):
         self.conn.execute("DELETE FROM audience_hours")
         self.assertEqual(
             drafts.publish_slots(self.conn, MORNING, 3),
-            ["2026-11-12T18:00+00:00", "2026-11-12T12:00+00:00", "2026-11-12T20:00+00:00"],
+            ["2026-11-12T18:00+00:00", "2026-11-13T18:00+00:00", "2026-11-14T18:00+00:00"],
         )
 
     def test_images_are_private_and_a_failed_draft_is_dropped(self):
@@ -405,7 +471,10 @@ class DailyTickTests(unittest.TestCase):
         )
 
     def test_back_to_back_days_get_different_topics(self):
-        first = FakeAI([[raw_draft("Cozy autumn soup", "food")]], [[90]])
+        initial = raw_draft("Cozy autumn soup", "food")
+        initial["caption"] = "Which swirl wins? Save this for a chilly night."
+        initial["slides"][0]["text"] = "Which swirl wins?"
+        first = FakeAI([[initial]], [[90]])
         self.assertEqual(self.tick(datetime(2026, 11, 19, 10, tzinfo=timezone.utc), first), "ok")
         second = FakeAI(
             [[raw_draft("Cosy autumn soup", "food")], [raw_draft("Parsnip and apple soup", "food")]], [[95]]

@@ -545,7 +545,7 @@ class DailyFromUploadTests(Fixture):
         self.assertEqual(ai.calls[0][1]["owner_note"], "Recipe: homemade squash soup. Roast for 45 minutes.")
         self.assertIn("finished dish", ai.calls[0][0])
         self.assertIn("never promise a total shorter than a step", ai.calls[0][0])
-        self.assertEqual(self.conn.execute("SELECT scheduled_for FROM drafts").fetchone()[0], "2026-11-13T16:00+00:00")
+        self.assertEqual(self.conn.execute("SELECT scheduled_for FROM drafts").fetchone()[0], "2026-11-13T18:00+00:00")
         self.assertEqual(uploads.oldest(self.conn)["upload_id"], restaurant)
         self.assertFalse(uploads.is_waiting(self.conn, recipe))
         fallback = PhotoAI([photo_draft()], [[85]])
@@ -584,12 +584,12 @@ class DailyFromUploadTests(Fixture):
         self.assertEqual(self.tick(ai), "ok")
         self.assertEqual(ai.seen, [2, 0])
 
-    def test_weak_drafts_are_retried_and_the_best_kept(self):
-        self.add_upload()
+    def test_weak_drafts_are_retried_without_queueing_for_approval(self):
+        upload_id = self.add_upload()
         ai = PhotoAI([photo_draft(topic="first"), {"category": "nope"}, photo_draft(topic="third")], [[40], [60]])
-        self.assertEqual(self.tick(ai), "ok")
-        row = self.conn.execute("SELECT topic, review_score FROM drafts").fetchone()
-        self.assertEqual(tuple(row), ("third", 60))
+        self.assertEqual(self.tick(ai), "failed")
+        self.assertTrue(uploads.is_waiting(self.conn, upload_id))
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM drafts").fetchone()[0], 0)
         creates = [payload for system, payload in ai.calls if "owner took the attached photos" in system]
         self.assertEqual(creates[1]["feedback_on_weak_drafts"], ["first: note 40"])
 

@@ -151,7 +151,7 @@ class PublishTests(PublishCase):
         storage.decide_draft(self.conn, reel, "approved", (monday + timedelta(hours=1)).isoformat())
         self.assertEqual(self.tick(FakeGraph(), monday + timedelta(hours=1)), "published 0, failed 0")
         self.assertEqual(
-            self.first_post(monday + timedelta(hours=2)), datetime(2026, 11, 18, 16, tzinfo=LONDON)
+            self.first_post(monday + timedelta(hours=2)), datetime(2026, 11, 18, 18, tzinfo=LONDON)
         )  # not 00:30
 
     def test_a_deferred_launch_with_a_publication_counts_as_series_day_one(self):
@@ -312,7 +312,7 @@ class PublishTests(PublishCase):
         storage.decide_draft(self.conn, reel, "approved", (friday + timedelta(hours=1)).isoformat())
         self.assertEqual(self.tick(FakeGraph(), friday + timedelta(hours=1)), "published 0, failed 0")
         self.assertEqual(
-            self.first_post(friday + timedelta(hours=2)), datetime(2026, 11, 16, 16, tzinfo=LONDON)
+            self.first_post(friday + timedelta(hours=2)), datetime(2026, 11, 16, 18, tzinfo=LONDON)
         )  # never overnight
 
     def test_recipe_series_enforces_posting_days_and_one_reel_story_pair_per_day(self):
@@ -479,13 +479,11 @@ class PublishTests(PublishCase):
         self.assertEqual(self.tick(graph), "published 0, failed 0")
         self.assertEqual(graph.posts, [])
 
-    def test_an_approved_weak_draft_is_posted(self):
+    def test_a_weak_draft_cannot_be_approved_or_posted(self):
         self.add(score=40, approved=False)
-        with self.conn:
-            storage.decide_draft(self.conn, "a" * 16, "approved", "2026-11-12T12:00:00+00:00")
-        self.assertEqual(self.tick(FakeGraph()), "published 1, failed 0")
-        linked = self.conn.execute("SELECT media_id FROM examples").fetchone()[0]
-        self.assertIsNone(linked)  # Linked once sync stores the post.
+        self.assertFalse(storage.decide_draft(self.conn, "a" * 16, "approved", "2026-11-12T12:00:00+00:00"))
+        self.assertEqual(self.tick(FakeGraph()), "published 0, failed 0")
+        self.assertIsNone(self.conn.execute("SELECT 1 FROM examples").fetchone())
 
     def test_veto_window_is_at_least_an_hour_after_creation(self):
         late = datetime(2026, 11, 12, 17, 50, tzinfo=timezone.utc)
@@ -598,7 +596,11 @@ class PublishTests(PublishCase):
         self.assertFalse(storage.decide_draft(self.conn, draft_id, "rejected", "2026-11-12T18:01:00+00:00"))
 
     def test_sync_links_the_published_post_to_its_approved_example(self):
-        self.test_an_approved_weak_draft_is_posted()
+        draft_id = self.add(approved=False)
+        self.assertTrue(storage.decide_draft(self.conn, draft_id, "approved", "2026-11-12T12:00:00+00:00"))
+        self.assertEqual(self.tick(FakeGraph()), "published 1, failed 0")
+        linked = self.conn.execute("SELECT media_id FROM examples").fetchone()[0]
+        self.assertIsNone(linked)  # Linked once sync stores the post.
         with self.conn:
             storage.upsert_post(
                 self.conn,

@@ -9,7 +9,8 @@ from zoneinfo import ZoneInfo
 from . import clips, uploads
 
 LONDON = ZoneInfo("Europe/London")
-PEAK_FROM, PEAK_UNTIL, PEAK_DEFAULT = 12, 21, 16  # London hours UK feeds are busiest; 16:00 when nothing is learned
+PEAK_FROM, PEAK_UNTIL, PEAK_DEFAULT = 12, 21, 18  # London hours UK feeds are busiest; 18:00 when nothing is learned
+TEXT_REVIEW_MIN_SCORE = 70
 VETO_LEAD = timedelta(hours=1)  # as publish.VETO_LEAD: nothing posts within an hour of being made
 LAST_TICK = timedelta(minutes=30)  # the cron must still get a turn before the window closes
 
@@ -45,7 +46,9 @@ LATER_COLUMNS = {
         "attempted_at": "TEXT",
         "earlier_metrics": "TEXT NOT NULL DEFAULT '{}'",
     },
+    "post_pulses": {"age_seconds": "INTEGER"},
     "post_reports": {
+        "age_seconds": "INTEGER",
         "follows": "INTEGER",
         "profile_visits": "INTEGER",
         "replies": "INTEGER",
@@ -322,12 +325,18 @@ def image_review_passed(reel) -> bool:
     return isinstance(review, dict) and review.get("status") == "passed"
 
 
+def text_review_passed(score) -> bool:
+    return type(score) is int and TEXT_REVIEW_MIN_SCORE <= score <= 100
+
+
 def take_for_app(conn: sqlite3.Connection, draft_id: str, taken_at: str) -> str:
     """Mark a waiting reel as the owner's to post from the Instagram app, before its video is handed out, so the
     publisher never posts it too: ok, unchanged, not_found, not_open or not_reviewed."""
     with conn:
         conn.execute("BEGIN IMMEDIATE")
-        row = conn.execute("SELECT kind, status, reel FROM drafts WHERE draft_id=?", (draft_id,)).fetchone()
+        row = conn.execute(
+            "SELECT kind, status, reel, review_score FROM drafts WHERE draft_id=?", (draft_id,)
+        ).fetchone()
         if row is None or row[0] != "reel":
             return "not_found"
         if row[1] not in ("pending", "approved") or publishing_started(conn, draft_id):
@@ -337,7 +346,7 @@ def take_for_app(conn: sqlite3.Connection, draft_id: str, taken_at: str) -> str:
         except ValueError:
             reel = {}
         reel = reel if isinstance(reel, dict) else {}
-        if not image_review_passed(reel):
+        if not text_review_passed(row[3]) or not image_review_passed(reel):
             return "not_reviewed"
         if reel.get("manual_at"):
             return "unchanged"
@@ -371,9 +380,7 @@ def replace_unscheduled_draft(conn, previous, draft, created_on: str, created_at
 
 
 def approved_slot(scheduled_for: str | None, decided_at: str, created_at: str | None = None) -> str:
-    """When a reel approved after (or without) its slot posts: straight away if it can still go out inside the UK
-    peak window (after the publisher's veto hour from creation and before the last tick of the window),
-    otherwise at the next peak slot rather than overnight or in the morning."""
+    """Keep an explicit slot's peak-window catch-up, or choose the next 18:00 London default."""
     try:
         earliest = datetime.fromisoformat(decided_at.replace("Z", "+00:00")).astimezone(LONDON)
         if created_at:
@@ -382,8 +389,6 @@ def approved_slot(scheduled_for: str | None, decided_at: str, created_at: str | 
     except (ValueError, TypeError):
         return decided_at
     closes = datetime.combine(earliest.date(), time(PEAK_UNTIL), LONDON) - LAST_TICK
-    if earliest.hour >= PEAK_FROM and earliest <= closes:
-        return decided_at
     clock = time(PEAK_DEFAULT)
     if scheduled_for:
         try:
@@ -391,6 +396,8 @@ def approved_slot(scheduled_for: str | None, decided_at: str, created_at: str | 
         except (ValueError, TypeError):
             slot = None
         if slot and PEAK_FROM <= slot.hour < PEAK_UNTIL:
+            if earliest.hour >= PEAK_FROM and earliest <= closes:
+                return decided_at
             clock = slot.time()
     target = datetime.combine(earliest.date(), clock, LONDON)
     if target < earliest:
@@ -402,18 +409,14 @@ def _set_draft_decision(conn: sqlite3.Connection, draft_id: str, decision: str, 
     if decision not in ("approved", "rejected"):
         raise ValueError("decision must be approved or rejected")
     row = conn.execute(
-        "SELECT reel, kind, scheduled_for, created_at FROM drafts WHERE draft_id=?", (draft_id,)
+        "SELECT reel, kind, scheduled_for, created_at, review_score FROM drafts WHERE draft_id=?", (draft_id,)
     ).fetchone()
     if decision == "approved":
         try:
             reel = json.loads(row[0] or "{}") if row else {}
             if reel.get("render") in ("pending", "failed"):
                 return False
-            if (
-                row
-                and row[1] == "reel"
-                and (not isinstance(reel.get("image_review"), dict) or reel["image_review"].get("status") != "passed")
-            ):
+            if row and row[1] == "reel" and (not text_review_passed(row[4]) or not image_review_passed(reel)):
                 return False
         except (ValueError, AttributeError):
             return False

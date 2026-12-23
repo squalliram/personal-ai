@@ -307,6 +307,7 @@ class RealRenderTests(Case):
         facts, problems = video.check(self.media / draft_id / "reel.mp4")
         self.assertEqual(problems, [])
         self.assertEqual(facts["audio_codec"], "aac")
+        self.assertIs(reel["has_audio"], False)  # an AAC stream filled with zeroes is still silent
         self.assertEqual(reel["app_file"], "app.mp4")
         facts, problems = video.check(self.media / draft_id / "app.mp4")
         self.assertEqual(problems, [])
@@ -322,6 +323,7 @@ class RealRenderTests(Case):
             reel = render.render(self.conn, self.media, "d1", photo_reel(photos=1, seconds=7.0), text_caps)
             self.assertEqual((reel["render"], reel["file"], reel["seconds"]), ("done", "reel.mp4", 9.0))
             self.assertEqual(reel["app_file"], "reel.mp4")  # no library music, so the same file posts from the app
+            self.assertIs(reel["has_audio"], False)
             self.assertFalse((folder / "app.mp4").exists())
             facts, problems = video.check(folder / "reel.mp4")
             self.assertEqual(problems, [])

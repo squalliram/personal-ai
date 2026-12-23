@@ -2131,7 +2131,7 @@
           status.textContent = (taken.data && taken.data.error) === "already_decided"
             ? "It's already being posted, posted or rejected. Refresh to see its status."
             : (taken.data && taken.data.error) === "not_reviewed"
-              ? "Its pictures haven't passed the image check yet, so it can't be posted."
+              ? "Its text or pictures haven't passed review yet, so it can't be posted."
               : unsure ? "Something went wrong. Tap again; if the first tap got through, the reel is already yours."
                 : "Couldn't get the video. Try again in a moment.";
           button.disabled = false;
@@ -2238,13 +2238,19 @@
     const children = [
       slides,
       draft.reel && draft.reel.image_review ? visualReview(draft.reel.image_review) : null,
+      isReel && draft.reel.has_audio === false
+        ? el("p", {}, el("strong", {}, "Audio warning: "), "This reel is silent if approved as-is. Add audio before posting it yourself.")
+        : null,
+      draft.kind === "reel" && draft.status === "pending" && draft.text_review_passed === false
+        ? muted("This reel did not pass text review and cannot be approved.")
+        : null,
       draft.note ? el("p", { class: "muted" }, `From your ${draft.kind === "reel" && !(draft.reel && draft.reel.source === "photos") ? "clip" : "photos"}. Your note: ${draft.note}`) : null,
       el("p", { class: "ig-caption" }, draft.caption),
       el("p", { class: "muted" }, draft.hashtags.length ? `${draft.hashtags.length} hashtags: ${draft.hashtags.join(" ")}` : "No hashtags"),
       keyValues([
         ["Status", draft.publishing ? "Posting now" : DRAFT_STATUS[draft.status] || draft.status],
         ["Category", draft.category],
-        ["Review score (suggestion)", draft.review_score === null ? "Not scored" : `${draft.review_score}/100`],
+        ["Review score", draft.review_score === null ? "Not scored" : `${draft.review_score}/100`],
         ["Reviewer notes", draft.review_notes || "None"],
         [auto ? "Publish time" : "Suggested publish time", when(auto ? draft.posts_at : draft.scheduled_for)],
       ]),
@@ -2259,7 +2265,7 @@
     };
     // taking an approved reel for the app stops the publisher posting it (recorded before the video is handed out)
     const open = ["pending", "approved"].includes(draft.status);
-    if (isReel && draft.reel && draft.reel.app_video && open && !draft.publishing && canDecide) children.push(appKit(draft, taken));
+    if (isReel && draft.reel.app_video && draft.text_review_passed !== false && open && !draft.publishing && canDecide) children.push(appKit(draft, taken));
     if (draft.status === "approved" && !draft.publishing && canDecide) {
       const reject = el("button", { type: "button" }, "Reject");
       const status = el("p", { class: "muted", role: "status" });
@@ -2271,7 +2277,7 @@
     } else if (draft.status === "pending" && canDecide) {
       const approve = el("button", { type: "button", class: "primary" }, "Approve");
       const visual = draft.reel && draft.reel.image_review;
-      if ((draft.kind === "reel" && (!visual || visual.status !== "passed")) || (draft.reel && ["pending", "failed"].includes(draft.reel.render))) approve.disabled = true;
+      if ((draft.kind === "reel" && (draft.text_review_passed === false || !visual || visual.status !== "passed")) || (draft.reel && ["pending", "failed"].includes(draft.reel.render))) approve.disabled = true;
       const reject = el("button", { type: "button" }, "Reject");
       const status = el("p", { class: "muted", role: "status" });
       approve.addEventListener("click", () => decide(draft, "approve", [approve, reject], status));

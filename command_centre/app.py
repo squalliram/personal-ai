@@ -1939,7 +1939,7 @@ class CommandCentreApp:
         return 200, {"draft_id": draft_id, "manual": True}, []
 
     def instagram_decision(self, request: Request) -> Result:
-        """Approve or reject a pending draft. Reject stops it posting; Approve lets a weaker draft post at its slot."""
+        """Approve a reviewed draft or reject it to stop it from posting."""
         body, error = _json_body(request.environ)
         if error:
             return error

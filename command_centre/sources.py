@@ -791,6 +791,7 @@ def instagram_drafts(settings: Settings, limit: int = 30, now: datetime | None =
                 "hashtags": (row["hashtags"] or "").split(),
                 "posts_at": _posts_at(row),
                 "kind": draft_kind,
+                "text_review_passed": instagram_storage.text_review_passed(row["review_score"]),
                 "reel": _reel(reel, now) if draft_kind == "reel" else None,
                 "will_post": not instagram_publish.manual(row)
                 and instagram_publish.will_post(row["status"], row["review_score"], instagram_publish.held(row))
@@ -833,6 +834,7 @@ def _reel(reel, now: datetime) -> dict:
         "source": "photos" if reel.get("source") == "photos" else "clip",
         "render": reel.get("render") if reel.get("render") in ("pending", "done", "failed") else None,
         "render_error": str(reel.get("render_error", "")) or None,
+        "has_audio": reel.get("has_audio") if type(reel.get("has_audio")) is bool else None,
         "hold": reel.get("hold") is True,
         "hold_version": reel["hold_version"] if type(reel.get("hold_version")) is int else 0,
         "image_review": reel.get("image_review") if isinstance(reel.get("image_review"), dict) else None,
