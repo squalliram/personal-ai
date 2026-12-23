@@ -475,15 +475,18 @@ class DailyFromUploadTests(Fixture):
         entry = content_plan.slot_today(self.conn, friday)
         self.assertNotEqual(entry["pillar"], "east-london")
         upload_id = self.add_upload(f"{content_plan.PILLARS[entry['pillar']]}: homemade squash soup.")
+        alternate_id = self.add_upload("Homemade squash soup.")
         with patch.object(drafts, "generate") as generate:
             self.assertEqual(self.tick(PhotoAI([photo_draft()], [[]]), now=friday), "failed")
             self.assertEqual(self.tick(PhotoAI([], []), now=friday + timedelta(minutes=15)), "skipped")
         generate.assert_not_called()
         self.assertTrue(uploads.is_waiting(self.conn, upload_id))
+        self.assertTrue(uploads.is_waiting(self.conn, alternate_id))
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM drafts").fetchone()[0], 0)
         retry = friday + cli.OWNER_REVIEW_RETRY_DELAY
         self.assertEqual(self.tick(PhotoAI([photo_draft()], [[85]]), now=retry), "ok")
         self.assertEqual(self.conn.execute("SELECT plan_id FROM drafts").fetchone()[0], entry["id"])
+        self.assertTrue(uploads.is_waiting(self.conn, alternate_id))
 
     def test_an_earlier_slot_does_not_take_a_later_pillars_upload_as_an_alternate(self):
         friday = MORNING + timedelta(days=1)
@@ -649,6 +652,24 @@ class DailyFromUploadTests(Fixture):
         self.assertEqual([r[0] for r in self.conn.execute("SELECT topic FROM drafts")], ["next"])
         self.assertEqual(self.tick(PhotoAI([photo_draft(topic="retried")], [[85]]), MORNING + timedelta(days=1)), "ok")
         self.assertIsNone(uploads.oldest(self.conn))
+
+    def test_live_review_cooldown_starts_when_the_reviewer_fails(self):
+        upload_id = self.add_upload()
+        clock = Mock(return_value=MORNING)
+
+        def review_unavailable(*args, **kwargs):
+            clock.return_value = MORNING + timedelta(minutes=20)
+            raise drafts.TextReviewUnavailable
+
+        with (
+            patch.object(cli, "_now", clock),
+            patch.object(drafts, "generate_from_upload", side_effect=review_unavailable),
+            patch.object(drafts, "generate", return_value=[]),
+        ):
+            self.assertEqual(self.tick(PhotoAI([], []), now=None), "failed")
+        deadline = int((clock.return_value + cli.OWNER_REVIEW_RETRY_DELAY).timestamp())
+        self.assertIsNone(uploads.oldest(self.conn, at=deadline - 1))
+        self.assertEqual(uploads.oldest(self.conn, at=deadline)["upload_id"], upload_id)
 
     def test_east_london_review_outages_count_towards_the_daily_retry_cap(self):
         with self.conn:

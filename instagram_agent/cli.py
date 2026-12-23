@@ -163,8 +163,9 @@ def model_client(env: dict):
 
 def daily(conn, env: dict, media_dir: Path, now: datetime | None = None) -> str:
     """`make_drafts`, then tell the owner when a day's drafts are ready or a run went wrong."""
+    clock = _now if now is None else None
     now = now or _now()
-    outcome = make_drafts(conn, env, media_dir, now)
+    outcome = make_drafts(conn, env, media_dir, now, clock=clock)
     if outcome != "skipped":
         _notify_daily(conn, env, outcome, now)
     return outcome
@@ -341,20 +342,26 @@ def _planned_owner_media(conn, media_dir, entry, *, at=None):
     for alternate, note_matches in ((False, matches), (True, untagged)):
         clip = _queued_clip(conn, media_dir, note_matches=note_matches, at=at)
         if clip is not None:
-            return clip, None, alternate
-        if render.can_render("photos"):
+            return clip, None, alternate, False
+        photos_available = render.can_render("photos")
+        if photos_available:
             upload = uploads.oldest(conn, note_matches=note_matches, at=at)
             if upload is not None:
-                return None, upload, alternate
-    return None, None, False
+                return None, upload, alternate, False
+        if _queued_clip(conn, media_dir, note_matches=note_matches) is not None or (
+            photos_available and uploads.oldest(conn, note_matches=note_matches) is not None
+        ):
+            return None, None, False, True
+    return None, None, False, False
 
 
-def make_drafts(conn, env: dict, media_dir: Path, now: datetime | None = None) -> str:
+def make_drafts(conn, env: dict, media_dir: Path, now: datetime | None = None, *, clock=None) -> str:
     """One cron tick: from 09:00 London make today's draft(s), topping up to DAILY_DRAFTS until 12:00.
 
     A day stops after DAILY_ATTEMPTS failed or partial tries.
     """
-    now = now or _now()
+    clock = _now if now is None and clock is None else clock
+    now = now or clock()
     local = now.astimezone(LONDON)
     today, stamp = local.date().isoformat(), now.isoformat(timespec="seconds")
     have = storage.drafts_on(conn, today)
@@ -412,7 +419,10 @@ def make_drafts(conn, env: dict, media_dir: Path, now: datetime | None = None) -
         voice = _read(env.get("INSTAGRAM_VOICE_FILE", "agents/instagram-voice.md"))
         review_unavailable = False
         at = int(now.timestamp())
-        review_retry_at = int((now + OWNER_REVIEW_RETRY_DELAY).timestamp())
+
+        def review_retry_at():
+            return int(((clock() if clock is not None else now) + OWNER_REVIEW_RETRY_DELAY).timestamp())
+
         queued_clip = partial(_queued_clip, conn, media_dir, at=at)
         queued_upload = partial(uploads.oldest, conn, at=at)
         for _ in range(OWNER_MEDIA_PER_RUN):
@@ -426,13 +436,13 @@ def make_drafts(conn, env: dict, media_dir: Path, now: datetime | None = None) -
                 else None
             )
             if entry:
-                clip, recipe_upload, alternate = _planned_owner_media(conn, media_dir, entry, at=at)
+                clip, recipe_upload, alternate, cooling_down = _planned_owner_media(conn, media_dir, entry, at=at)
                 if clip is None and recipe_upload is None:
                     if review_unavailable:
                         if entry["pillar"] == "east-london":
                             raise AIError("Text review unavailable for eligible East London owner media.")
                         raise AIError("Text review unavailable for eligible planned owner media.")
-                    if entry["pillar"] == "east-london" or any(_planned_owner_media(conn, media_dir, entry)[:2]):
+                    if entry["pillar"] == "east-london" or cooling_down:
                         return "skipped"
                 if alternate:
                     owner_rules = (
@@ -454,7 +464,7 @@ def make_drafts(conn, env: dict, media_dir: Path, now: datetime | None = None) -
                     clips.reject_review(conn, clip["clip_id"], str(exc))
                     continue
                 except drafts.TextReviewUnavailable:
-                    clips.defer_review(conn, clip["clip_id"], review_retry_at)
+                    clips.defer_review(conn, clip["clip_id"], review_retry_at())
                     review_unavailable = True
                     continue
                 if draft is None:
@@ -477,7 +487,7 @@ def make_drafts(conn, env: dict, media_dir: Path, now: datetime | None = None) -
                     uploads.reject_review(conn, upload["upload_id"], str(exc))
                     continue
                 except drafts.TextReviewUnavailable:
-                    uploads.defer_review(conn, upload["upload_id"], review_retry_at)
+                    uploads.defer_review(conn, upload["upload_id"], review_retry_at())
                     review_unavailable = True
                     continue
                 if draft is None:
