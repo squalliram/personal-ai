@@ -395,6 +395,51 @@ test("Career renders editorial editions, unknowns, and a read-only offline snaps
   await blockedStorageLogout.finish();
 });
 
+test("A late sign-in cannot replace the shared Career marker for a newer session", async () => {
+  const storage = new Map([["jarvis.career.generation:/", "old"]]);
+  const notice = new Element("p");
+  const actions = [];
+  const context = vm.createContext({
+    window: {}, location: { pathname: "/" }, actions,
+    localStorage: {
+      getItem: (key) => storage.get(key) ?? null,
+      setItem: (key, value) => storage.set(key, value),
+    },
+    document: { getElementById: () => notice },
+  });
+  vm.runInContext(script.replace('document.addEventListener("DOMContentLoaded", boot);', `
+    stopListening = () => {};
+    prefs = () => ({});
+    showApp = (info) => {
+      actions.push(info.session_id);
+      rememberCareerSession(info.session_id);
+    };
+    globalThis.verifySignIn = (id) => {
+      let respond;
+      api = (path) => {
+        actions.push(path);
+        return new Promise((resolve) => { respond = resolve; });
+      };
+      const pending = granted({session_id: id});
+      return async (current) => {
+        respond({ok: true, data: {session_id: current}});
+        await pending;
+      };
+    };
+  `), context);
+  const key = "jarvis.career.generation:/";
+  const finishOld = context.verifySignIn("old");
+  storage.set(key, "new");
+  await finishOld("old");
+  assert.equal(storage.get(key), "new");
+  await context.verifySignIn("old")("new");
+  assert.equal(storage.get(key), "new");
+  assert.deepEqual(actions, ["api/v1/session", "api/v1/session"]);
+  await context.verifySignIn("latest")("latest");
+  assert.equal(storage.get(key), "latest");
+  assert.equal(actions.at(-1), "latest");
+});
+
 test("Career worker serves only the public shell when offline", async () => {
   const worker = fs.readFileSync(path.join(__dirname, "../command_centre/static/career-offline.js"), "utf8");
   const scope = "https://example.test/command-centre/";

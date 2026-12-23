@@ -239,6 +239,7 @@ CREATE TABLE IF NOT EXISTS vacancy_history (
     status TEXT NOT NULL, recorded_at TEXT NOT NULL, verified_at TEXT
 );
 CREATE TABLE IF NOT EXISTS briefings (week TEXT PRIMARY KEY, record TEXT NOT NULL, intake TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS briefing_intake_history (digest TEXT PRIMARY KEY NOT NULL);
 CREATE TABLE IF NOT EXISTS shelf (url TEXT PRIMARY KEY, record TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS proposals (id INTEGER PRIMARY KEY, record TEXT NOT NULL UNIQUE, approved_at TEXT);
 CREATE TABLE IF NOT EXISTS portfolio (task TEXT PRIMARY KEY, status TEXT NOT NULL);
@@ -350,8 +351,19 @@ class CareerStore:
                 if action == "briefings":
                     intake = _json([entry, values])
                     old = conn.execute("SELECT intake FROM briefings WHERE week=?", (entry["week"],)).fetchone()
-                    if old and old[0] == intake:
-                        return
+                    if old:
+                        if (
+                            old[0] == intake
+                            or conn.execute(
+                                "SELECT 1 FROM briefing_intake_history WHERE digest=?",
+                                (sha256(intake.encode()).hexdigest(),),
+                            ).fetchone()
+                        ):
+                            return
+                        conn.execute(
+                            "INSERT OR IGNORE INTO briefing_intake_history VALUES (?)",
+                            (sha256(old[0].encode()).hexdigest(),),
+                        )
                     latest = conn.execute("SELECT MAX(week) FROM briefings").fetchone()[0]
                     archive_only = latest is not None and entry["week"] <= latest
                 urls = {canonical for canonical, _ in values}

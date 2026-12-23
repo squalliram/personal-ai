@@ -241,16 +241,25 @@
     await pendingLogout;
     const result = await api("api/v1/session", { method: "POST", body: { password, remember: $("remember").checked } });
     $("password").value = "";
-    if (result.ok) granted(result.data);
+    if (result.ok) await granted(result.data);
     else $("login-status").textContent = LOGIN_ERRORS[result.data && result.data.error] || "Sign-in failed.";
   }
 
-  function granted(data) {
+  async function granted(data) {
+    const owner = signInCount;
+    const marker = careerGeneration();
+    const result = await api("api/v1/session");
+    if (owner !== signInCount) return;
+    if (!result.ok || !data?.session_id || result.data?.session_id !== data.session_id
+        || careerMarkerChanged(marker, data.session_id)) {
+      if (!session) $("login-status").textContent = "Could not confirm this sign-in. Try again.";
+      return;
+    }
     stopListening();
     const { vault, voiceGreeting } = prefs();
     if (vault) playVault("unlock");
     if (voiceGreeting) speak(VAULT.unlock.caption, reducedMotion() || !vault ? 0 : VAULT_GRANTED_MS);
-    showApp(data);
+    showApp(result.data);
   }
 
   // Passkeys ---------------------------------------------------------------------------------
@@ -322,7 +331,7 @@
       credential_id: b64.encode(credential.rawId), client_data_json: b64.encode(response.clientDataJSON),
       authenticator_data: b64.encode(response.authenticatorData), signature: b64.encode(response.signature),
       remember: $("remember").checked } });
-    if (result.ok) granted(result.data);
+    if (result.ok) await granted(result.data);
     else if (result.data && result.data.error === "invalid_credentials") $("login-status").textContent = "That passkey was not accepted.";
     else $("login-status").textContent = LOGIN_ERRORS[result.data && result.data.error] || "Passkey sign-in failed.";
   }
@@ -3017,6 +3026,11 @@
     try { return localStorage.getItem(careerGenerationKey()); } catch { return undefined; }
   }
 
+  function careerMarkerChanged(marker, id) {
+    const current = careerGeneration();
+    return marker !== current && current !== id;
+  }
+
   function rememberCareerSession(id) {
     careerStorageFailure = null;
     try { localStorage.setItem(careerGenerationKey(), id); }
@@ -3114,8 +3128,7 @@
     const result = await api("api/v1/session");
     if (owner !== signInCount) return;
     if (result.ok) {
-      const current = careerGeneration();
-      if (marker !== current && current !== result.data.session_id) {
+      if (careerMarkerChanged(marker, result.data.session_id)) {
         showLogin("Your session changed. Sign in again.", false);
         return;
       }

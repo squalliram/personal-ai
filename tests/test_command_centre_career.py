@@ -186,6 +186,24 @@ class CareerTests(unittest.TestCase):
         self.assertEqual(view["briefings"][1]["opportunities"][0]["title"], "Corrected archive title")
         self.assertEqual(view["briefings"][1]["opportunities"][0]["vacancy"], "verified_open")
 
+    def test_retrying_a_replaced_briefing_preserves_the_latest_correction(self):
+        original = edition("2027-01-04")
+        self.write("briefings", original)
+        with closing(sqlite3.connect(self.path)) as conn, conn:
+            conn.execute("DROP TABLE IF EXISTS briefing_intake_history")
+        self.assertEqual(self.read()["briefings"][0]["top_watch"], original["top_watch"])
+        correction = {**original, "top_watch": {**original["top_watch"], "development": "Correction"}}
+        self.write("briefings", correction)
+        latest = {**original, "top_watch": {**original["top_watch"], "development": "Latest correction"}}
+        self.write("briefings", latest)
+        expected = self.read()
+        self.write("briefings", original)
+        self.write("briefings", correction)
+        actual = self.read()
+        self.assertEqual(actual["briefings"], expected["briefings"])
+        self.assertEqual(actual["briefings"][0]["top_watch"], latest["top_watch"])
+        self.assertEqual(actual["opportunities"], expected["opportunities"])
+
     def test_reading_bookmarks_to_different_sections_keep_separate_progress(self):
         resource = {"title": "Example guide", "relevance": "Example practice", "related": "Testing"}
         self.write("shelf", {**resource, "url": URL + "#first"})
