@@ -421,6 +421,8 @@ def make_drafts(conn, env: dict, media_dir: Path, now: datetime | None = None) -
             elif clip is None and recipe_upload is None:
                 clip = queued_clip()
             if entry and entry["pillar"] == "east-london" and clip is None and recipe_upload is None:
+                if deferred_clips or deferred_uploads:
+                    raise AIError("Text review unavailable for eligible East London owner media.")
                 return "skipped"
             if clip is not None:
                 rendered = render.can_render("clip")

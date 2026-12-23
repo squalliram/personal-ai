@@ -613,6 +613,24 @@ class DailyFromUploadTests(Fixture):
         self.assertEqual(self.tick(PhotoAI([photo_draft(topic="retried")], [[85]]), MORNING + timedelta(days=1)), "ok")
         self.assertIsNone(uploads.oldest(self.conn))
 
+    def test_east_london_review_outages_count_towards_the_daily_retry_cap(self):
+        with self.conn:
+            for day in (MORNING, MORNING + timedelta(days=1)):
+                self.conn.execute(
+                    "INSERT INTO content_plan(week,pillar,slot) VALUES(?,'east-london',?)",
+                    (content_plan.monday(day).isoformat(), day.replace(hour=18).isoformat()),
+                )
+        self.assertEqual(self.tick(PhotoAI([], [])), "skipped")
+        upload_id = self.add_upload("East London food find: lamb raan, 8/10.")
+        ai = PhotoAI([photo_draft()] * cli.DAILY_ATTEMPTS, [[] for _ in range(cli.DAILY_ATTEMPTS)])
+        for attempt in range(cli.DAILY_ATTEMPTS):
+            self.assertEqual(self.tick(ai, MORNING + timedelta(minutes=attempt)), "failed")
+        self.assertEqual(self.tick(ai, MORNING + timedelta(minutes=cli.DAILY_ATTEMPTS)), "gave_up")
+        self.assertEqual(len(ai.seen), cli.DAILY_ATTEMPTS)
+        self.assertEqual(storage.runs_on(self.conn, MORNING.date().isoformat()), cli.DAILY_ATTEMPTS)
+        self.assertEqual(uploads.oldest(self.conn)["upload_id"], upload_id)
+        self.assertEqual(self.tick(PhotoAI([photo_draft()], [[85]]), MORNING + timedelta(days=1)), "ok")
+
     def test_failed_upload_run_keeps_the_upload_for_a_retry(self):
         upload_id = self.add_upload()
         ai = PhotoAI([{"category": "nope"}] * 3, [])
