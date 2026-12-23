@@ -337,7 +337,8 @@ def _beats(reel: dict) -> list[dict]:
     return beats
 
 
-def _run(argv: list[str], *, pass_fds: tuple[int, ...] = (), timeout: int = TIMEOUT) -> str:
+def _run(argv: list[str], *, pass_fds: tuple[int, ...] = (), timeout: int | None = None) -> str:
+    timeout = TIMEOUT if timeout is None else timeout
     command = ["nice", "-n", str(NICE), *argv] if shutil.which("nice") else argv
     if pass_fds:
         command = ["timeout", "--signal=KILL", str(timeout), *command]
