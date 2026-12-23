@@ -234,9 +234,7 @@ STEP_TIME = re.compile(
     re.I,
 )
 QUICK_HOOK = re.compile(rf"^\W*{RECIPE_TIME}(?=\s+\w)", re.I)
-STEP_LABEL = re.compile(
-    rf"\s+(?:of\s+)?(?:(?:{RECIPE_STEPS})(?:s|ing)?|baking|frying|marinating|prepping)\b", re.I
-)
+STEP_LABEL = re.compile(rf"\s+(?:of\s+)?(?:(?:{RECIPE_STEPS})(?:s|ing)?|baking|frying|marinating|prepping)\b", re.I)
 
 
 def _minute_range(match: re.Match) -> tuple[float, float]:
