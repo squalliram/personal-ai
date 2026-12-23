@@ -228,7 +228,7 @@ def add_columns(conn: sqlite3.Connection, table: str = "uploads") -> None:
         conn.execute("ALTER TABLE uploads ADD COLUMN reel INTEGER NOT NULL DEFAULT 0")
 
 
-def oldest(conn: sqlite3.Connection, *, note_matches=None):
+def oldest(conn: sqlite3.Connection, *, note_matches=None, skip_ids=()):
     with conn:
         add_columns(conn)
     rows = conn.execute(
@@ -236,7 +236,14 @@ def oldest(conn: sqlite3.Connection, *, note_matches=None):
         "WHERE status='waiting' AND review_error IS NULL "
         "ORDER BY created_at, upload_id"
     )
-    return next((row for row in rows if note_matches is None or note_matches(row["note"])), None)
+    return next(
+        (
+            row
+            for row in rows
+            if row["upload_id"] not in skip_ids and (note_matches is None or note_matches(row["note"]))
+        ),
+        None,
+    )
 
 
 def reject_review(conn: sqlite3.Connection, upload_id: str, reason: str) -> None:

@@ -603,6 +603,16 @@ class DailyFromUploadTests(Fixture):
         creates = [payload for system, payload in ai.calls if "owner took the attached photos" in system]
         self.assertEqual(creates[1]["feedback_on_weak_drafts"], ["first: note 40"])
 
+    def test_a_missing_review_score_defers_the_upload_for_one_run(self):
+        upload_id = self.add_upload()
+        self.add_upload(when="2026-11-11T10:00:00+00:00")
+        ai = PhotoAI([photo_draft(topic="unscored"), photo_draft(topic="next")], [[], [85]])
+        self.assertEqual(self.tick(ai), "ok")
+        self.assertEqual(uploads.oldest(self.conn)["upload_id"], upload_id)
+        self.assertEqual([r[0] for r in self.conn.execute("SELECT topic FROM drafts")], ["next"])
+        self.assertEqual(self.tick(PhotoAI([photo_draft(topic="retried")], [[85]]), MORNING + timedelta(days=1)), "ok")
+        self.assertIsNone(uploads.oldest(self.conn))
+
     def test_failed_upload_run_keeps_the_upload_for_a_retry(self):
         upload_id = self.add_upload()
         ai = PhotoAI([{"category": "nope"}] * 3, [])

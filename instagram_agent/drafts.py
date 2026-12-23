@@ -600,6 +600,20 @@ class TextReviewExhausted(Exception):
         super().__init__(f"No draft passed text review after {MAX_ROUNDS} attempts.")
 
 
+class TextReviewUnavailable(Exception):
+    """The reviewer could not score an otherwise eligible owner draft."""
+
+
+def _review_owner_draft(ai: AI, ctx: dict, draft: dict, *, rules: str) -> None:
+    if issue := _text_review_issue(draft):
+        draft.update(review_score=0, review_notes=issue)
+        return
+    try:
+        review(ai, ctx, [draft], rules=rules, strict_response=True)
+    except AIError as exc:
+        raise TextReviewUnavailable from exc
+
+
 def generate_from_upload(
     conn, ai: AI, now: datetime, upload, media_dir: Path, *, rules: str = "", voice: str = ""
 ) -> dict | None:
@@ -641,7 +655,7 @@ def generate_from_upload(
         if not draft:
             continue
         tag(ai, ctx, [draft])
-        review(ai, ctx, [draft], rules=rules)
+        _review_owner_draft(ai, ctx, draft, rules=rules)
         if draft["review_score"] >= PASS_SCORE:
             return draft
         feedback = [f"{draft['topic']}: {draft['review_notes'] or 'scored too low'}"]
@@ -744,7 +758,7 @@ def generate_from_clip(
         if not draft:
             continue
         tag(ai, ctx, [draft])
-        review(ai, ctx, [draft], rules=rules)
+        _review_owner_draft(ai, ctx, draft, rules=rules)
         if draft["review_score"] >= PASS_SCORE:
             return draft
         feedback = [f"{draft['topic']}: {draft['review_notes'] or 'scored too low'}"]

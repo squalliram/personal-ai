@@ -243,14 +243,17 @@ def delete(conn: sqlite3.Connection, media_dir: Path, clip_id: str) -> bool:
     return bool(changed)
 
 
-def oldest(conn: sqlite3.Connection, *, note_matches=None):
+def oldest(conn: sqlite3.Connection, *, note_matches=None, skip_ids=()):
     with conn:
         uploads.add_columns(conn, "clips")
     rows = conn.execute(
         "SELECT clip_id, created_at, note, facts, music FROM clips "
         "WHERE status='waiting' AND review_error IS NULL ORDER BY created_at, clip_id"
     )
-    return next((row for row in rows if note_matches is None or note_matches(row["note"])), None)
+    return next(
+        (row for row in rows if row["clip_id"] not in skip_ids and (note_matches is None or note_matches(row["note"]))),
+        None,
+    )
 
 
 def reject_review(conn: sqlite3.Connection, clip_id: str, reason: str) -> None:

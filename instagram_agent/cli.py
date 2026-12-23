@@ -11,6 +11,7 @@ import sqlite3
 import sys
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
+from functools import partial
 from pathlib import Path
 
 from notifications import command_centre_link, notify
@@ -380,11 +381,15 @@ def make_drafts(conn, env: dict, media_dir: Path, now: datetime | None = None) -
                 f"{rules}"
             )
         voice = _read(env.get("INSTAGRAM_VOICE_FILE", "agents/instagram-voice.md"))
+        deferred_clips: set[str] = set()
+        deferred_uploads: set[str] = set()
+        queued_clip = partial(_queued_clip, conn, media_dir, skip_ids=deferred_clips)
+        queued_upload = partial(uploads.oldest, conn, skip_ids=deferred_uploads)
         while stored < wanted:
             alternate, owner_rules = False, base_owner_rules
-            clip = _queued_clip(conn, media_dir, note_matches=recipe_series.is_recipe) if series else None
+            clip = queued_clip(note_matches=recipe_series.is_recipe) if series else None
             recipe_upload = (
-                uploads.oldest(conn, note_matches=recipe_series.is_recipe)
+                queued_upload(note_matches=recipe_series.is_recipe)
                 if series and clip is None and render.can_render("photos")
                 else None
             )
@@ -393,9 +398,9 @@ def make_drafts(conn, env: dict, media_dir: Path, now: datetime | None = None) -
                 def matches(note):
                     return pillar.casefold() in note.casefold()
 
-                clip = _queued_clip(conn, media_dir, note_matches=matches)
+                clip = queued_clip(note_matches=matches)
                 if clip is None and render.can_render("photos"):
-                    recipe_upload = uploads.oldest(conn, note_matches=matches)
+                    recipe_upload = queued_upload(note_matches=matches)
                 if clip is None and recipe_upload is None:
                     retired = content_plan.replacements(conn, entry["week"])
                     protected_names = [name.casefold() for key, name in PILLARS.items() if key not in retired]
@@ -404,9 +409,9 @@ def make_drafts(conn, env: dict, media_dir: Path, now: datetime | None = None) -
                         folded = note.casefold()
                         return not any(name in folded for name in protected_names)
 
-                    clip = _queued_clip(conn, media_dir, note_matches=untagged)
+                    clip = queued_clip(note_matches=untagged)
                     if clip is None and render.can_render("photos"):
-                        recipe_upload = uploads.oldest(conn, note_matches=untagged)
+                        recipe_upload = queued_upload(note_matches=untagged)
                     alternate = clip is not None or recipe_upload is not None
                     if alternate:
                         owner_rules = (
@@ -414,7 +419,7 @@ def make_drafts(conn, env: dict, media_dir: Path, now: datetime | None = None) -
                             "home cooking, using UK measures and prices.\n" + owner_rules
                         )
             elif clip is None and recipe_upload is None:
-                clip = _queued_clip(conn, media_dir)
+                clip = queued_clip()
             if entry and entry["pillar"] == "east-london" and clip is None and recipe_upload is None:
                 return "skipped"
             if clip is not None:
@@ -429,6 +434,9 @@ def make_drafts(conn, env: dict, media_dir: Path, now: datetime | None = None) -
                 except drafts.TextReviewExhausted as exc:
                     clips.reject_review(conn, clip["clip_id"], str(exc))
                     continue
+                except drafts.TextReviewUnavailable:
+                    deferred_clips.add(clip["clip_id"])
+                    continue
                 if draft is None:
                     raise AIError("the agents wrote no usable reel from your clip")
                 if alternate:
@@ -436,7 +444,7 @@ def make_drafts(conn, env: dict, media_dir: Path, now: datetime | None = None) -
                 stored += drafts.store_clip_draft(conn, draft, clip, media_dir, now, **slot_args) is not None
             if stored < wanted and not render.can_render("photos"):
                 raise AIError("photo reel rendering unavailable; queued photos preserved")
-            upload = (recipe_upload or (None if entry else uploads.oldest(conn))) if stored < wanted else None
+            upload = (recipe_upload or (None if entry else queued_upload())) if stored < wanted else None
             if upload is not None:
                 upload_rules = owner_rules if alternate else rules
                 if series and recipe_series.is_recipe(upload["note"]):
@@ -447,6 +455,9 @@ def make_drafts(conn, env: dict, media_dir: Path, now: datetime | None = None) -
                     )
                 except drafts.TextReviewExhausted as exc:
                     uploads.reject_review(conn, upload["upload_id"], str(exc))
+                    continue
+                except drafts.TextReviewUnavailable:
+                    deferred_uploads.add(upload["upload_id"])
                     continue
                 if draft is None:
                     raise AIError("the agents wrote no usable post from your photos")
