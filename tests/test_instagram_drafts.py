@@ -235,7 +235,7 @@ class DraftTests(unittest.TestCase):
             ("Ready in 1 hour 30 minutes. Bake for 75 minutes. Total: 90 min.", 99),
             ("Ready in 1 hour and 30–45 minutes. Total: 100 min.", 99),
             ("Ready in 1–2 hours 30 minutes. Total: 150 min.", 99),
-            ("Ready in 1 hour 30 minutes. Total: 60 min.", 0),
+            ("Ready in 1 hour 30 minutes. Bake for 95 minutes.", 0),
         ]:
             with self.subTest(caption=caption):
                 draft = {**drafts.normalise(raw_draft("Bean soup")), "caption": caption}
@@ -256,18 +256,32 @@ class DraftTests(unittest.TestCase):
                 drafts.review(FakeAI([], [[99]]), drafts.context(self.conn, MORNING), [draft], rules="")
                 self.assertEqual(draft["review_score"], 99)
 
-    def test_text_review_rejects_conflicting_totals_or_an_impossible_step_but_allows_overlap(self):
+    def test_part_step_takes_phrases_do_not_count_as_totals(self):
+        for caption in [
+            "This recipe takes 10 min. to prep. Bake for 20 min. Total: 30 min.",
+            "This recipe takes 10 min. to prep. Bake for 20 min.",
+            "This dish takes 10 minutes to cook. Marinate for 20 min.",
+            "Takes 10 min. to marinate. Cook for 20 min.",
+        ]:
+            with self.subTest(caption=caption):
+                draft = {**drafts.normalise(raw_draft("Bean soup")), "caption": caption}
+                drafts.review(FakeAI([], [[99]]), drafts.context(self.conn, MORNING), [draft], rules="")
+                self.assertEqual(draft["review_score"], 99)
+
+    def test_text_review_checks_steps_against_the_largest_total_and_allows_overlap(self):
         drafts_to_review = [
-            {**drafts.normalise(raw_draft("Soup: ready in 15 minutes")), "caption": "Takes 20 minutes."},
-            {**drafts.normalise(raw_draft("Bean soup")), "caption": "Ready in 20 minutes. Bake for 45 minutes."},
+            {
+                **drafts.normalise(raw_draft("Soup: ready in 15 minutes")),
+                "caption": "Takes 20 minutes. Simmer for 18 minutes.",
+            },
+            {**drafts.normalise(raw_draft("Bean soup")), "caption": "Takes 20 minutes. Bake for 45 minutes."},
             {
                 **drafts.normalise(raw_draft("Bean soup")),
-                "caption": "Total: 25 min. Prep: 10 min. Cook: 20 min. Chop the toppings while the soup cooks.",
+                "caption": "Total: 25 min. Prep for 10 min. Cook for 20 min. Chop the toppings while the soup cooks.",
             },
         ]
         drafts.review(FakeAI([], [[99, 99, 99]]), drafts.context(self.conn, MORNING), drafts_to_review, rules="")
-        self.assertEqual([d["review_score"] for d in drafts_to_review], [0, 0, 99])
-        self.assertIn("total timings disagree", drafts_to_review[0]["review_notes"])
+        self.assertEqual([d["review_score"] for d in drafts_to_review], [99, 0, 99])
         self.assertIn("shorter than a stated step", drafts_to_review[1]["review_notes"])
 
     def test_invalid_drafts_and_hashtags_are_dropped(self):
