@@ -472,12 +472,17 @@ test("Career worker serves only the public shell when offline", async () => {
 });
 
 async function section(id, payloads, {refresh = true, abortSignal = AbortSignal, timer = setTimeout, viaRender = false} = {}) {
+  const view = new Element("main");
+  const named = {"view": view, "view-title": new Element("h1"), "view-status": new Element("p"),
+    nav: {classList: {remove() {}}}, "menu-toggle": new Element("button")};
+  view.contains = (node) => view.nodes(node.tag).includes(node);
+  view.querySelectorAll = () => [];
   const context = vm.createContext({
     window: {}, Node: Element, location: {hash: `#${id}`}, document: {
       createElement: (tag) => new Element(tag), createElementNS: (_, tag) => new Element(tag), createTextNode: String, querySelectorAll: () => [],
-      createDocumentFragment: () => new Element("fragment"), getElementById: () => ({}),
+      createDocumentFragment: () => new Element("fragment"), getElementById: (key) => named[key] || (viaRender ? null : {}),
     },
-    requests: [], payloads, view: new Element("main"), URLSearchParams, AbortSignal: abortSignal, AbortController, setTimeout: timer, clearTimeout,
+    requests: [], payloads, view, URLSearchParams, AbortSignal: abortSignal, AbortController, setTimeout: timer, clearTimeout,
   });
   const boot = 'document.addEventListener("DOMContentLoaded", boot);';
   assert.ok(script.includes(boot));
@@ -505,6 +510,7 @@ async function section(id, payloads, {refresh = true, abortSignal = AbortSignal,
   `), context);
   if (viaRender) await context.renderView();
   else await context.views[id](context.view);
+  if (id === "settings") await new Promise(setImmediate);
   const mountBackup = async () => {
     const panel = context.view.nodes("div").find((node) => node.attributes.id === "settings-backup");
     panel.isConnected = true;
@@ -513,7 +519,7 @@ async function section(id, payloads, {refresh = true, abortSignal = AbortSignal,
   if (id === "settings" && refresh) await mountBackup();
   for (const tag of ["form", "input"]) assert.equal(context.view.nodes(tag).length, 0);
   if (!["inbox", "settings"].includes(id)) assert.equal(context.view.nodes("button").length, 0);
-  return { view: context.view, requests: context.requests, mountBackup };
+  return { view: context.view, requests: context.requests, mountBackup, context };
 }
 
 test("Family lists dated commitments and only outstanding checklist items from the read route", async () => {
@@ -828,6 +834,9 @@ test("Settings Logs contains audit and consolidated automation history, not the 
   const missingSource = await section("settings", {"api/v1/automations": {automations: [unreadable]}}, {refresh: false});
   assert.match(missingSource.view.textContent, /Automation & cron history.*The Instagram drafts database could not be read/);
   assert.doesNotMatch(missingSource.view.textContent, /No executions recorded/);
+  const briefing = {...unreadable, id: "daily-briefing", summary: "The briefing run history could not be read."};
+  const missingBriefing = await section("settings", {"api/v1/automations": {automations: [briefing]}}, {refresh: false});
+  assert.match(missingBriefing.view.textContent, /Automation & cron history.*The briefing run history could not be read/);
 });
 
 test("Settings audit is visible while automation history is still loading", async () => {
@@ -839,6 +848,28 @@ test("Settings audit is visible while automation history is still loading", asyn
   }, {refresh: false});
   assert.match(view.textContent, /Audit log.*No audit entries.*Loading execution history/);
   resolveJobs({automations: []});
+  await new Promise(setImmediate);
+  assert.match(view.textContent, /Audit log.*No audit entries.*No executions recorded/);
+});
+
+test("Settings history renders before audit, and the mounted audit survives a skipped refresh", async () => {
+  let resolveAudit;
+  const audit = new Promise((resolve) => { resolveAudit = resolve; });
+  const {view, context} = await section("settings", {
+    "api/v1/automations": {automations: []},
+    "api/v1/audit?page=1&per_page=25": audit,
+  }, {refresh: false, viaRender: true});
+  assert.match(view.textContent, /Loading audit log.*No executions recorded/);
+  const logs = view.nodes("section").find((node) => node.attributes.id === "settings-logs");
+  const auditPanel = logs.childNodes[1];
+  auditPanel.isConnected = true;
+  const focused = new Element("select");
+  focused.matches = () => true;
+  view.append(focused);
+  context.document.activeElement = focused;
+  await context.renderView({background: true});
+  assert.equal(view.nodes("section").find((node) => node.attributes.id === "settings-logs"), logs);
+  resolveAudit({actions: [], entries: [], page: 1, pages: 1, total: 0});
   await new Promise(setImmediate);
   assert.match(view.textContent, /Audit log.*No audit entries.*No executions recorded/);
 });

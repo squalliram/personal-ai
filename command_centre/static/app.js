@@ -1532,20 +1532,21 @@
     if (!jobs) return card("Automation & cron history", emptyState("Execution history could not be loaded.", "warning"));
     const runs = jobs.automations.flatMap((job) => job.execution_history.map((run) => ({ ...run, job: job.name })))
       .sort((first, second) => Date.parse(second.started_at) - Date.parse(first.started_at));
-    const unreadable = jobs.automations.find((job) => job.id === "instagram-daily" && job.status === "failed");
+    const unreadable = jobs.automations.filter((job) =>
+      ["instagram-daily", "daily-briefing"].includes(job.id) && job.status === "failed");
     const cron = jobs.automations.filter((job) => job.local_cron).map(({ name, local_cron }) => {
       const count = local_cron.marked_entries;
       return [name, count === null ? `Local cron not verified (${local_cron.state})`
         : `Local cron · ${count} marked ${count === 1 ? "entry" : "entries"}`];
     });
     return card("Automation & cron history", cron.length ? keyValues(cron) : null,
-      unreadable ? emptyState(unreadable.summary, "warning") : null,
+      unreadable.map((job) => emptyState(job.summary, "warning")),
       runs.length ? table([["Started", (r) => when(r.started_at)], ["Automation", (r) => r.job],
         ["Result", (r) => r.status || (r.error_count ? "errors" : "completed")],
         ["Detail", (r) => r.drafts !== undefined
           ? [plural(r.drafts, "draft"), r.error || r.error_category].filter(Boolean).join(" · ")
           : r.error_category || (r.error_count !== undefined ? plural(r.error_count, "connector error") : "—")]], runs)
-        : unreadable ? null : emptyState("No executions recorded.", "logs"));
+        : unreadable.length ? null : emptyState("No executions recorded.", "logs"));
   }
 
   const SIGN_IN_METHODS = { passphrase: "Passphrase", passkey: "Passkey" };
@@ -1682,25 +1683,26 @@
     return (await show()) ? section : null;
   }
 
-  async function settings(view) {
+  function settings(view) {
     const current = renderCount;
     const epoch = cacheEpoch;
     const jobs = load("api/v1/automations");
     const devices = Promise.all([sessionsCard(), passkeyCard()]);
     const instagram = load("api/v1/instagram/drafts");
-    const audit = await auditCard();
-    if (!session) return;
+    const audit = auditCard();
     const unavailable = "Could not be loaded right now.";
     const canDecide = ["recommend", "execute"].includes(session.permission);
     const backup = cache.get(BACKUP_STATUS_PATH);
     const history = el("div", {}, muted("Loading execution history…"));
+    const auditPanel = el("div", {}, muted("Loading audit log…"));
     const signIn = el("div", {});
     const controls = el("div", {});
-    const active = () => session && epoch === cacheEpoch && current === renderCount;
-    void jobs.then((data) => { if (active()) history.replaceChildren(executionLog(data)); });
-    void devices.then((cards) => { if (active()) signIn.append(...cards.filter(Boolean)); });
+    const active = (panel) => session && epoch === cacheEpoch && (panel.isConnected || current === renderCount);
+    void jobs.then((data) => { if (active(history)) history.replaceChildren(executionLog(data)); });
+    void audit.then((card) => { if (card && active(auditPanel)) auditPanel.replaceChildren(card); });
+    void devices.then((cards) => { if (active(signIn)) signIn.append(...cards.filter(Boolean)); });
     void instagram.then((data) => {
-      if (!active()) return;
+      if (!active(controls)) return;
       controls.append(card("Instagram controls",
         keyValues([["Instagram draft approvals", canDecide ? "You can approve or reject drafts on the Instagram page." : "Read-only: your permission cannot approve drafts."],
           ["Instagram automatic posting", !data ? unavailable : data.state !== "available" ? "Unknown: no Instagram database on this server"
@@ -1718,7 +1720,7 @@
       preferencesCard(),
       controls,
       el("section", { id: "settings-logs", tabindex: "-1", "aria-labelledby": "settings-logs-title" },
-        el("h2", { id: "settings-logs-title" }, icon("logs"), "Logs"), audit, history));
+        el("h2", { id: "settings-logs-title" }, icon("logs"), "Logs"), auditPanel, history));
   }
 
   async function placeholder(view, id) {
