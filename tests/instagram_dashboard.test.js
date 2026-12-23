@@ -113,7 +113,7 @@ assert.ok(!textNodes(vm.runInContext('draftCard(draft, true, true)', cards)).inc
 cards.draft.reel.manual = true;
 assert.ok(textNodes(vm.runInContext('draftCard(draft, true, true)', cards)).includes('Manual posting kit'));
 cards.draft.reel.has_audio = null;
-assert.ok(textNodes(vm.runInContext('draftCard(draft, true, true)', cards)).includes('Audio could not be verified. Listen to the reel before approving.'));
+assert.ok(textNodes(vm.runInContext('draftCard(draft, true, true)', cards)).includes('Automatic-post audio could not be verified. The Instagram app download may have different audio and does not verify the automatic-post version.'));
 
 async function dashboard(savedHolds = {}, permission = 'recommend', holdFailures = new Map()) {
   const renderedDrafts = [];

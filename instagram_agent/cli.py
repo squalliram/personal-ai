@@ -217,7 +217,7 @@ def _notify_visual_review(conn, env: dict, now: datetime) -> None:
             if reel.get("has_audio") is False:
                 title += ". Audio warning: the reel is silent if approved as-is"
             elif reel.get("has_audio") is None:
-                title += ". Audio could not be verified; listen before approving"
+                title += ". Automatic-post audio could not be verified; the Instagram app download may have different audio"
             sound, slot = reel.get("app_sound"), row["scheduled_for"]
             if reel.get("app_file") and slot:
                 at = publish.posts_at(slot, row["created_at"]).astimezone(LONDON).strftime("%a %H:%M")
