@@ -469,6 +469,22 @@ class DailyFromUploadTests(Fixture):
         draft = self.conn.execute("SELECT reel FROM drafts WHERE draft_id=?", (row["draft_id"],)).fetchone()
         self.assertTrue(json.loads(draft["reel"])["hold"])
 
+    def test_planned_slot_waits_for_matching_upload_in_review_cooldown(self):
+        content_plan.ensure_week(self.conn, MORNING)
+        friday = MORNING + timedelta(days=1)
+        entry = content_plan.slot_today(self.conn, friday)
+        self.assertNotEqual(entry["pillar"], "east-london")
+        upload_id = self.add_upload(f"{content_plan.PILLARS[entry['pillar']]}: homemade squash soup.")
+        with patch.object(drafts, "generate") as generate:
+            self.assertEqual(self.tick(PhotoAI([photo_draft()], [[]]), now=friday), "failed")
+            self.assertEqual(self.tick(PhotoAI([], []), now=friday + timedelta(minutes=15)), "skipped")
+        generate.assert_not_called()
+        self.assertTrue(uploads.is_waiting(self.conn, upload_id))
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM drafts").fetchone()[0], 0)
+        retry = friday + cli.OWNER_REVIEW_RETRY_DELAY
+        self.assertEqual(self.tick(PhotoAI([photo_draft()], [[85]]), now=retry), "ok")
+        self.assertEqual(self.conn.execute("SELECT plan_id FROM drafts").fetchone()[0], entry["id"])
+
     def test_an_earlier_slot_does_not_take_a_later_pillars_upload_as_an_alternate(self):
         friday = MORNING + timedelta(days=1)
         monday = friday + timedelta(days=3)

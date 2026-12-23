@@ -326,6 +326,29 @@ def _queued_clip(conn, media_dir, **filter_args):
     return clip
 
 
+def _planned_owner_media(conn, media_dir, entry, *, at=None):
+    pillar = PILLARS[entry["pillar"]].casefold()
+    retired = content_plan.replacements(conn, entry["week"])
+    protected_names = [name.casefold() for key, name in PILLARS.items() if key not in retired]
+
+    def matches(note):
+        return pillar in note.casefold()
+
+    def untagged(note):
+        folded = note.casefold()
+        return not any(name in folded for name in protected_names)
+
+    for alternate, note_matches in ((False, matches), (True, untagged)):
+        clip = _queued_clip(conn, media_dir, note_matches=note_matches, at=at)
+        if clip is not None:
+            return clip, None, alternate
+        if render.can_render("photos"):
+            upload = uploads.oldest(conn, note_matches=note_matches, at=at)
+            if upload is not None:
+                return None, upload, alternate
+    return None, None, False
+
+
 def make_drafts(conn, env: dict, media_dir: Path, now: datetime | None = None) -> str:
     """One cron tick: from 09:00 London make today's draft(s), topping up to DAILY_DRAFTS until 12:00.
 
@@ -403,36 +426,21 @@ def make_drafts(conn, env: dict, media_dir: Path, now: datetime | None = None) -
                 else None
             )
             if entry:
-
-                def matches(note):
-                    return pillar.casefold() in note.casefold()
-
-                clip = queued_clip(note_matches=matches)
-                if clip is None and render.can_render("photos"):
-                    recipe_upload = queued_upload(note_matches=matches)
+                clip, recipe_upload, alternate = _planned_owner_media(conn, media_dir, entry, at=at)
                 if clip is None and recipe_upload is None:
-                    retired = content_plan.replacements(conn, entry["week"])
-                    protected_names = [name.casefold() for key, name in PILLARS.items() if key not in retired]
-
-                    def untagged(note, protected_names=protected_names):
-                        folded = note.casefold()
-                        return not any(name in folded for name in protected_names)
-
-                    clip = queued_clip(note_matches=untagged)
-                    if clip is None and render.can_render("photos"):
-                        recipe_upload = queued_upload(note_matches=untagged)
-                    alternate = clip is not None or recipe_upload is not None
-                    if alternate:
-                        owner_rules = (
-                            "Use only claims supported by the owner's note. Keep the framing within cosy seasonal "
-                            "home cooking, using UK measures and prices.\n" + owner_rules
-                        )
+                    if review_unavailable:
+                        if entry["pillar"] == "east-london":
+                            raise AIError("Text review unavailable for eligible East London owner media.")
+                        raise AIError("Text review unavailable for eligible planned owner media.")
+                    if entry["pillar"] == "east-london" or any(_planned_owner_media(conn, media_dir, entry)[:2]):
+                        return "skipped"
+                if alternate:
+                    owner_rules = (
+                        "Use only claims supported by the owner's note. Keep the framing within cosy seasonal "
+                        "home cooking, using UK measures and prices.\n" + owner_rules
+                    )
             elif clip is None and recipe_upload is None:
                 clip = queued_clip()
-            if entry and entry["pillar"] == "east-london" and clip is None and recipe_upload is None:
-                if review_unavailable:
-                    raise AIError("Text review unavailable for eligible East London owner media.")
-                return "skipped"
             if clip is not None:
                 rendered = render.can_render("clip")
                 clip_rules = owner_rules if alternate else rules
