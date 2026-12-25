@@ -500,16 +500,30 @@ def review(ai: AI, ctx: dict, drafts: list[dict], *, rules: str, strict_response
         draft["review_notes"] = issue or (_text(result.get("notes"), 500) if isinstance(result, dict) else None)
 
 
-def generate(conn, ai: AI, now: datetime, *, count: int = 3, rules: str = "", voice: str = "") -> list[dict]:
+def generate(
+    conn,
+    ai: AI,
+    now: datetime,
+    *,
+    count: int = 3,
+    rules: str = "",
+    voice: str = "",
+    dropped: list[str] | None = None,
+) -> list[dict]:
     """Create, tag and review; weak or repeated drafts go back to Create with notes, up to MAX_ROUNDS.
 
     A draft repeating a recent topic is never returned, even when nothing else is left.
+    If fewer than `count` pass, `dropped` gets the reasons.
     """
     ctx = context(conn, now)
-    passed, feedback = [], []
+    passed, feedback, repeated, reasons, unusable = [], [], [], [], 0
     for _ in range(MAX_ROUNDS):
         created = create(ai, ctx, count - len(passed), feedback, rules=rules, voice=voice)
-        batch, feedback = drop_repeats(created, ctx["recent_topics"])
+        unusable += not created
+        batch, repeats = drop_repeats(created, ctx["recent_topics"])
+        repeated += repeats
+        reasons += repeats
+        feedback = list(dict.fromkeys(repeated))
         ctx["recent_topics"] = ctx["recent_topics"] + [d["topic"] for d in batch]
         if not batch:
             continue
@@ -519,9 +533,15 @@ def generate(conn, ai: AI, now: datetime, *, count: int = 3, rules: str = "", vo
         review(ai, ctx, batch, rules=rules)
         passed += [d for d in batch if d["review_score"] >= PASS_SCORE]
         failing = [d for d in batch if d["review_score"] < PASS_SCORE]
-        feedback += [f"{d['topic']}: {d['review_notes'] or 'scored too low'}" for d in failing]
+        notes = [f"{d['topic']}: {d['review_notes'] or 'scored too low'}" for d in failing]
+        feedback += notes
+        reasons += notes
         if len(passed) >= count:
             break
+    if dropped is not None and len(passed) < count:
+        if unusable:
+            dropped.append(f"no usable draft in {unusable} Create replies")
+        dropped.extend(dict.fromkeys(reasons))
     return passed[:count]
 
 
