@@ -502,7 +502,7 @@ def make_drafts(conn, env: dict, media_dir: Path, now: datetime | None = None, *
         if stored < wanted:
             if series:
                 rules = f"Draft only a quick home recipe. Do not invent the owner's experience.\n{recipe_series.GUIDANCE}\n{rules}"
-            found = drafts.generate(conn, ai, now, count=wanted - stored, rules=rules, voice=voice)
+            found = drafts.generate(conn, ai, now, count=wanted - stored, rules=rules, voice=voice, dropped=dropped)
             stored += drafts.render_and_store(
                 conn, ai, found, media_dir, now, dropped, reviewer=image_review.client(env), **slot_args
             )

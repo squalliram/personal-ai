@@ -116,6 +116,24 @@ class DraftTests(unittest.TestCase):
         )
         self.assertEqual([d["topic"] for d in drafts.generate(self.conn, ai, MORNING, count=2)], ["flat white"])
 
+    def test_repeats_stay_in_feedback_and_a_day_left_short_says_why(self):
+        with self.conn:
+            storage.insert_draft(
+                self.conn,
+                {**drafts.normalise(raw_draft("Winter vegetable stew", "food")), "draft_id": "0" * 16, "hashtags": []},
+                "2026-11-11",
+                "2026-11-11T10:00:00+00:00",
+            )
+        ai = FakeAI(
+            creates=[[raw_draft("Vegetable stew", "food")], [], [raw_draft("sourdough", "food")]], scores=[[50]]
+        )
+        dropped = []
+        self.assertEqual(drafts.generate(self.conn, ai, MORNING, count=1, dropped=dropped), [])
+        repeat = "Vegetable stew: repeats the recent topic 'Winter vegetable stew'; choose a different dish or drink"
+        creates = [payload for system, payload in ai.calls if system.startswith("You are the Create")]
+        self.assertEqual([c["feedback_on_weak_drafts"] for c in creates], [[], [repeat], [repeat]])
+        self.assertEqual(dropped, ["no usable draft in 1 Create replies", repeat, "sourdough: note 50"])
+
     def test_repeated_topic_ignores_pillar_names_but_not_the_dish(self):
         cases = [
             ("Cozy autumn soup", "Cosy autumn soup", True),
@@ -1102,6 +1120,9 @@ class DailyNotificationTests(unittest.TestCase):
         notes = self.notes()
         self.assertEqual([n[0] for n in notes], ["failed"] * 4)
         self.assertTrue(notes[0][1].startswith("Instagram drafts failed: "))
+        self.assertEqual(
+            notes[0][1], "Instagram drafts failed: 1 of 1 drafts not made: no usable draft in 3 Create replies"
+        )
         self.assertEqual(notes[3][1], "Instagram drafts gave up for today after repeated failures")
 
     @patch.object(cli, "DAILY_DRAFTS", 3)
