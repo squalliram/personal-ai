@@ -1631,7 +1631,10 @@ class CommandCentreApp:
 
         def audit(outcome: str, actor: str = "anonymous", **detail: object) -> None:
             # Never the note, photo, listing or token.
-            self.audit.record("declutter_shortcut", outcome, actor=actor, client=request.client, **detail)
+            try:
+                self.audit.record("declutter_shortcut", outcome, actor=actor, client=request.client, **detail)
+            except (OSError, sqlite3.Error):
+                print("command-centre declutter_shortcut audit_failure", file=sys.stderr)
 
         if not self.settings.declutter_shortcut_token:
             return _error(503, "not_configured")
@@ -1641,7 +1644,6 @@ class CommandCentreApp:
             audit("unauthorized")
             return _error(401, "authentication_required", [("WWW-Authenticate", "Bearer")])
         if not self.shortcut_limiter.hit("all"):
-            audit("rate_limited", actor="shortcut")
             return _error(429, "rate_limited", [("Retry-After", "3600")])
         if not instagram_uploads.available():
             return _error(503, "uploads_unavailable")

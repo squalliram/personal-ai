@@ -157,7 +157,9 @@ retained for diagnosis, not deleted. A failed workflow is not a live sign-off.
 For an operator-approved rollback, stop the **Command Centre app only** in cPanel
 Setup Python App. To restore the previous release, restore the owner-only
 `command-centre.env.previous` and `passenger_wsgi.py.previous` files under the
-same deployment lock. Use cPanel's **Start** action for this app (restoring files
+same deployment lock. The restored environment can contain a withdrawn or replaced
+`DECLUTTER_SHORTCUT_TOKEN`: before starting, delete its
+`COMMAND_CENTRE_DECLUTTER_SHORTCUT_TOKEN` line, then deploy again to re-enable the Shortcut. Use cPanel's **Start** action for this app (restoring files
 does not start a stopped app), then touch `tmp/restart.txt` and rerun the HTTPS checks.
 Redeploying the same verified release preserves the previous distinct release's
 rollback files.

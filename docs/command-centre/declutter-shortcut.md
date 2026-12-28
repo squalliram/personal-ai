@@ -57,7 +57,7 @@ model's estimate, not a live comparison. Limit: 20 requests an hour for the toke
 address every 10 minutes, counted separately.
 
 To withdraw the token, change or delete the Actions secret and deploy again. A rollback restores the earlier
-server settings, including an old token, so redeploy after any rollback.
+server settings, including an old token, so follow the [rollback steps](deployment.md#failure-recovery-and-rollback).
 
 | Response | Meaning |
 |----------|---------|

@@ -8,9 +8,10 @@ from contextlib import redirect_stderr
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from command_centre_fixtures import Client, make_app, make_settings
+from command_centre_fixtures import Client, Clock, make_app, make_settings
 from test_declutter import FIELDS, photo
 
+from command_centre.audit import AuditLog
 from command_centre.config import load_settings
 from command_centre.security import Permission
 
@@ -41,7 +42,7 @@ class DeclutterShortcutTests(unittest.TestCase):
         self.addCleanup(patcher.stop)
 
     def make(self, **settings):
-        return Client(make_app(make_settings(self.root, **settings)))
+        return Client(make_app(make_settings(self.root, **settings), clock=Clock(1_795_000_000)))
 
     def send(self, client=None, *, token=TOKEN, image=None, note="Toe scuff"):
         raw = (
@@ -120,6 +121,12 @@ class DeclutterShortcutTests(unittest.TestCase):
             self.assertEqual(self.send().status, 200)
         self.assertEqual(self.send(other).status, 429)
         self.assertEqual(self.ai.chat_json.call_count, 20)
+        self.assertEqual(self.audited(), 20)
+
+    def test_audit_failure_still_returns_the_listing(self):
+        failure = sqlite3.OperationalError("database is locked")
+        with patch.object(AuditLog, "record", side_effect=failure), patch("sys.stderr"):
+            self.assertEqual(self.send().status, 200)
 
     def test_unconfigured_route_writes_no_audit_rows(self):
         client = self.make()
