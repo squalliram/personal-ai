@@ -77,7 +77,7 @@ class DraftTests(unittest.TestCase):
         self.assertEqual([d["topic"] for d in found], ["flat white", "ramen spots", "cortado"])
         second_create = [payload for system, payload in ai.calls if system.startswith("You are the Create")][1]
         self.assertEqual(second_create["feedback_on_weak_drafts"], ["sourdough: note 50"])
-        self.assertIn("sourdough", second_create["recent_topics"])
+        self.assertEqual(second_create["recent_topics"], ["flat white"])
         self.assertEqual(second_create["today"], "Thursday 12 November 2026 in London (autumn)")
         self.assertEqual(found[0]["hashtags"], ["#coffee", "#latteart"])
         self.assertIn(drafts.UNTRUSTED, ai.calls[0][0])
@@ -247,6 +247,30 @@ class DraftTests(unittest.TestCase):
         feedback = [payload["feedback_on_weak_drafts"] for prompt, payload in ai.calls if "Create agent" in prompt]
         self.assertIn("generic Cozy/Cosy opener", feedback[1][0])
         self.assertIn("shorter than a stated step", feedback[2][0])
+
+    def test_revising_a_rejected_opener_does_not_make_its_dish_a_repeat(self):
+        initial = {
+            **raw_draft("creamy leek and potato gratin", "food"),
+            "caption": "🍽️ Cozy gratin for cold evenings.",
+        }
+        revision = {
+            **raw_draft("creamy leek gratin", "food"),
+            "caption": "How to get a crisp top.",
+        }
+        ai = FakeAI([[initial], [revision]], [[99], [90]])
+        dropped = []
+
+        (found,) = drafts.generate(self.conn, ai, MORNING, count=1, dropped=dropped)
+
+        self.assertEqual(found["topic"], revision["topic"])
+        self.assertEqual(found["review_score"], 90)
+        self.assertEqual(dropped, [])
+        _, retry = [payload for prompt, payload in ai.calls if prompt.startswith("You are the Create")]
+        self.assertEqual(retry["recent_topics"], [])
+        self.assertEqual(
+            retry["feedback_on_weak_drafts"],
+            ["creamy leek and potato gratin: Replace the generic Cozy/Cosy opener with a specific hook."],
+        )
 
     def test_text_review_reads_mixed_hour_and_minute_totals_and_ranges(self):
         for caption, score in [
