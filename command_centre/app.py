@@ -1509,20 +1509,19 @@ class CommandCentreApp:
                 fields.get("note", ""), main[0], flaws, declutter.vision_client(self.settings), self._now()
             )
         except declutter.DeclutterError as exc:
-            self.audit.record("declutter_intake", "refused", actor="owner", client=request.client, reason=exc.code)
+            self._declutter_audit(request, "intake", "refused", reason=exc.code)
             return _error(exc.status, exc.code)
         except (OSError, sqlite3.Error):
             return _error(507, "storage_error")
-        self.audit.record(
-            "declutter_intake",
+        audit_recorded = self._declutter_audit(
+            request,
+            "intake",
             "saved",
-            actor="owner",
-            client=request.client,
             item=item["id"],
             photos=item["photos"],
             vision=item["vision"],
         )
-        return 201, {"item": item}, []
+        return 201, {"item": item, "audit_recorded": audit_recorded}, []
 
     def declutter_change(self, request: Request) -> Result:
         action = request.path.rsplit("/", 1)[-1]
@@ -1533,17 +1532,25 @@ class CommandCentreApp:
         try:
             item = self.declutter_store.change(action, data, now)
         except declutter.DeclutterError as exc:
-            self.audit.record("declutter_" + action, "refused", actor="owner", client=request.client, reason=exc.code)
+            self._declutter_audit(request, action, "refused", reason=exc.code)
             return _error(exc.status, exc.code)
         except (OSError, sqlite3.Error):
             return _error(507, "storage_error")
-        self.audit.record("declutter_" + action, "ok", actor="owner", client=request.client, item=item["id"])
-        result = {"item": item}
+        audit_recorded = self._declutter_audit(request, action, "ok", item=item["id"])
+        result = {"item": item, "audit_recorded": audit_recorded}
         if action in ("sold", "remind"):
-            result["reminder_stored"] = self._declutter_reminder(item, action, now)
+            result["reminder_stored"] = self._declutter_reminder(item, action)
         return 200, result, []
 
-    def _declutter_reminder(self, item: dict, action: str, now: datetime) -> bool:
+    def _declutter_audit(self, request: Request, action: str, outcome: str, **detail: object) -> bool:
+        try:
+            self.audit.record("declutter_" + action, outcome, actor="owner", client=request.client, **detail)
+        except (OSError, sqlite3.Error) as exc:
+            print(f"command-centre declutter_audit_unavailable {type(exc).__name__}", file=sys.stderr)
+            return False
+        return True
+
+    def _declutter_reminder(self, item: dict, action: str) -> bool:
         settings = self.settings
         if settings.notifications_db is None:
             return False
@@ -1563,7 +1570,6 @@ class CommandCentreApp:
                 notifications.command_centre_link(env, "declutter"),
                 key=f"declutter-sold:{item['id']}" if action == "sold" else None,
                 env=env,
-                now=now,
             )
             is not None
         )

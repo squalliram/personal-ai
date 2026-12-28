@@ -1,5 +1,10 @@
+import io
+import shutil
+import sqlite3
+import subprocess
 import tempfile
 import unittest
+from contextlib import redirect_stderr
 from pathlib import Path
 from unittest.mock import patch
 
@@ -10,6 +15,14 @@ from command_centre.config import load_settings
 from command_centre.security import Permission
 
 PATH = "/api/v1/declutter"
+
+
+class DeclutterFrontendTests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("node"), "Node.js is required for Declutter frontend regressions")
+    def test_declutter_frontend(self):
+        script = Path(__file__).with_name("declutter.test.js")
+        result = subprocess.run(["node", "--test", str(script)], capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
 
 class DeclutterAPITests(unittest.TestCase):
@@ -112,8 +125,28 @@ class DeclutterAPITests(unittest.TestCase):
         ident = self.listed_item("facebook")
         fields = {"platform": "facebook", "sold_price": "14"}
         self.assertEqual(self.post("sold", ident, method="Royal Mail", **fields).status, 400)
-        with patch("command_centre.app.notifications.notify", return_value=None):
+        with patch("command_centre.app.notifications.notify", return_value=None) as notify:
             sold = self.post("sold", ident, method="Collection", **fields).json()
+        self.assertNotIn("now", notify.call_args.kwargs)
         self.assertFalse(sold["reminder_stored"])
         task = self.client.request("GET", PATH).json()["items"][0]["fulfilment"]
         self.assertEqual((task["method"], task["due_date"], task["status"]), ("Collection", "", "open"))
+
+    def test_audit_failure_preserves_successful_writes_and_validation_errors(self):
+        ident = self.listed_item("facebook")
+        with (
+            patch.object(self.client.app.audit, "record", side_effect=sqlite3.OperationalError("private path")),
+            redirect_stderr(io.StringIO()) as log,
+        ):
+            self.assertEqual(self.intake(main=b"bad photo").json(), {"error": "unsupported_photo"})
+            created = self.intake()
+            self.assertEqual(created.status, 201)
+            self.assertFalse(created.json()["audit_recorded"])
+            self.assertEqual(self.post("listed", ident, platform="facebook").status, 409)
+            sold = self.post("sold", ident, platform="facebook", sold_price="14", method="Collection")
+        self.assertEqual(sold.status, 200)
+        self.assertFalse(sold.json()["audit_recorded"])
+        self.assertTrue(sold.json()["reminder_stored"])
+        self.assertEqual(len(self.client.request("GET", PATH).json()["items"]), 2)
+        self.assertIn("declutter_audit_unavailable OperationalError", log.getvalue())
+        self.assertNotIn("private path", log.getvalue())

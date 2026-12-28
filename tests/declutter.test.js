@@ -24,6 +24,12 @@ class Element {
   get textContent() { return this.children.map((c) => c instanceof Element ? c.textContent : c).join(" "); }
   set textContent(value) { this.replaceChildren(value); }
   get all() { return [this, ...this.children.flatMap((node) => node instanceof Element ? node.all : [])]; }
+  querySelectorAll(selector) {
+    assert.equal(selector, "form input, form select, form textarea, form button");
+    return this.all.filter((node) => ["input", "select", "textarea", "button"].includes(node.tag)
+      && node.parent?.tag !== undefined && node.hasFormAncestor());
+  }
+  hasFormAncestor() { return this.parent?.tag === "form" || this.parent?.hasFormAncestor(); }
   button(label) { return this.all.find((node) => node.tag === "button" && node.textContent === label); }
 }
 
@@ -36,22 +42,24 @@ const listed = { ...item, status: "listed", listed: ["vinted", "facebook"],
   packs: { vinted: "Coat\nPrice: £20.00", facebook: "Coat\nPrice: £20.00\nCollection only." } };
 
 function setup(result, permission = "recommend") {
-  const calls = [], copies = [];
+  const calls = [], copies = [], loginMessages = [];
   const context = vm.createContext({
     Node: Element, FormData, Blob, window: {}, navigator: { clipboard: { writeText: async (text) => copies.push(text) } },
     document: { createElement: (tag) => new Element(tag), createTextNode: String,
       createElementNS: (_ns, tag) => new Element(tag) },
-    permission,
+    permission, recordLogin: (message) => loginMessages.push(message),
     fetch: async (url, options) => {
       calls.push([url, options]);
-      const response = typeof result === "function" ? result(url, options) : result;
+      const response = typeof result === "function" ? await result(url, options) : result;
       return { status: response.status || 200, ok: !response.status, json: async () => response.data };
     },
   });
   vm.runInContext(script.replace('document.addEventListener("DOMContentLoaded", boot);',
-    'session = { permission }; csrf = "fixture"; globalThis.draw = VIEWS.declutter;'), context);
+    `session = { permission }; csrf = "fixture"; globalThis.draw = VIEWS.declutter;
+    showLogin = (message) => { session = null; recordLogin(message); };
+    globalThis.newSignIn = () => { signInCount += 1; session = { permission }; };`), context);
   const view = new Element("main");
-  return { view, draw: () => context.draw(view), calls, copies };
+  return { view, draw: () => context.draw(view), newSignIn: context.newSignIn, calls, copies, loginMessages };
 }
 
 test("Declutter shows distinct empty, unavailable and read-only views", async () => {
@@ -124,4 +132,55 @@ test("Declutter shows no removal prompt when the item was listed on only one mar
   await page.draw();
   assert.match(page.view.textContent, /Fulfilled.*Dispatch with Evri/);
   assert.doesNotMatch(page.view.textContent, /Also listed on/);
+});
+
+test("Declutter protects draft and intake inputs while requests are pending and unlocks on failure", async () => {
+  let finish;
+  const page = setup((_url, options) => options.method === "GET" ? { data: { items: [item] } }
+    : new Promise((resolve) => { finish = resolve; }));
+  await page.draw();
+  const field = (name) => page.view.all.find((node) => node.attributes.name === name);
+  const title = field("title");
+  title.value = "Submitted";
+  const form = title.parent.parent;
+  form.events.input();
+  const saving = form.events.submit({ preventDefault() {} });
+  assert.ok(title.disabled);
+  assert.ok(page.view.button("Save draft").disabled);
+  finish({ status: 400, data: { error: "invalid_draft" } });
+  await saving;
+  assert.equal(title.value, "Submitted");
+  assert.equal(title.disabled, false);
+  assert.equal(page.view.button("Save draft").disabled, false);
+  assert.equal(page.view.button("Approve saved draft").disabled, true);
+
+  const main = field("main"), flaws = field("flaws"), note = field("note");
+  main.files = [new Blob(["fixture"])];
+  flaws.files = [];
+  note.value = "Keep this note";
+  const uploading = main.parent.parent.events.submit({ preventDefault() {} });
+  assert.ok(main.disabled && flaws.disabled && note.disabled);
+  assert.ok(page.view.button("Create draft").disabled);
+  finish({ status: 400, data: { error: "unsupported_photo" } });
+  await uploading;
+  assert.equal(note.value, "Keep this note");
+  assert.equal(main.disabled, false);
+  assert.equal(note.disabled, false);
+  assert.equal(page.view.button("Create draft").disabled, false);
+});
+
+test("Declutter signs in again after a current 401 but ignores a 401 from an older session", async () => {
+  const expired = { status: 401, data: { error: "authentication_required" } };
+  const current = setup(expired);
+  await current.draw();
+  assert.deepEqual(current.loginMessages, ["Your session has ended. Sign in again."]);
+  assert.equal(current.view.textContent, "");
+
+  let finish;
+  const stale = setup(() => new Promise((resolve) => { finish = resolve; }));
+  const loading = stale.draw();
+  stale.newSignIn();
+  finish(expired);
+  await loading;
+  assert.deepEqual(stale.loginMessages, []);
 });

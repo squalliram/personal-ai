@@ -3470,6 +3470,13 @@
   const declutterPrice = (name) => el("input", { name, type: "text", inputmode: "decimal", maxlength: "8" });
   const declutterForm = (...children) => el("form", { class: "declutter-form" }, ...children);
 
+  function declutterLock(root) {
+    const controls = [...root.querySelectorAll("form input, form select, form textarea, form button")]
+      .filter((control) => !control.disabled);
+    for (const control of controls) control.disabled = true;
+    return () => { for (const control of controls) control.disabled = false; };
+  }
+
   function declutterPhoto(item) {
     const url = (n, variant) => `api/v1/declutter/photo?id=${item.id}&n=${n}&variant=${variant}`;
     const photo = el("img", { src: url(0, "clean"), alt: "Cleaned main photo", loading: "lazy" });
@@ -3585,8 +3592,10 @@
     async function write(action, data = {}) {
       if (pending) return;
       pending = true;
+      const unlock = declutterLock(root);
       feedback.textContent = "Saving…";
       const result = await api(`api/v1/declutter/${action}`, { method: "POST", body: { id: item.id, ...data } });
+      unlock();
       pending = false;
       if (result.status === 401 && root.isConnected) { showLogin("Your session has ended. Sign in again."); return; }
       if (!result.ok || !result.data?.item) {
@@ -3631,10 +3640,10 @@
       body.append("main", main.files[0]);
       for (const file of flaws.files) body.append("flaws", file);
       body.append("note", note.value);
-      submit.disabled = true;
+      const unlock = declutterLock(form);
       feedback.textContent = "Creating draft…";
       const result = await api("api/v1/declutter/intake", { method: "POST", body });
-      submit.disabled = false;
+      unlock();
       if (result.status === 401 && form.isConnected) { showLogin("Your session has ended. Sign in again."); return; }
       if (!result.ok || !result.data?.item) {
         feedback.textContent = DECLUTTER_ERRORS[result.data?.error] || "Couldn’t create this draft.";
@@ -3649,7 +3658,11 @@
   }
 
   async function declutter(view) {
+    const owner = signInCount;
+    const request = renderCount;
     const result = await api("api/v1/declutter");
+    if (!session || owner !== signInCount || request !== renderCount) return;
+    if (result.status === 401) { showLogin("Your session has ended. Sign in again."); return; }
     if (!result.ok || !Array.isArray(result.data?.items)) {
       view.append(card("Declutter unavailable", muted("Reopen Declutter to try again.")));
       return;
