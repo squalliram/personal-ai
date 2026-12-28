@@ -135,6 +135,8 @@ def _jpeg(image) -> bytes:
 def _prepare(data: bytes, *, main: bool) -> tuple[str, bytes, bytes | None]:
     from PIL import Image, ImageCms, ImageMath, ImageOps
 
+    from .declutter_studio import NEUTRAL, studio_photo
+
     if len(data) > uploads.MAX_PHOTO_BYTES:
         raise DeclutterError("photo_too_large", 413)
     kind = "webp" if data[:4] == b"RIFF" and data[8:12] == b"WEBP" else uploads.kind(data)
@@ -169,14 +171,11 @@ def _prepare(data: bytes, *, main: bool) -> tuple[str, bytes, bytes | None]:
                 rgb = ImageCms.profileToProfile(rgb, profile, ImageCms.createProfile("sRGB"), outputMode="RGB")
             except (ImageCms.PyCMSError, OSError, ValueError, TypeError):
                 pass
+        cleaned = _jpeg(studio_photo(rgb, alpha)[0]) if main else None
         if alpha is not None:
-            neutral = Image.new("RGB", rgb.size, "#f2f0ec")
+            neutral = Image.new("RGB", rgb.size, NEUTRAL)
             neutral.paste(rgb, mask=alpha)
             rgb = neutral
-        # Only use a mask already present in the source. Opaque photos get a neutral frame, never a guessed mask.
-        cleaned = (
-            _jpeg(ImageOps.expand(rgb, border=max(1, round(max(rgb.size) * 0.035)), fill="#f2f0ec")) if main else None
-        )
         rgb.thumbnail((960, 960))
         return kind, _jpeg(rgb), cleaned
     except DeclutterError:

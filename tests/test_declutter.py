@@ -5,9 +5,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import Mock
 
-from PIL import Image
+from PIL import Image, ImageOps
 
 from command_centre.declutter import Declutter, DeclutterError
+from command_centre.declutter_studio import studio_photo
 from instagram_agent.openai_client import AIError
 
 FIELDS = {
@@ -31,6 +32,87 @@ def photo(*, transparent=False, colour="blue"):
     with io.BytesIO() as out:
         image.save(out, "PNG" if transparent else "JPEG", exif=exif)
         return out.getvalue()
+
+
+class DeclutterStudioTests(unittest.TestCase):
+    def test_opaque_photo_replaces_textured_background_and_preserves_garment_colours(self):
+        source = Image.new("RGB", (160, 120))
+        for y in range(source.height):
+            for x in range(source.width):
+                shade = y // 2 + (x + y) % 7
+                source.putpixel((x, y), (130 + shade, 111 + shade, 92 + shade))
+        source.paste((28, 62, 114), (60, 25, 100, 95))
+        source.paste((36, 83, 154), (43, 35, 117, 56))
+        source.paste((235, 81, 95), (72, 57, 86, 70))
+
+        result, cutout = studio_photo(source, None)
+
+        self.assertTrue(cutout)
+        self.assertEqual(result.size, source.size)
+        self.assertGreater(result.getpixel((0, 0))[0], result.getpixel((0, 119))[0])
+        self.assertGreater(result.getpixel((0, 0))[0], 240)
+        self.assertGreater(result.getpixel((0, 119))[0], 230)
+        self.assertLess(result.getpixel((80, 97))[0], result.getpixel((12, 97))[0] - 5)
+        self.assertGreater(result.getpixel((80, 97))[0], 170)
+        for box in ((62, 30, 97, 91), (47, 39, 111, 51)):
+            self.assertEqual(result.crop(box).tobytes(), source.crop(box).tobytes())
+
+    def test_opaque_pair_preserves_both_shoes_and_removes_background_between_them(self):
+        source = Image.new("RGB", (160, 120), "#b19980")
+        source.paste("#2a437a", (24, 45, 60, 75))
+        source.paste("#344f94", (100, 45, 136, 75))
+        source.putpixel((4, 4), (0, 0, 0))
+
+        result, cutout = studio_photo(source, None)
+
+        self.assertTrue(cutout)
+        self.assertEqual(result.getpixel((42, 60)), (42, 67, 122))
+        self.assertEqual(result.getpixel((118, 60)), (52, 79, 148))
+        self.assertEqual(result.getpixel((80, 60)), result.getpixel((12, 60)))
+        self.assertEqual(result.getpixel((4, 4)), result.getpixel((12, 4)))
+
+    def test_transparent_photo_uses_source_mask_and_keeps_shadow_behind_subject(self):
+        source = Image.new("RGB", (80, 64), "#c13658")
+        alpha = Image.new("L", source.size)
+        alpha.paste(255, (24, 16, 56, 48))
+        alpha.paste(0, (33, 25, 47, 38))
+
+        result, cutout = studio_photo(source, alpha)
+
+        self.assertTrue(cutout)
+        self.assertEqual(result.getpixel((28, 23)), source.getpixel((28, 23)))
+        self.assertGreater(result.getpixel((40, 30))[0], 225)
+        self.assertLess(result.getpixel((40, 49))[0], result.getpixel((8, 49))[0] - 5)
+        self.assertEqual(alpha.getpixel((40, 50)), 0)
+
+    def test_source_alpha_need_not_reach_both_endpoints(self):
+        source = Image.new("RGB", (80, 64), "red")
+        for low, high in ((0, 254), (1, 255)):
+            with self.subTest(low=low, high=high):
+                alpha = Image.new("L", source.size, low)
+                alpha.paste(high, (24, 16, 56, 48))
+
+                result, cutout = studio_photo(source, alpha)
+
+                self.assertTrue(cutout)
+                self.assertLess(result.getpixel((result.width // 2, result.height // 2))[1], 2)
+                self.assertGreater(result.getpixel((3, 3))[1], 225)
+
+    def test_unsegmentable_photo_keeps_source_with_neutral_frame(self):
+        for size in ((1, 1), (80, 64)):
+            with self.subTest(size=size):
+                source = Image.new("RGB", size, "#385380")
+                result, cutout = studio_photo(source, None)
+                expected = ImageOps.expand(source, border=max(1, round(max(size) * 0.035)), fill="#f2f0ec")
+                self.assertFalse(cutout)
+                self.assertEqual(result.size, expected.size)
+                self.assertEqual(result.tobytes(), expected.tobytes())
+
+    def test_empty_alpha_falls_back_without_revealing_hidden_pixels(self):
+        source = Image.new("RGB", (40, 40), "red")
+        result, cutout = studio_photo(source, Image.new("L", source.size))
+        self.assertFalse(cutout)
+        self.assertEqual(result.getextrema(), ((242, 242), (240, 240), (236, 236)))
 
 
 class DeclutterTests(unittest.TestCase):
