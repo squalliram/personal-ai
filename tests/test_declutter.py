@@ -70,6 +70,22 @@ class DeclutterTests(unittest.TestCase):
         with self.assertRaisesRegex(DeclutterError, "not_found"):
             self.store.photo(item["id"], "clean", 1)
 
+    def test_16_bit_grayscale_png_keeps_midtones_in_cleaned_and_vision_images(self):
+        image = Image.new("I;16", (48, 32), 32768)
+        image.paste(8192, (0, 0, 16, 32))
+        image.paste(65535, (32, 0, 48, 32))
+        with io.BytesIO() as out:
+            image.save(out, "PNG")
+            original = out.getvalue()
+        ai = Mock()
+        item = self.store.intake("", original, [], ai, self.now)
+        self.assertEqual(self.store.photo(item["id"], "raw", 0), (original, "image/png"))
+        cleaned, _ = self.store.photo(item["id"], "clean", 0)
+        for data in (cleaned, ai.chat_json.call_args.kwargs["images"][0]):
+            with Image.open(io.BytesIO(data)) as preview:
+                for x, expected in ((8, 32), (24, 128), (40, 255)):
+                    self.assertAlmostEqual(preview.getpixel((x, 16))[0], expected, delta=3)
+
     def test_empty_reads_and_bad_photos_leave_no_storage(self):
         self.assertEqual(self.store.items(), [])
         self.assertFalse(self.store.db.exists())

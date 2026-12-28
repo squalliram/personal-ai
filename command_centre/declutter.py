@@ -133,7 +133,7 @@ def _jpeg(image) -> bytes:
 
 
 def _prepare(data: bytes, *, main: bool) -> tuple[str, bytes, bytes | None]:
-    from PIL import Image, ImageCms, ImageOps
+    from PIL import Image, ImageCms, ImageMath, ImageOps
 
     if len(data) > uploads.MAX_PHOTO_BYTES:
         raise DeclutterError("photo_too_large", 413)
@@ -150,9 +150,19 @@ def _prepare(data: bytes, *, main: bool) -> tuple[str, bytes, bytes | None]:
                 source.draft("RGB", (2400, 2400))
             image = ImageOps.exif_transpose(source)
         image.thumbnail((1600, 1600))
-        alpha = image.convert("RGBA").getchannel("A") if image.has_transparency_data else None
+        icc = image.info.get("icc_profile")
+        if kind == "png" and image.mode in ("I;16", "I;16B", "I;16L", "I"):
+            alpha = None
+            gray = image.convert("I")
+            if isinstance(transparent := image.info.get("transparency"), int):
+                alpha = ImageMath.lambda_eval(
+                    lambda args: (args["gray"] != args["transparent"]) * 255, gray=gray, transparent=transparent
+                ).convert("L")
+            image = ImageMath.lambda_eval(lambda args: (args["gray"] + 128) / 257, gray=gray).convert("L")
+        else:
+            alpha = image.convert("RGBA").getchannel("A") if image.has_transparency_data else None
         rgb = image.convert("RGB")
-        if icc := image.info.get("icc_profile"):
+        if icc:
             try:
                 profile = ImageCms.ImageCmsProfile(io.BytesIO(icc))
                 rgb = ImageCms.profileToProfile(rgb, profile, ImageCms.createProfile("sRGB"), outputMode="RGB")
