@@ -46,7 +46,17 @@ from mortgage import profiles as mortgage_profiles
 from mortgage import quotes as mortgage_quotes
 from mortgage import storage as mortgage_storage
 
-from . import assistant, backup_adapter, career, energy_refresh, insights, mortgage_adapter, passkeys, sources
+from . import (
+    assistant,
+    backup_adapter,
+    career,
+    declutter,
+    energy_refresh,
+    insights,
+    mortgage_adapter,
+    passkeys,
+    sources,
+)
 from .audit import AuditLog
 from .automations import CronReader, list_automations, read_crontab
 from .config import Settings
@@ -64,6 +74,7 @@ from .security import (
 LONDON = ZoneInfo("Europe/London")
 STATIC_DIR = Path(__file__).with_name("static")
 CAREER_ACTIONS = ("opportunities", "briefings", "shelf", "shelf-status", "proposals", "proposal-approval", "portfolio")
+DECLUTTER_ACTIONS = ("save", "approve", "listed", "sold", "complete", "remind")
 # The standalone /energy-usage dashboard script doubles as the Energy view's pure helper library.
 ENERGY_CORE = Path(__file__).resolve().parent.parent / "octopus_energy/dashboard.js"
 STATIC_FILES = {
@@ -325,6 +336,10 @@ class CommandCentreApp:
                 clock=clock,
             )
         self.audit = audit or AuditLog(settings.audit_db, clock=clock)
+        self.declutter_store = declutter.Declutter(
+            settings.declutter_db or settings.audit_db.with_name("declutter.sqlite3"),
+            settings.declutter_media or settings.audit_db.parent / "declutter-media",
+        )
         self.mortgage_db = settings.mortgage_db or settings.root / mortgage_storage.DATABASE
         self.passkeys = (
             passkeys.PasskeyStore(settings.passkeys_db, clock=clock)
@@ -427,6 +442,13 @@ class CommandCentreApp:
                 self.instagram_clip_delete, Permission.RECOMMEND, csrf=True
             ),
             ("GET", "/api/v1/notifications"): Route(self.notifications, Permission.READ),
+            ("GET", "/api/v1/declutter"): Route(self.declutter_items, Permission.READ),
+            ("GET", "/api/v1/declutter/photo"): Route(self.declutter_photo, Permission.READ),
+            ("POST", "/api/v1/declutter/intake"): Route(self.declutter_intake, Permission.RECOMMEND, csrf=True),
+            **{
+                ("POST", f"/api/v1/declutter/{action}"): Route(self.declutter_change, Permission.RECOMMEND, csrf=True)
+                for action in DECLUTTER_ACTIONS
+            },
             ("GET", "/api/v1/family"): Route(self.family, Permission.READ),
             ("POST", "/api/v1/notifications"): Route(self.notification_ingest, None, bearer=True),
             ("POST", "/api/v1/telegram/webhook"): Route(self.telegram_webhook, None, bearer=True),
@@ -1450,6 +1472,107 @@ class CommandCentreApp:
             revoked=revoked,
         )
         return self.session_list(request)
+
+    def declutter_items(self, request: Request) -> Result:
+        try:
+            return 200, {"items": self.declutter_store.items()}, []
+        except (OSError, sqlite3.Error):
+            return _error(503, "declutter_unavailable")
+
+    def declutter_photo(self, request: Request) -> Result:
+        try:
+            ident, variant, index = request.query("id") or "", request.query("variant") or "", request.query("n") or ""
+        except ValueError:
+            return _error(400, "invalid_parameters")
+        if index not in tuple(map(str, range(declutter.MAX_FLAWS + 1))):
+            return _error(400, "invalid_parameters")
+        try:
+            return 200, self.declutter_store.photo(ident, variant, int(index)), []
+        except declutter.DeclutterError as exc:
+            return _error(exc.status, exc.code)
+        except (OSError, sqlite3.Error):
+            return _error(503, "declutter_unavailable")
+
+    def declutter_intake(self, request: Request) -> Result:
+        if not instagram_uploads.available():
+            return _error(503, "uploads_unavailable")
+        parts, error = _form_parts(request.environ, declutter.MAX_UPLOAD_BYTES, declutter.MAX_FLAWS + 3)
+        if error:
+            return error
+        main = [data for name, file, data in parts if name == "main" and file]
+        found = _fields([(n, f, d) for n, f, d in parts if not (n == "main" and f)], "flaws", {"note"})
+        if len(main) != 1 or found is None:
+            return _error(400, "invalid_request")
+        fields, flaws = found
+        try:
+            item = self.declutter_store.intake(
+                fields.get("note", ""), main[0], flaws, declutter.vision_client(self.settings), self._now()
+            )
+        except declutter.DeclutterError as exc:
+            self._declutter_audit(request, "intake", "refused", reason=exc.code)
+            return _error(exc.status, exc.code)
+        except (OSError, sqlite3.Error):
+            return _error(507, "storage_error")
+        audit_recorded = self._declutter_audit(
+            request,
+            "intake",
+            "saved",
+            item=item["id"],
+            photos=item["photos"],
+            vision=item["vision"],
+        )
+        return 201, {"item": item, "audit_recorded": audit_recorded}, []
+
+    def declutter_change(self, request: Request) -> Result:
+        action = request.path.rsplit("/", 1)[-1]
+        data, error = _json_body(request.environ, limit=8192)
+        if error:
+            return error
+        now = self._now()
+        try:
+            item = self.declutter_store.change(action, data, now)
+        except declutter.DeclutterError as exc:
+            self._declutter_audit(request, action, "refused", reason=exc.code)
+            return _error(exc.status, exc.code)
+        except (OSError, sqlite3.Error):
+            return _error(507, "storage_error")
+        audit_recorded = self._declutter_audit(request, action, "ok", item=item["id"])
+        result = {"item": item, "audit_recorded": audit_recorded}
+        if action in ("sold", "remind"):
+            result["reminder_stored"] = self._declutter_reminder(item, action)
+        return 200, result, []
+
+    def _declutter_audit(self, request: Request, action: str, outcome: str, **detail: object) -> bool:
+        try:
+            self.audit.record("declutter_" + action, outcome, actor="owner", client=request.client, **detail)
+        except (OSError, sqlite3.Error) as exc:
+            print(f"command-centre declutter_audit_unavailable {type(exc).__name__}", file=sys.stderr)
+            return False
+        return True
+
+    def _declutter_reminder(self, item: dict, action: str) -> bool:
+        settings = self.settings
+        if settings.notifications_db is None:
+            return False
+        env = {
+            "COMMAND_CENTRE_NOTIFICATIONS_DB": str(settings.notifications_db),
+            "TELEGRAM_BOT_TOKEN": settings.telegram_bot_token or "",
+            "TELEGRAM_CHAT_ID": settings.telegram_chat_id or "",
+        }
+        task = item["fulfilment"]
+        instruction = "Arrange collection" if task["method"] == "Collection" else f"Send with {task['method']}"
+        due = f" by {task['due_date']}" if task["due_date"] else ""
+        return (
+            notifications.notify(
+                "declutter",
+                "info",
+                f"Declutter fulfilment — {item['draft']['title']}: {instruction}{due}.",
+                notifications.command_centre_link(env, "declutter"),
+                key=f"declutter-sold:{item['id']}" if action == "sold" else None,
+                env=env,
+            )
+            is not None
+        )
 
     def notifications(self, request: Request) -> Result:
         """The owner inbox from `notifications.notify`, newest first."""
