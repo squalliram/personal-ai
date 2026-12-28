@@ -19,6 +19,13 @@ class Element {
   replaceChildren(...children) { this.children = []; this.append(...children); }
   addEventListener(event, listener) { this.events[event] = listener; }
   setAttribute(name, value) { this.attributes[name] = value; }
+  removeAttribute(name) { delete this.attributes[name]; }
+  get hidden() { return "hidden" in this.attributes; }
+  set hidden(value) {
+    if (value) this.setAttribute("hidden", "");
+    else this.removeAttribute("hidden");
+  }
+  reset() { this.didReset = true; }
   get value() { return this.selected ?? this.children[0]?.attributes?.value ?? ""; }
   set value(value) { this.selected = value; }
   get textContent() { return this.children.map((c) => c instanceof Element ? c.textContent : c).join(" "); }
@@ -158,15 +165,83 @@ test("Declutter protects draft and intake inputs while requests are pending and 
   main.files = [new Blob(["fixture"])];
   flaws.files = [];
   note.value = "Keep this note";
-  const uploading = main.parent.parent.events.submit({ preventDefault() {} });
+  const intake = main.parent.parent;
+  const progress = intake.all.find((node) => node.attributes.role === "progressbar");
+  assert.ok(progress.hidden);
+  const uploading = intake.events.submit({ preventDefault() {} });
   assert.ok(main.disabled && flaws.disabled && note.disabled);
-  assert.ok(page.view.button("Create draft").disabled);
+  const submit = page.view.button("Creating draft…");
+  assert.ok(submit.disabled);
+  assert.equal(submit.attributes["aria-busy"], "true");
+  assert.equal(progress.hidden, false);
+  assert.equal(progress.parent.attributes["data-state"], "loading");
+  assert.match(intake.textContent, /Uploading your photo and preparing a draft/);
   finish({ status: 400, data: { error: "unsupported_photo" } });
   await uploading;
   assert.equal(note.value, "Keep this note");
+  assert.equal(main.files.length, 1);
   assert.equal(main.disabled, false);
   assert.equal(note.disabled, false);
   assert.equal(page.view.button("Create draft").disabled, false);
+  assert.equal(submit.attributes["aria-busy"], undefined);
+  assert.ok(progress.hidden);
+  assert.equal(progress.parent.attributes["data-state"], "error");
+  assert.match(intake.textContent, /Choose a JPEG or PNG photo/);
+});
+
+test("Declutter explains missing photos and recovers from a lost intake connection", async () => {
+  let disconnect;
+  const page = setup((_url, options) => options.method === "GET" ? { data: { items: [] } }
+    : new Promise((_resolve, reject) => { disconnect = reject; }));
+  await page.draw();
+  const main = page.view.all.find((node) => node.attributes.name === "main");
+  const flaws = page.view.all.find((node) => node.attributes.name === "flaws");
+  main.files = [];
+  flaws.files = [];
+  const form = main.parent.parent;
+  assert.equal(form.noValidate, true);
+  const submit = () => form.events.submit({ preventDefault() {} });
+  await submit();
+  assert.equal(page.calls.length, 1);
+  assert.match(form.textContent, /Choose a main photo before creating a draft/);
+  const progress = form.all.find((node) => node.attributes.role === "progressbar");
+  assert.ok(progress.hidden);
+  assert.equal(progress.parent.attributes["data-state"], "error");
+
+  main.files = [new Blob(["fixture"])];
+  const uploading = submit();
+  disconnect(new Error("offline"));
+  await uploading;
+  assert.ok(progress.hidden);
+  assert.equal(progress.parent.attributes["data-state"], "error");
+  const button = page.view.button("Create draft");
+  assert.equal(button.disabled, false);
+  assert.equal(button.attributes["aria-busy"], undefined);
+  assert.match(form.textContent, /Connection lost/);
+});
+
+test("Declutter clears intake progress and shows a new draft on success", async () => {
+  let finish;
+  const page = setup((_url, options) => options.method === "GET" ? { data: { items: [] } }
+    : new Promise((resolve) => { finish = resolve; }));
+  await page.draw();
+  const main = page.view.all.find((node) => node.attributes.name === "main");
+  main.files = [new Blob(["fixture"])];
+  page.view.all.find((node) => node.attributes.name === "flaws").files = [];
+  const form = main.parent.parent;
+  const submitting = form.events.submit({ preventDefault() {} });
+  assert.ok(page.view.button("Creating draft…").disabled);
+  finish({ data: { item } });
+  await submitting;
+  const button = page.view.button("Create draft");
+  assert.equal(button.attributes["aria-busy"], undefined);
+  assert.equal(button.disabled, false);
+  assert.ok(form.didReset);
+  const progress = form.all.find((node) => node.attributes.role === "progressbar");
+  assert.ok(progress.hidden);
+  assert.equal(progress.parent.attributes["data-state"], "success");
+  assert.match(form.textContent, /Draft ready to review below/);
+  assert.ok(page.view.button("Save draft"));
 });
 
 test("Declutter signs in again after a current 401 but ignores a 401 from an older session", async () => {
