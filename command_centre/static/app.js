@@ -3596,7 +3596,7 @@
         listed: "Marked listed.", sold: "Sold. Fulfilment task created.", complete: "Fulfilment complete.",
       }[action] || "";
       const reminder = "reminder_stored" in result.data
-        ? (result.data.reminder_stored ? "Reminder added to Inbox. Check its Telegram status there." : "Reminder couldn’t be saved.")
+        ? (result.data.reminder_stored ? "Reminder added to Inbox." : "Reminder couldn’t be saved.")
         : "";
       if (action === "remind") feedback.textContent = reminder;
       else replace(root, result.data.item, [message, reminder].filter(Boolean).join(" "));

@@ -111,5 +111,7 @@ test("Declutter sale shows only allowed methods and renders fulfilment", async (
   assert.deepEqual(JSON.parse(page.calls[1][1].body),
     { id: item.id, platform: "facebook", method: "Collection", sold_price: "18", due_date: "" });
   assert.match(page.view.textContent, /Fulfilment task.*Arrange collection/);
-  assert.match(page.view.textContent, /Reminder added to Inbox/);
+  assert.equal(page.view.all.find((node) => node.attributes.role === "status"
+    && node.textContent.includes("Reminder")).textContent,
+  "Sold. Fulfilment task created. Reminder added to Inbox.");
 });
