@@ -72,8 +72,8 @@ class DeclutterTests(unittest.TestCase):
 
     def test_16_bit_grayscale_png_keeps_midtones_in_cleaned_and_vision_images(self):
         image = Image.new("I;16", (48, 32), 32768)
-        image.paste(8192, (0, 0, 16, 32))
-        image.paste(65535, (32, 0, 48, 32))
+        image.paste(Image.new("I;16", (16, 32), 8192), (0, 0))
+        image.paste(Image.new("I;16", (16, 32), 65535), (32, 0))
         with io.BytesIO() as out:
             image.save(out, "PNG")
             original = out.getvalue()
