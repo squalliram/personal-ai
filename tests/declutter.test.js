@@ -1,0 +1,115 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const test = require("node:test");
+const vm = require("node:vm");
+
+const script = fs.readFileSync(path.join(__dirname, "../command_centre/static/app.js"), "utf8");
+class Element {
+  constructor(tag) { this.tag = tag; this.children = []; this.attributes = {}; this.events = {}; }
+  append(...children) {
+    this.children.push(...children);
+    for (const node of children) if (node instanceof Element) node.parent = this;
+  }
+  prepend(node) { this.children.unshift(node); node.parent = this; }
+  remove() { if (this.parent) this.parent.children.splice(this.parent.children.indexOf(this), 1); }
+  replaceWith(node) { this.parent.children.splice(this.parent.children.indexOf(this), 1, node); node.parent = this.parent; }
+  replaceChildren(...children) { this.children = []; this.append(...children); }
+  addEventListener(event, listener) { this.events[event] = listener; }
+  setAttribute(name, value) { this.attributes[name] = value; }
+  get value() { return this.selected ?? this.children[0]?.attributes?.value ?? ""; }
+  set value(value) { this.selected = value; }
+  get textContent() { return this.children.map((c) => c instanceof Element ? c.textContent : c).join(" "); }
+  set textContent(value) { this.replaceChildren(value); }
+  get all() { return [this, ...this.children.flatMap((node) => node instanceof Element ? node.all : [])]; }
+  button(label) { return this.all.find((node) => node.tag === "button" && node.textContent === label); }
+}
+
+const item = {
+  id: "a".repeat(32), status: "draft", photos: 2, revision: 2, note: "Check label", vision: "suggested", listed: [],
+  draft: { title: "Coat", category: "Clothes", brand: "", size: "M", colour: "Blue", condition: "Good",
+    flaws: "Scuff", listing_price: "20.00", minimum_price: "10.00" },
+};
+const listed = { ...item, status: "listed", listed: ["vinted", "facebook"],
+  packs: { vinted: "Coat\nPrice: £20.00", facebook: "Coat\nPrice: £20.00\nCollection only." } };
+
+function setup(result, permission = "recommend") {
+  const calls = [], copies = [];
+  const context = vm.createContext({
+    Node: Element, FormData, Blob, window: {}, navigator: { clipboard: { writeText: async (text) => copies.push(text) } },
+    document: { createElement: (tag) => new Element(tag), createTextNode: String,
+      createElementNS: (_ns, tag) => new Element(tag) },
+    permission,
+    fetch: async (url, options) => {
+      calls.push([url, options]);
+      const response = typeof result === "function" ? result(url, options) : result;
+      return { status: response.status || 200, ok: !response.status, json: async () => response.data };
+    },
+  });
+  vm.runInContext(script.replace('document.addEventListener("DOMContentLoaded", boot);',
+    'session = { permission }; csrf = "fixture"; globalThis.draw = VIEWS.declutter;'), context);
+  const view = new Element("main");
+  return { view, draw: () => context.draw(view), calls, copies };
+}
+
+test("Declutter shows distinct empty, unavailable and read-only views", async () => {
+  const empty = setup({ data: { items: [] } });
+  await empty.draw();
+  assert.match(empty.view.textContent, /No resale items yet/);
+  assert.equal(empty.view.all.find((node) => node.attributes.name === "main").attributes.accept, "image/*");
+  const failed = setup({ status: 503, data: { error: "declutter_unavailable" } });
+  await failed.draw();
+  assert.match(failed.view.textContent, /Declutter unavailable/);
+  const read = setup({ data: { items: [item] } }, "read");
+  await read.draw();
+  assert.match(read.view.textContent, /Verify every detail/);
+  assert.equal(read.view.button("Create draft"), undefined);
+  assert.equal(read.view.button("Approve saved draft"), undefined);
+  assert.ok(read.view.all.find((node) => node.attributes.name === "title").readOnly);
+});
+
+test("Declutter toggles original photos and gates the copy pack on approval", async () => {
+  const page = setup((url) => ({ data: url.endsWith("/approve") ? { item: { ...listed, status: "approved", listed: [] } }
+    : { items: [item] } }));
+  await page.draw();
+  const main = page.view.all.find((node) => node.tag === "img");
+  page.view.button("View raw original").events.click();
+  assert.match(main.src, /n=0&variant=raw$/);
+  assert.equal(page.view.button("Copy Vinted pack"), undefined);
+  const approval = page.view.button("Approve saved draft");
+  const title = page.view.all.find((node) => node.attributes.name === "title");
+  const draft = title.parent.parent;
+  title.value = "Changed";
+  draft.events.input();
+  assert.ok(approval.disabled);
+  title.value = item.draft.title;
+  draft.events.input();
+  assert.equal(approval.disabled, false);
+  await approval.events.click();
+  assert.deepEqual(JSON.parse(page.calls[1][1].body), { id: item.id, revision: 2 });
+  assert.equal(page.calls[1][1].headers["X-CSRF-Token"], "fixture");
+  await page.view.button("Copy Facebook Marketplace pack").events.click();
+  assert.deepEqual(page.copies, [listed.packs.facebook]);
+  assert.match(page.view.textContent, /Copied/);
+});
+
+test("Declutter sale shows only allowed methods and renders fulfilment", async () => {
+  const page = setup((url) => ({ data: url.endsWith("/sold") ? {
+    item: { ...listed, status: "sold", fulfilment: { status: "open", method: "Collection",
+      platform: "facebook", sold_price: "18.00", due_date: "" } }, reminder_stored: true,
+  } : { items: [listed] } }));
+  await page.draw();
+  const [platform, method] = page.view.all.filter((node) => node.tag === "select");
+  assert.deepEqual(method.children.map((node) => node.attributes.value), ["", "Evri", "InPost", "Royal Mail"]);
+  platform.value = "facebook";
+  platform.events.change();
+  assert.deepEqual(method.children.map((node) => node.attributes.value), ["Collection"]);
+  page.view.all.find((node) => node.attributes.name === "sold_price").value = "18";
+  await platform.parent.parent.events.submit({ preventDefault() {} });
+  assert.deepEqual(JSON.parse(page.calls[1][1].body),
+    { id: item.id, platform: "facebook", method: "Collection", sold_price: "18", due_date: "" });
+  assert.match(page.view.textContent, /Fulfilment task.*Arrange collection/);
+  assert.match(page.view.textContent, /Reminder added to Inbox/);
+});

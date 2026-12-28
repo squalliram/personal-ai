@@ -335,6 +335,28 @@ tbody tr:hover td{background:rgba(0,229,255,.04)}
 .ig-upload{display:grid;gap:.5rem;max-width:36rem}.ig-upload label{font-weight:600}
 .ig-upload input,.ig-upload textarea{width:100%;box-sizing:border-box;padding:10px 14px;border:1px solid var(--line);border-radius:2px;background:rgba(0,229,255,.04);color:var(--ink);font:inherit;min-height:44px}
 .ig-upload-item{border-top:1px solid var(--line);padding-top:.75rem;margin-top:.75rem}.ig-thumbs{grid-template-columns:repeat(auto-fill,minmax(90px,1fr))}
+.declutter{max-width:52rem;overflow-wrap:anywhere}
+.declutter .card h2{margin:0}
+.declutter-form,.declutter-photos,.declutter-packs{display:grid;gap:.75rem;margin-top:.85rem;min-width:0}
+.declutter-form label{display:grid;gap:.3rem;font-weight:600}
+.declutter-form input,.declutter-form textarea,.declutter-form select{box-sizing:border-box;width:100%;min-width:0;
+  min-height:44px;padding:.55rem .65rem;border:1px solid var(--line);background:var(--bg);color:var(--ink);font:inherit;font-size:max(16px,1em)}
+.declutter-form textarea{resize:vertical}
+.declutter-item-head,.declutter-actions{display:flex;align-items:center;flex-wrap:wrap;gap:.65rem}
+.declutter-item-head{justify-content:space-between}
+.declutter-stage{font:600 .74rem var(--mono);color:var(--accent);border:1px solid var(--line);padding:.3rem .5rem}
+.declutter-photos>img{max-height:330px;width:100%;object-fit:contain;background:var(--bg);border:1px solid var(--line)}
+.declutter-photos a,.declutter summary{min-height:44px;line-height:1.4;align-content:center}
+.declutter summary{cursor:pointer;color:var(--link)}
+.declutter-flaws{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,100px),1fr));gap:.5rem}
+.declutter-flaws img{width:100%;aspect-ratio:1;object-fit:contain;background:var(--bg)}
+.declutter-pack,.declutter-sale{border-top:1px solid var(--line);padding-top:.5rem}
+.declutter-pack pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--bg);padding:.75rem}
+.declutter-feedback{margin:.35rem 0}
+.declutter-feedback:empty{margin:0}
+.declutter .declutter-actions button{text-transform:none;letter-spacing:.04em}
+@media (min-width:680px){.declutter-form{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .declutter-form>.declutter-actions,.declutter-form>.declutter-feedback{grid-column:1/-1}}
 .ig-dashboard{line-height:1.5;overflow-wrap:anywhere}
 .ig-dashboard [hidden]{display:none!important}
 .ig-dashboard .card h2{font-size:.85rem;letter-spacing:.1em}

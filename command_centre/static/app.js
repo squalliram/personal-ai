@@ -3,7 +3,7 @@
   const SECTIONS = [
     ["overview", "Overview"], ["inbox", "Inbox"], ["my-day", "My Day"], ["tasks", "Tasks"], ["calendar", "Calendar"],
     ["energy", "Energy"], ["career", "Career"], ["finance", "Finance"], ["family", "Family"],
-    ["health", "Health"], ["agents", "AI Agents"], ["instagram", "Instagram"], ["automations", "Automations"],
+    ["health", "Health"], ["declutter", "Declutter"], ["agents", "AI Agents"], ["instagram", "Instagram"], ["automations", "Automations"],
     ["integrations", "Integrations"], ["settings", "Settings"],
   ];
   const STATUS_LABELS = {
@@ -784,6 +784,7 @@
     finance: "M3 6h18v13H3zM17 12h4M3 6l14-3v3",
     family: "M2 20v-2a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v2m8 0v-2a4 4 0 0 0-3-4m-8-6a3 3 0 1 1-6 0 3 3 0 0 1 6 0zm5-3a3 3 0 0 1 0 6",
     health: "M3 9a5 5 0 0 1 9-3 5 5 0 0 1 9 3c0 4-5 8-9 12-4-4-9-8-9-12zM2 12h6l2-3 3 5 2-2h7",
+    declutter: "M3 6h18v4H3zM5 10v10h14V10m-10 4h6",
     agents: "M4 7h16v13H4zM12 4v3M8 12h1m6 0h1m-8 4h8M2 11v5m20-5v5",
     instagram: "M7 3h10a4 4 0 0 1 4 4v10a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V7a4 4 0 0 1 4-4zm9 9a4 4 0 1 1-8 0 4 4 0 0 1 8 0zm1.5-5h.1",
     automations: "M6 8h14l-3-3m3 3-3 3M18 16H4l3 3m-3-3 3-3",
@@ -3442,7 +3443,230 @@
     }
   }
 
-  const VIEWS = { overview, inbox, "my-day": myDay, energy, career, finance, family, health, agents: agentsView, integrations, automations: automationsView, settings, instagram };
+  const DECLUTTER_FIELDS = [
+    ["title", "Title", 100], ["category", "Category", 80], ["brand", "Brand", 80], ["size", "Size", 80],
+    ["colour", "Colour", 80], ["condition", "Condition", 80], ["flaws", "Flaws / notes", 600],
+    ["listing_price", "Asking price (£)"], ["minimum_price", "Minimum to accept (£) · private"],
+  ];
+  const DECLUTTER_ERRORS = {
+    heic_unsupported: "This photo is HEIC. Export it as JPEG or use Most Compatible in iPhone Camera settings.",
+    unsupported_photo: "Choose a JPEG or PNG photo.", unreadable_photo: "This photo couldn’t be opened.",
+    photo_too_large: "Each photo must be no more than 12 MB.", upload_too_large: "The selected photos are too large.",
+    photo_count: "Choose up to three flaw photos.", uploads_unavailable: "Photo uploads aren’t available right now.",
+    invalid_draft: "Some draft details are invalid. Check the text fields and try again.",
+    invalid_price: "Enter a positive amount in pounds, with up to two decimal places.",
+    minimum_above_listing: "The minimum can’t be higher than the asking price.",
+    draft_incomplete: "Save a title, category, condition and both prices before approving.",
+    stale_draft: "This draft changed elsewhere. Reopen Declutter to get the latest version.",
+    invalid_transition: "This item’s status changed. Reopen Declutter to get the latest version.",
+    invalid_due_date: "Check the dispatch or collection date.",
+    invalid_fulfilment_method: "Choose a supported courier or collection.",
+    network_error: "Connection lost. Reopen Declutter to check whether the change was saved.",
+  };
+  const DECLUTTER_PLATFORMS = { vinted: "Vinted", facebook: "Facebook Marketplace" };
+  const declutterButton = (label, type = "button") => el("button", { type }, label);
+  const declutterField = (label, input) => el("label", {}, label, input);
+  const declutterFeedback = () => el("p", { class: "declutter-feedback muted", role: "status" });
+  const declutterPrice = (name) => el("input", { name, type: "text", inputmode: "decimal", maxlength: "8" });
+  const declutterForm = (...children) => el("form", { class: "declutter-form" }, ...children);
+
+  function declutterPhoto(item) {
+    const url = (n, variant) => `api/v1/declutter/photo?id=${item.id}&n=${n}&variant=${variant}`;
+    const photo = el("img", { src: url(0, "clean"), alt: "Cleaned main photo", loading: "lazy" });
+    const toggle = declutterButton("View raw original");
+    const download = el("a", { href: url(0, "clean"), download: "declutter-cleaned.jpg" }, "Save cleaned photo");
+    let raw = false;
+    toggle.addEventListener("click", () => {
+      raw = !raw;
+      photo.src = url(0, raw ? "raw" : "clean");
+      photo.alt = raw ? "Raw original main photo" : "Cleaned main photo";
+      toggle.textContent = raw ? "View cleaned photo" : "View raw original";
+    });
+    const flaws = Array.from({ length: item.photos - 1 }, (_, i) => el("img", {
+      src: url(i + 1, "raw"), alt: `Unedited flaw photo ${i + 1}`, loading: "lazy",
+    }));
+    return el("div", { class: "declutter-photos" }, photo, el("div", { class: "declutter-actions" }, toggle, download),
+      flaws.length ? el("details", {}, el("summary", {}, `Original flaw photos (${flaws.length})`),
+        el("div", { class: "declutter-flaws" }, flaws)) : null);
+  }
+
+  function declutterDraft(item, write, editable) {
+    const vision = {
+      suggested: "AI suggestions, not a valuation. Verify every detail and price against the original photos.",
+      unavailable: "AI couldn’t draft this item. Enter the details and prices below.",
+      not_configured: "AI vision isn’t configured. Enter the details and prices below.",
+    };
+    const fields = DECLUTTER_FIELDS.map(([name, label, limit]) => {
+      const input = !limit ? declutterPrice(name) : el(name === "flaws" ? "textarea" : "input", { name, maxlength: limit });
+      input.value = item.draft[name];
+      input.readOnly = !editable;
+      return [name, label, input];
+    });
+    const save = declutterButton("Save draft", "submit");
+    const approve = declutterButton("Approve saved draft");
+    const complete = ["title", "category", "condition", "listing_price", "minimum_price"].every((key) => item.draft[key]);
+    const form = declutterForm(fields.map(([, label, input]) => declutterField(label, input)),
+      editable && el("div", { class: "declutter-actions" }, save, approve));
+    if (editable) {
+      approve.disabled = !complete;
+      form.addEventListener("input", () => {
+        approve.disabled = !complete || fields.some(([key, , input]) => input.value !== item.draft[key]);
+      });
+      form.addEventListener("submit", (event) => {
+        event.preventDefault();
+        return write("save", { revision: item.revision, draft: Object.fromEntries(fields.map(([key, , input]) => [key, input.value])) });
+      });
+      approve.addEventListener("click", () => write("approve", { revision: item.revision }));
+    }
+    return el("div", {}, muted(vision[item.vision]), form);
+  }
+
+  function declutterPacks(item, write, editable) {
+    const packs = Object.entries(DECLUTTER_PLATFORMS).map(([id, label]) => {
+      const feedback = declutterFeedback();
+      const copy = declutterButton(`Copy ${label} pack`);
+      copy.addEventListener("click", async () => {
+        try {
+          await navigator.clipboard.writeText(item.packs[id]);
+          feedback.textContent = "Copied.";
+        } catch { feedback.textContent = "Clipboard unavailable. Select and copy the pack text below."; }
+      });
+      const mark = declutterButton("Mark listed");
+      mark.addEventListener("click", () => write("listed", { platform: id }));
+      return el("section", { class: "declutter-pack" }, el("h3", {}, label),
+        el("div", { class: "declutter-actions" }, copy, item.listed.includes(id) ? el("span", {}, "Listed") : editable && mark),
+        feedback, el("details", {}, el("summary", {}, "View listing text"), el("pre", {}, item.packs[id])));
+    });
+    return el("div", { class: "declutter-packs" }, muted(`Private minimum: £${item.draft.minimum_price}. Post manually, then mark listed here.`), packs);
+  }
+
+  function declutterSale(item, write) {
+    const platform = el("select", {}, item.listed.map((id) => el("option", { value: id }, DECLUTTER_PLATFORMS[id])));
+    const method = el("select", {});
+    const price = declutterPrice("sold_price");
+    price.required = true;
+    const due = el("input", { type: "date" });
+    const update = () => {
+      const methods = platform.value === "facebook" ? ["Collection"] : ["", "Evri", "InPost", "Royal Mail"];
+      method.replaceChildren(...methods.map((name) => el("option", { value: name }, name || "Choose a courier")));
+    };
+    method.required = true;
+    update();
+    platform.addEventListener("change", update);
+    const form = declutterForm(declutterField("Sold on", platform), declutterField("Courier or collection", method),
+      declutterField("Sold price (£)", price), declutterField("Dispatch / collection date (optional)", due),
+      declutterButton("Mark sold", "submit"));
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      return write("sold", { platform: platform.value, method: method.value, sold_price: price.value, due_date: due.value });
+    });
+    return el("details", { class: "declutter-sale" }, el("summary", {}, "Record a sale"), form);
+  }
+
+  function declutterTask(item, write, editable) {
+    const task = item.fulfilment;
+    const open = task.status === "open";
+    const remind = declutterButton("Send reminder");
+    const complete = declutterButton("Mark fulfilled");
+    remind.addEventListener("click", () => write("remind"));
+    complete.addEventListener("click", () => write("complete"));
+    return el("section", {}, el("h3", {}, open ? "Fulfilment task" : "Fulfilled"),
+      el("p", {}, task.method === "Collection" ? "Arrange collection with the buyer." : `Dispatch with ${task.method}.`),
+      muted(`${DECLUTTER_PLATFORMS[task.platform]} · £${task.sold_price}${task.due_date ? ` · Due ${formatLondonDate(task.due_date)}` : ""}`),
+      editable && open && el("div", { class: "declutter-actions" }, remind, complete));
+  }
+
+  function declutterItem(item, editable, replace, notice) {
+    const feedback = declutterFeedback();
+    if (notice) feedback.textContent = notice;
+    let pending = false;
+    async function write(action, data = {}) {
+      if (pending) return;
+      pending = true;
+      feedback.textContent = "Saving…";
+      const result = await api(`api/v1/declutter/${action}`, { method: "POST", body: { id: item.id, ...data } });
+      pending = false;
+      if (result.status === 401 && root.isConnected) { showLogin("Your session has ended. Sign in again."); return; }
+      if (!result.ok || !result.data?.item) {
+        feedback.textContent = DECLUTTER_ERRORS[result.data?.error] || "Couldn’t save this change.";
+        return;
+      }
+      const message = {
+        save: "Draft saved. Review it before approving.", approve: "Approved. Listing packs are ready.",
+        listed: "Marked listed.", sold: "Sold. Fulfilment task created.", complete: "Fulfilment complete.",
+      }[action] || "";
+      const reminder = "reminder_stored" in result.data
+        ? (result.data.reminder_stored ? "Reminder added to Inbox. Check its Telegram status there." : "Reminder couldn’t be saved.")
+        : "";
+      if (action === "remind") feedback.textContent = reminder;
+      else replace(root, result.data.item, [message, reminder].filter(Boolean).join(" "));
+    }
+    const stage = { draft: "Draft", approved: "Approved", listed: "Listed", sold: "Sold" }[item.status];
+    const heading = el("div", { class: "declutter-item-head" }, el("h2", {}, item.draft.title || "Untitled item"),
+      el("span", { class: "declutter-stage" }, stage));
+    const root = el("article", { class: "card declutter-item" }, heading, feedback,
+      item.status === "sold" && declutterTask(item, write, editable),
+      declutterPhoto(item), item.note && muted(`Intake notes: ${item.note}`),
+      item.status === "draft" && declutterDraft(item, write, editable),
+      ["approved", "listed"].includes(item.status) && declutterPacks(item, write, editable),
+      item.status === "listed" && editable && declutterSale(item, write));
+    return root;
+  }
+
+  function declutterIntake(insert) {
+    const main = el("input", { type: "file", name: "main", accept: "image/*", required: "" });
+    const flaws = el("input", { type: "file", name: "flaws", accept: "image/*", multiple: "" });
+    const note = el("textarea", { name: "note", maxlength: "600", rows: "2" });
+    const feedback = declutterFeedback();
+    const submit = declutterButton("Create draft", "submit");
+    const form = declutterForm(declutterField("Main photo", main), declutterField("Flaw photos (optional, up to 3)", flaws),
+      declutterField("Notes (optional)", note), submit, feedback);
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      if (submit.disabled) return;
+      if (flaws.files.length > 3) { feedback.textContent = DECLUTTER_ERRORS.photo_count; return; }
+      const body = new FormData();
+      body.append("main", main.files[0]);
+      for (const file of flaws.files) body.append("flaws", file);
+      body.append("note", note.value);
+      submit.disabled = true;
+      feedback.textContent = "Creating draft…";
+      const result = await api("api/v1/declutter/intake", { method: "POST", body });
+      submit.disabled = false;
+      if (result.status === 401 && form.isConnected) { showLogin("Your session has ended. Sign in again."); return; }
+      if (!result.ok || !result.data?.item) {
+        feedback.textContent = DECLUTTER_ERRORS[result.data?.error] || "Couldn’t create this draft.";
+        return;
+      }
+      form.reset();
+      feedback.textContent = "Draft ready to review.";
+      insert(result.data.item);
+    });
+    return card("Start with a photo", muted("JPEG or PNG · Originals stay private. If vision is configured, it receives photo previews and your notes."),
+      form);
+  }
+
+  async function declutter(view) {
+    const result = await api("api/v1/declutter");
+    if (!result.ok || !Array.isArray(result.data?.items)) {
+      view.append(card("Declutter unavailable", muted("Reopen Declutter to try again.")));
+      return;
+    }
+    const editable = session && ["recommend", "execute"].includes(session.permission);
+    const empty = emptyState("No resale items yet.");
+    const list = el("div", { class: "declutter-items" }, empty);
+    const replace = (previous, updated, notice) => previous.replaceWith(declutterItem(updated, editable, replace, notice));
+    const insert = (item) => {
+      empty.remove();
+      list.prepend(declutterItem(item, editable, replace));
+    };
+    for (const item of [...result.data.items].reverse()) insert(item);
+    view.append(el("div", { class: "declutter" },
+      muted("Resale workspace · Review and approve here. Nothing is posted for you."),
+      editable && declutterIntake(insert), list));
+  }
+
+  const VIEWS = { overview, inbox, "my-day": myDay, energy, career, finance, family, health, declutter, agents: agentsView, integrations, automations: automationsView, settings, instagram };
 
   let renderCount = 0;
   // A background render runs after fresh data replaced what the section was showing; `notice` reports a partial refresh.
@@ -3486,7 +3710,7 @@
     const title = $("view-title").textContent;
     const previous = sectionViews.get(section[0]);
     // Reuse the nodes already built for identical content: images stay loaded and nothing re-flows.
-    const same = !["settings", "inbox"].includes(section[0]) && previous && previous.title === title && previous.status === $("view-status").textContent
+    const same = !["settings", "inbox", "declutter"].includes(section[0]) && previous && previous.title === title && previous.status === $("view-status").textContent
       && previous.nodes.length === fresh.length && previous.nodes.every((node, i) => node.igSnapshot === fresh[i].igSnapshot && node.isEqualNode(fresh[i]));
     const nodes = same ? previous.nodes : fresh;
     const shown = $("view").childNodes;

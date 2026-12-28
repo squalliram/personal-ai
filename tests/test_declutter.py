@@ -1,0 +1,113 @@
+import io
+import tempfile
+import unittest
+from datetime import datetime, timezone
+from pathlib import Path
+from unittest.mock import Mock
+
+from PIL import Image
+
+from command_centre.declutter import Declutter, DeclutterError
+from instagram_agent.openai_client import AIError
+
+FIELDS = {
+    "title": "Blue trainers",
+    "category": "Shoes",
+    "brand": "Example",
+    "size": "UK 6",
+    "colour": "Blue",
+    "condition": "Good",
+    "flaws": "Scuff on left toe",
+    "listing_price": "22",
+    "minimum_price": "14.50",
+}
+
+
+def photo(*, transparent=False, colour="blue"):
+    image = Image.new("RGBA" if transparent else "RGB", (48, 42), (0, 0, 0, 0) if transparent else colour)
+    image.paste("red", (16, 14, 32, 28))
+    exif = Image.Exif()
+    exif[0x010E] = "Private original metadata"
+    with io.BytesIO() as out:
+        image.save(out, "PNG" if transparent else "JPEG", exif=exif)
+        return out.getvalue()
+
+
+class DeclutterTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.store = Declutter(self.root / "declutter.sqlite3", self.root / "media")
+        self.now = datetime(2027, 1, 1, tzinfo=timezone.utc)
+
+    def intake(self, ai=None):
+        return self.store.intake("  Toe scuff  ", photo(transparent=True), [photo()], ai, self.now)
+
+    def change(self, action, item, **data):
+        return self.store.change(action, {"id": item["id"], **data}, self.now)
+
+    def test_photos_preserve_bytes_and_vision_uses_metadata_free_previews(self):
+        ai = Mock()
+        ai.chat_json.return_value = {**FIELDS, "listing_price": 22}
+        item = self.intake(ai)
+        self.assertEqual(item["note"], "Toe scuff")
+        self.assertEqual(item["vision"], "suggested")
+        self.assertEqual(item["draft"], {**FIELDS, "listing_price": "22.00"})
+        self.assertNotIn("packs", item)
+        main, flaw = photo(transparent=True), photo()
+        self.assertEqual(self.store.photo(item["id"], "raw", 0), (main, "image/png"))
+        self.assertEqual(self.store.photo(item["id"], "raw", 1), (flaw, "image/jpeg"))
+        cleaned, mime = self.store.photo(item["id"], "clean", 0)
+        self.assertEqual(mime, "image/jpeg")
+        for data in [cleaned, *ai.chat_json.call_args.kwargs["images"]]:
+            with Image.open(io.BytesIO(data)) as decoded:
+                self.assertFalse(decoded.getexif())
+        with Image.open(io.BytesIO(cleaned)) as image:
+            self.assertGreater(image.getpixel((3, 3))[0], 225)
+            self.assertGreater(image.getpixel((24, 21))[0], 225)
+            self.assertLess(image.getpixel((24, 21))[1], 30)
+        with self.assertRaisesRegex(DeclutterError, "not_found"):
+            self.store.photo(item["id"], "clean", 1)
+
+    def test_empty_reads_and_bad_photos_leave_no_storage(self):
+        self.assertEqual(self.store.items(), [])
+        self.assertFalse(self.store.db.exists())
+        for data, error in (
+            (b"junk", "unsupported_photo"),
+            (b"\xff\xd8\xff", "unreadable_photo"),
+            (b"1234ftypheic", "heic_unsupported"),
+        ):
+            with self.subTest(error=error), self.assertRaisesRegex(DeclutterError, error):
+                self.store.intake("", data, [], None, self.now)
+        self.assertFalse(self.store.media.exists())
+
+    def test_manual_fallback_and_approval_require_current_complete_draft(self):
+        ai = Mock()
+        ai.chat_json.side_effect = AIError("provider failure")
+        item = self.intake(ai)
+        self.assertEqual(item["vision"], "unavailable")
+        self.assertTrue(all(value == "" for value in item["draft"].values()))
+        with self.assertRaisesRegex(DeclutterError, "draft_incomplete"):
+            self.change("approve", item, revision=0)
+        with self.assertRaisesRegex(DeclutterError, "minimum_above_listing"):
+            self.change("save", item, revision=0, draft={**FIELDS, "minimum_price": "99"})
+        item = self.change("save", item, revision=0, draft=FIELDS)
+        with self.assertRaisesRegex(DeclutterError, "stale_draft"):
+            self.change("approve", item, revision=0)
+        with self.assertRaisesRegex(DeclutterError, "invalid_transition"):
+            self.change("listed", item, platform="facebook")
+        item = self.change("approve", item, revision=item["revision"])
+        self.assertIn("Scuff on left toe", item["packs"]["vinted"])
+        self.assertIn("Collection only.", item["packs"]["facebook"])
+        self.assertNotIn("14.50", item["packs"]["facebook"])
+
+    def test_symlinked_photo_is_not_served(self):
+        item = self.intake()
+        path = self.store.media / "items" / item["id"] / "clean.jpg"
+        target = self.root / "unrelated"
+        target.write_bytes(b"not a photo")
+        path.unlink()
+        path.symlink_to(target)
+        with self.assertRaisesRegex(DeclutterError, "not_found"):
+            self.store.photo(item["id"], "clean", 0)

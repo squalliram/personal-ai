@@ -71,6 +71,8 @@ class Settings:
     mortgage_db: Path | None = None
     career_db: Path | None = None
     backup_root: Path | None = None
+    declutter_db: Path | None = None
+    declutter_media: Path | None = None
 
 
 def load_settings(root: Path = ROOT, environ: Mapping[str, str] | None = None) -> Settings:
@@ -130,6 +132,8 @@ def load_settings(root: Path = ROOT, environ: Mapping[str, str] | None = None) -
         mortgage_db=mortgage_db,
         career_db=optional_path("CAREER_DB"),
         backup_root=optional_path("BACKUP_ROOT"),
+        declutter_db=optional_path("DECLUTTER_DB") or audit_db.with_name("declutter.sqlite3"),
+        declutter_media=optional_path("DECLUTTER_MEDIA") or audit_db.parent / "declutter-media",
         # A malformed token leaves the ingest endpoint off rather than accepting a weak credential.
         notify_ingest_token=ingest if NOTIFY_INGEST_TOKEN.fullmatch(ingest or "") else None,
         telegram_bot_token=bot_token,
