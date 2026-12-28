@@ -3628,29 +3628,54 @@
     const main = el("input", { type: "file", name: "main", accept: "image/*", required: "" });
     const flaws = el("input", { type: "file", name: "flaws", accept: "image/*", multiple: "" });
     const note = el("textarea", { name: "note", maxlength: "600", rows: "2" });
-    const feedback = declutterFeedback();
+    const feedback = el("p", { role: "status" });
+    const progress = el("div", { class: "declutter-intake-progress", role: "progressbar",
+      "aria-label": "Creating draft", hidden: "" });
+    const banner = el("div", { class: "declutter-intake-status" }, feedback, progress);
     const submit = declutterButton("Create draft", "submit");
     const form = declutterForm(declutterField("Main photo", main), declutterField("Flaw photos (optional, up to 3)", flaws),
-      declutterField("Notes (optional)", note), submit, feedback);
+      declutterField("Notes (optional)", note), submit, banner);
+    form.noValidate = true;
+    function report(state, text) {
+      banner.setAttribute("data-state", state);
+      feedback.textContent = text;
+      if (state !== "success" && form.isConnected) {
+        banner.scrollIntoView({ block: "nearest", behavior: reducedMotion() ? "instant" : "smooth" });
+      }
+    }
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
       if (submit.disabled) return;
-      if (flaws.files.length > 3) { feedback.textContent = DECLUTTER_ERRORS.photo_count; return; }
+      const photo = main.files[0];
+      if (!photo) { report("error", "Choose a main photo before creating a draft."); return; }
+      if (flaws.files.length > 3) { report("error", DECLUTTER_ERRORS.photo_count); return; }
       const body = new FormData();
-      body.append("main", main.files[0]);
+      body.append("main", photo);
       for (const file of flaws.files) body.append("flaws", file);
       body.append("note", note.value);
       const unlock = declutterLock(form);
-      feedback.textContent = "Creating draft…";
-      const result = await api("api/v1/declutter/intake", { method: "POST", body });
-      unlock();
+      submit.textContent = "Creating draft…";
+      submit.setAttribute("aria-busy", "true");
+      progress.hidden = false;
+      report("loading", "Uploading your photo and preparing a draft. AI analysis may take a few seconds.");
+      let result;
+      try {
+        result = await api("api/v1/declutter/intake", { method: "POST", body });
+      } catch {
+        result = { ok: false, data: { error: "network_error" } };
+      } finally {
+        unlock();
+        submit.textContent = "Create draft";
+        submit.removeAttribute("aria-busy");
+        progress.hidden = true;
+      }
       if (result.status === 401 && form.isConnected) { showLogin("Your session has ended. Sign in again."); return; }
       if (!result.ok || !result.data?.item) {
-        feedback.textContent = DECLUTTER_ERRORS[result.data?.error] || "Couldn’t create this draft.";
+        report("error", DECLUTTER_ERRORS[result.data?.error] || "Couldn’t create this draft.");
         return;
       }
       form.reset();
-      feedback.textContent = "Draft ready to review.";
+      report("success", "Draft ready to review below.");
       insert(result.data.item);
     });
     return card("Start with a photo", muted("JPEG or PNG · Originals stay private. If vision is configured, it receives photo previews and your notes."),

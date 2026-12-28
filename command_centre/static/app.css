@@ -354,9 +354,20 @@ tbody tr:hover td{background:rgba(0,229,255,.04)}
 .declutter-pack pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--bg);padding:.75rem}
 .declutter-feedback{margin:.35rem 0}
 .declutter-feedback:empty{margin:0}
+.declutter-intake-status>p{margin:0}
+.declutter-intake-status:not([data-state]){margin-top:-.75rem}
+.declutter-intake-status[data-state]{color:var(--intake-status);background:var(--bg);border:1px solid currentColor;
+  border-inline-start-width:4px;padding:.65rem .75rem;font-weight:600;scroll-margin-block:.75rem}
+.declutter-intake-status[data-state=loading]{--intake-status:var(--interface)}
+.declutter-intake-status[data-state=success]{--intake-status:var(--ok)}
+.declutter-intake-status[data-state=error]{--intake-status:var(--bad)}
+.declutter-intake-progress{height:.5rem;margin-top:.6rem;overflow:hidden;border-radius:1rem;background:#173846}
+.declutter-intake-progress::before{content:"";display:block;width:35%;height:100%;border-radius:inherit;
+  background:currentColor;animation:declutter-intake-progress 1.3s ease-in-out infinite alternate}
+@keyframes declutter-intake-progress{from{transform:translateX(0)}to{transform:translateX(185%)}}
 .declutter .declutter-actions button{text-transform:none;letter-spacing:.04em}
 @media (min-width:680px){.declutter-form{grid-template-columns:repeat(2,minmax(0,1fr))}
-  .declutter-form>.declutter-actions,.declutter-form>.declutter-feedback{grid-column:1/-1}}
+  .declutter-form>.declutter-actions,.declutter-form>.declutter-feedback,.declutter-intake-status{grid-column:1/-1}}
 .ig-dashboard{line-height:1.5;overflow-wrap:anywhere}
 .ig-dashboard [hidden]{display:none!important}
 .ig-dashboard .card h2{font-size:.85rem;letter-spacing:.1em}
