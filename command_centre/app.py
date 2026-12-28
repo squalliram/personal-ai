@@ -352,7 +352,9 @@ class CommandCentreApp:
         self.assistant_limiter = RateLimiter(30, 60 * 60, clock=monotonic)
         self.passkey_options_limiter = RateLimiter(20, 15 * 60, clock=monotonic)
         self.ingest_limiter = RateLimiter(30, 10 * 60, clock=monotonic)
+        # One budget for the token, whatever address it comes from; bad tokens never spend it.
         self.shortcut_limiter = RateLimiter(20, 60 * 60, clock=monotonic)
+        self.shortcut_reject_limiter = RateLimiter(10, 10 * 60, clock=monotonic)
         # Bounds audit rows written for rejected cross-origin requests; the 403 itself is never limited.
         self.cross_origin_audit_limiter = RateLimiter(10, 60, clock=monotonic)
         if settings.sessions_db:
@@ -365,6 +367,9 @@ class CommandCentreApp:
             )
             self.ingest_limiter = SqliteRateLimiter(settings.sessions_db, "notify_ingest", 30, 600, clock=clock)
             self.shortcut_limiter = SqliteRateLimiter(settings.sessions_db, "declutter_shortcut", 20, 3600, clock=clock)
+            self.shortcut_reject_limiter = SqliteRateLimiter(
+                settings.sessions_db, "declutter_shortcut_reject", 10, 600, clock=clock
+            )
         self.static = {
             path: ((STATIC_DIR / name).read_bytes(), content_type)
             for path, (name, content_type) in STATIC_FILES.items()
@@ -1622,21 +1627,22 @@ class CommandCentreApp:
         )
 
     def declutter_shortcut(self, request: Request) -> Result:
-        """Listing text for the owner's iPhone Shortcut. Nothing is stored. Bearer token only."""
+        """Listing text for the owner's iPhone Shortcut; the content is not stored. Bearer token only."""
 
         def audit(outcome: str, actor: str = "anonymous", **detail: object) -> None:
             # Never the note, photo, listing or token.
             self.audit.record("declutter_shortcut", outcome, actor=actor, client=request.client, **detail)
 
-        if not self.shortcut_limiter.hit(request.client):
-            audit("rate_limited")
-            return _error(429, "rate_limited", [("Retry-After", "3600")])
         if not self.settings.declutter_shortcut_token:
-            audit("not_configured")
             return _error(503, "not_configured")
         if not self._bearer_matches(request.environ, self.settings.declutter_shortcut_token):
+            if not self.shortcut_reject_limiter.hit(request.client):
+                return _error(429, "rate_limited", [("Retry-After", "600")])
             audit("unauthorized")
             return _error(401, "authentication_required", [("WWW-Authenticate", "Bearer")])
+        if not self.shortcut_limiter.hit("all"):
+            audit("rate_limited", actor="shortcut")
+            return _error(429, "rate_limited", [("Retry-After", "3600")])
         if not instagram_uploads.available():
             return _error(503, "uploads_unavailable")
         parts, error = _form_parts(request.environ, instagram_uploads.MAX_PHOTO_BYTES + 64 * 1024, 2)

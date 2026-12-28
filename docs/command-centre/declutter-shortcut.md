@@ -49,9 +49,15 @@ Do not restyle listing photos with Image Playground or another generator: it can
 
 ## What the endpoint does
 
-One downscaled photo and your note go to the configured vision model for one short reply. Nothing is stored on
-the server, so these items do not appear in the Command Centre Declutter list. The price is the model's
-estimate, not a live comparison. Limit: 20 requests an hour.
+One downscaled photo and your note go to the configured vision model for one short reply. The server does not
+store the photo, note or listing text, so these items do not appear in the Command Centre Declutter list. It
+keeps operational metadata: an audit row (outcome, client address, time), rate-limit counters and any token
+usage the provider reports. The provider's own retention rules apply to what it receives. The price is the
+model's estimate, not a live comparison. Limit: 20 requests an hour for the token; 10 bad-token attempts per
+address every 10 minutes, counted separately.
+
+To withdraw the token, change or delete the Actions secret and deploy again. A rollback restores the earlier
+server settings, including an old token, so redeploy after any rollback.
 
 | Response | Meaning |
 |----------|---------|

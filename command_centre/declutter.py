@@ -213,8 +213,8 @@ def quick_listing(note: str, photo: bytes, ai) -> dict:
         raise DeclutterError("vision_" + vision, 503)
     packs = _packs(draft)
     price = draft["listing_price"]
-    if not price:
-        packs = {name: text.replace("Price: £\n", "Price: add your own\n") for name, text in packs.items()}
+    old, new = f"\nPrice: £{price}\n", f"\nEstimated price: £{price}\n" if price else "\nPrice: add your own\n"
+    packs = {name: text.replace(old, new, 1) for name, text in packs.items()}
     postage = f"Postage: {', '.join(COURIERS[:-1])} or {COURIERS[-1]}. No Yodel."
     text = "\n\n".join(
         (
