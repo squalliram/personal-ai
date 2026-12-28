@@ -6,11 +6,12 @@ import tempfile
 import unittest
 from contextlib import redirect_stderr
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
-from command_centre_fixtures import Client, make_app, make_settings
+from command_centre_fixtures import Client, Clock, make_app, make_settings
 from test_declutter import FIELDS, photo
 
+from command_centre.audit import AuditLog
 from command_centre.config import load_settings
 from command_centre.security import Permission
 
@@ -23,6 +24,115 @@ class DeclutterFrontendTests(unittest.TestCase):
         script = Path(__file__).with_name("declutter.test.js")
         result = subprocess.run(["node", "--test", str(script)], capture_output=True, text=True, timeout=30)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+
+TOKEN = "ab" * 32
+
+
+class DeclutterShortcutTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.client = self.make(declutter_shortcut_token=TOKEN)
+        self.ai = Mock()
+        self.ai.chat_json.return_value = FIELDS
+        patcher = patch("command_centre.declutter.vision_client", return_value=self.ai)
+        self.vision = patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def make(self, **settings):
+        return Client(make_app(make_settings(self.root, **settings), clock=Clock(1_795_000_000)))
+
+    def send(self, client=None, *, token=TOKEN, image=None, note="Toe scuff"):
+        raw = (
+            b'--f\r\nContent-Disposition: form-data; name="photo"; filename="a.jpg"\r\n\r\n'
+            + (photo() if image is None else image)
+            + b'\r\n--f\r\nContent-Disposition: form-data; name="note"\r\n\r\n'
+            + note.encode()
+            + b"\r\n--f--\r\n"
+        )
+        return (client or self.client).request(
+            "POST",
+            PATH + "/shortcut",
+            raw=raw,
+            content_type="multipart/form-data; boundary=f",
+            headers={"Authorization": f"Bearer {token}"},
+            origin=False,
+        )
+
+    def test_returns_both_packs_without_storing(self):
+        response = self.send()
+        self.assertEqual(response.status, 200)
+        result = response.json()
+        self.assertEqual(result["price"], "22.00")
+        vinted, facebook = result["text"].split("FACEBOOK MARKETPLACE")
+        self.assertIn("Blue trainers\nEstimated price: £22.00\n", vinted)
+        self.assertIn("Postage: Evri, InPost or Royal Mail. No Yodel.", vinted)
+        self.assertNotIn("Collection only", vinted)
+        self.assertIn("Blue trainers\nEstimated price: £22.00\n", facebook)
+        self.assertIn("Collection only.", facebook)
+        self.assertNotIn("Postage", facebook)
+        self.assertFalse((self.root / "declutter.sqlite3").exists())
+        self.assertFalse((self.root / "declutter-media").exists())
+        sent = self.ai.chat_json.call_args
+        self.assertIn("Toe scuff", sent.args[1])
+        self.assertNotIn(b"Private original metadata", sent.kwargs["images"][0])
+
+    def test_missing_price_is_stated(self):
+        self.ai.chat_json.return_value = {**FIELDS, "listing_price": "", "minimum_price": ""}
+        result = self.send().json()
+        self.assertEqual(result["price"], "")
+        self.assertEqual(result["text"].count("Price: add your own"), 2)
+        self.assertNotIn("£", result["text"])
+
+    def test_refuses_bad_token_unconfigured_bad_photo_and_no_vision(self):
+        self.assertEqual(self.send(token="cd" * 32).status, 401)
+        self.assertEqual(self.send(token="").status, 401)
+        self.assertEqual(self.send(self.make(), token="").json(), {"error": "not_configured"})
+        self.ai.chat_json.assert_not_called()
+        self.assertEqual(self.send(image=b"nope").json(), {"error": "unsupported_photo"})
+        self.ai.chat_json.return_value = {}
+        self.assertEqual(self.send().json(), {"error": "vision_unavailable"})
+        self.vision.return_value = None
+        response = self.send()
+        self.assertEqual((response.status, response.json()), (503, {"error": "vision_not_configured"}))
+
+    def test_token_setting_must_be_64_hex_and_is_hidden(self):
+        for value, expected in ((TOKEN, TOKEN), ("short", None), ("", None)):
+            settings = load_settings(self.root, {"COMMAND_CENTRE_DECLUTTER_SHORTCUT_TOKEN": value})
+            self.assertEqual(settings.declutter_shortcut_token, expected)
+        self.assertNotIn(TOKEN, repr(make_settings(self.root, declutter_shortcut_token=TOKEN)))
+
+    def audited(self):
+        with sqlite3.connect(self.root / "audit.sqlite3") as conn:
+            return conn.execute("SELECT COUNT(*) FROM audit_log WHERE action='declutter_shortcut'").fetchone()[0]
+
+    def test_bad_tokens_are_bounded_and_do_not_spend_the_owner_budget(self):
+        statuses = [self.send(token="bad").status for _ in range(25)]
+        self.assertEqual(statuses, [401] * 10 + [429] * 15)
+        self.assertEqual(self.audited(), 10)
+        self.assertEqual(self.send().status, 200)
+
+    def test_budget_is_shared_across_addresses(self):
+        app = self.client.app
+        other = Client(lambda environ, start: app({**environ, "REMOTE_ADDR": "203.0.113.9"}, start))
+        for _ in range(20):
+            self.assertEqual(self.send().status, 200)
+        self.assertEqual(self.send(other).status, 429)
+        self.assertEqual(self.ai.chat_json.call_count, 20)
+        self.assertEqual(self.audited(), 20)
+
+    def test_audit_failure_still_returns_the_listing(self):
+        failure = sqlite3.OperationalError("database is locked")
+        with patch.object(AuditLog, "record", side_effect=failure), patch("sys.stderr"):
+            self.assertEqual(self.send().status, 200)
+
+    def test_unconfigured_route_writes_no_audit_rows(self):
+        client = self.make()
+        for _ in range(3):
+            self.assertEqual(self.send(client).status, 503)
+        self.assertEqual(self.audited(), 0)
 
 
 class DeclutterAPITests(unittest.TestCase):

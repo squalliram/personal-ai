@@ -341,6 +341,7 @@ def install(
     cloudflare_account_id: str = "",
     cloudflare_api_token: str = "",
     notify_ingest_token: str = "",
+    declutter_shortcut_token: str = "",
     telegram_bot_token: str = "",
     telegram_chat_id: str = "",
     telegram_webhook_secret: str = "",
@@ -370,6 +371,11 @@ def install(
     require(
         not notify_ingest_token or bool(re.fullmatch(r"[0-9a-fA-F]{64}", notify_ingest_token)),
         "Invalid notification ingest token format",
+    )
+    declutter_shortcut_token = declutter_shortcut_token.strip()
+    require(
+        not declutter_shortcut_token or bool(re.fullmatch(r"[0-9a-fA-F]{64}", declutter_shortcut_token)),
+        "Invalid Declutter Shortcut token format",
     )
     telegram_bot_token, telegram_chat_id = telegram_bot_token.strip(), telegram_chat_id.strip()
     telegram_webhook_secret = telegram_webhook_secret.strip()
@@ -457,6 +463,8 @@ def install(
             values["CLOUDFLARE_API_TOKEN"] = cloudflare_api_token
         if notify_ingest_token:
             values["NOTIFY_INGEST_TOKEN"] = notify_ingest_token
+        if declutter_shortcut_token:
+            values["DECLUTTER_SHORTCUT_TOKEN"] = declutter_shortcut_token
         if telegram_bot_token:
             # notify() runs inside this process for ingested results, so it needs the bot here too.
             values["TELEGRAM_BOT_TOKEN"] = telegram_bot_token
@@ -564,6 +572,7 @@ def main():
             cloudflare_account_id=payload.get("cloudflare_account_id") or "",
             cloudflare_api_token=payload.get("cloudflare_api_token") or "",
             notify_ingest_token=payload.get("notify_ingest_token") or "",
+            declutter_shortcut_token=payload.get("declutter_shortcut_token") or "",
             telegram_bot_token=payload.get("telegram_bot_token") or "",
             telegram_chat_id=payload.get("telegram_chat_id") or "",
             telegram_webhook_secret=payload.get("telegram_webhook_secret") or "",

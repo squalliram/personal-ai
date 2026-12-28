@@ -184,7 +184,7 @@ def _prepare(data: bytes, *, main: bool) -> tuple[str, bytes, bytes | None]:
         raise DeclutterError("unreadable_photo") from None
 
 
-def _packs(draft: dict) -> dict:
+def _packs(draft: dict, *, price_line: str | None = None) -> dict:
     description = "\n".join(
         f"{label}: {draft[field]}"
         for field, label in (
@@ -197,11 +197,33 @@ def _packs(draft: dict) -> dict:
         )
         if draft[field]
     )
-    common = f"{draft['title']}\nPrice: £{draft['listing_price']}\n\n{description}"
+    if price_line is None:
+        price_line = f"Price: £{draft['listing_price']}"
+    common = f"{draft['title']}\n{price_line}\n\n{description}"
     return {
         "vinted": common,
         "facebook": f"{common}\n\nCollection only.",
     }
+
+
+def quick_listing(note: str, photo: bytes, ai) -> dict:
+    """Clipboard-ready packs from one photo, without storing an item."""
+    note = _text(note, TEXT_FIELDS["flaws"])
+    preview = _prepare(photo, main=False)[1]
+    draft, vision = _extract(ai, note, [preview])
+    if vision != "suggested":
+        raise DeclutterError("vision_" + vision, 503)
+    price = draft["listing_price"]
+    price_line = f"Estimated price: £{price}" if price else "Price: add your own"
+    packs = _packs(draft, price_line=price_line)
+    postage = f"Postage: {', '.join(COURIERS[:-1])} or {COURIERS[-1]}. No Yodel."
+    text = "\n\n".join(
+        (
+            f"{PLATFORMS['vinted'].upper()}\n{packs['vinted']}\n\n{postage}",
+            f"{PLATFORMS['facebook'].upper()}\n{packs['facebook']}",
+        )
+    )
+    return {"text": text, "price": price}
 
 
 def _item(row: sqlite3.Row) -> dict:

@@ -220,17 +220,20 @@ class ReleaseTests(unittest.TestCase):
             self.password_hash,
             home=self.home,
             notify_ingest_token=token,
+            declutter_shortcut_token=token,
             telegram_bot_token=bot,
             telegram_chat_id="-1001",
         )
         config = (self.app / "command-centre.env").read_text()
         self.assertIn(f"COMMAND_CENTRE_NOTIFY_INGEST_TOKEN={token}\n", config)
+        self.assertIn(f"COMMAND_CENTRE_DECLUTTER_SHORTCUT_TOKEN={token}\n", config)
         self.assertIn(f"COMMAND_CENTRE_TELEGRAM_BOT_TOKEN={bot}\n", config)
         self.assertIn("COMMAND_CENTRE_TELEGRAM_CHAT_ID=-1001\n", config)
         self.telegram.assert_called_once_with(self.app / "passenger_wsgi.py")
         self.assertEqual(result["telegram_webhook"], "registered")
         for bad in (
             {"notify_ingest_token": "short"},
+            {"declutter_shortcut_token": "short"},
             {"notify_ingest_token": token + "\nCOMMAND_CENTRE_PERMISSION=draft"},
             {"telegram_bot_token": bot},
             {"telegram_chat_id": "42"},
@@ -419,6 +422,7 @@ class TransportTests(unittest.TestCase):
             "CPANEL_SSH_USERNAME": "owner",
             "COMMAND_CENTRE_PASSWORD_HASH": "private-test-sentinel",
             "COMMAND_CENTRE_NOTIFY_INGEST_TOKEN": "ingest-test-sentinel",
+            "COMMAND_CENTRE_DECLUTTER_SHORTCUT_TOKEN": "shortcut-test-sentinel",
             "COMMAND_CENTRE_TELEGRAM_BOT_TOKEN": "telegram-test-sentinel",
             "COMMAND_CENTRE_TELEGRAM_CHAT_ID": "42",
         }
@@ -426,10 +430,12 @@ class TransportTests(unittest.TestCase):
             run.return_value.returncode = 0
             self.assertEqual(RUNNER.main(), 0)
         argv = run.call_args.args[0]
+        self.assertNotIn("shortcut-test-sentinel", " ".join(argv))
         for sentinel in ("private-test-sentinel", "ingest-test-sentinel", "telegram-test-sentinel"):
             self.assertNotIn(sentinel, " ".join(argv))
         payload = json.loads(run.call_args.kwargs["input"])
         self.assertEqual(payload["password_hash"], "private-test-sentinel")
+        self.assertEqual(payload["declutter_shortcut_token"], "shortcut-test-sentinel")
         self.assertEqual(
             (payload["notify_ingest_token"], payload["telegram_bot_token"], payload["telegram_chat_id"]),
             ("ingest-test-sentinel", "telegram-test-sentinel", "42"),

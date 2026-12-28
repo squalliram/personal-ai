@@ -46,6 +46,7 @@ class ServerSmokeTests(unittest.TestCase):
             "COMMAND_CENTRE_CLOUDFLARE_ACCOUNT_ID": "",
             "COMMAND_CENTRE_CLOUDFLARE_API_TOKEN": "",
             "COMMAND_CENTRE_NOTIFY_INGEST_TOKEN": "",
+            "COMMAND_CENTRE_DECLUTTER_SHORTCUT_TOKEN": "",
             "COMMAND_CENTRE_TELEGRAM_BOT_TOKEN": "",
             "COMMAND_CENTRE_TELEGRAM_CHAT_ID": "",
             "COMMAND_CENTRE_INSPECT_CRONTAB": "0",
@@ -71,6 +72,7 @@ class ServerSmokeTests(unittest.TestCase):
             "COMMAND_CENTRE_CLOUDFLARE_ACCOUNT_ID": "developer-account-id",
             "COMMAND_CENTRE_CLOUDFLARE_API_TOKEN": "developer-api-token",
             "COMMAND_CENTRE_NOTIFY_INGEST_TOKEN": developer_token,
+            "COMMAND_CENTRE_DECLUTTER_SHORTCUT_TOKEN": developer_token,
             "COMMAND_CENTRE_TELEGRAM_BOT_TOKEN": "developer-bot-token",
             "COMMAND_CENTRE_TELEGRAM_CHAT_ID": "developer-chat-id",
         }
@@ -88,6 +90,7 @@ class ServerSmokeTests(unittest.TestCase):
             "cloudflare_account_id",
             "cloudflare_api_token",
             "notify_ingest_token",
+            "declutter_shortcut_token",
             "telegram_bot_token",
             "telegram_chat_id",
         ):
