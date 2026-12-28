@@ -71,6 +71,20 @@ class DeclutterStudioTests(unittest.TestCase):
         self.assertEqual(result.getpixel((80, 60)), result.getpixel((12, 60)))
         self.assertEqual(result.getpixel((4, 4)), result.getpixel((12, 4)))
 
+    def test_opaque_pair_keeps_item_touching_one_edge(self):
+        trousers, shoe = (42, 67, 122), (160, 35, 64)
+        source = Image.new("RGB", (160, 120), "#b19980")
+        source.paste(trousers, (15, 80, 75, 120))
+        source.paste(shoe, (100, 35, 130, 65))
+
+        result, cutout = studio_photo(source, None)
+
+        self.assertTrue(cutout)
+        colours = result.get_flattened_data()
+        self.assertGreater(colours.count(trousers), 2000)
+        self.assertGreaterEqual(colours.count(shoe), 26 * 26)
+        self.assertGreater(result.getpixel((3, 3))[0], 240)
+
     def test_transparent_photo_uses_source_mask_and_keeps_shadow_behind_subject(self):
         source = Image.new("RGB", (80, 64), "#c13658")
         alpha = Image.new("L", source.size)

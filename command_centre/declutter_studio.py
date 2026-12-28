@@ -1,6 +1,6 @@
 """Local studio composites without modifying the photographed subject."""
 
-from collections import Counter, deque
+from collections import Counter, defaultdict, deque
 from functools import lru_cache
 
 from PIL import Image, ImageFilter, ImageOps
@@ -40,14 +40,22 @@ def _infer_mask(rgb: Image.Image) -> Image.Image | None:
     for row in range(1, height - 1):
         edge.extend((row * width, row * width + width - 1))
     strip = max(1, min(work.size) // 50)
-    samples = [
-        pixels[y * width + x]
-        for y in range(0, height, strip)
-        for x in range(0, width, strip)
-        if min(x, y, width - 1 - x, height - 1 - y) < 2 * strip
-    ]
-    buckets = Counter(tuple(channel // 24 for channel in colour) for colour in samples)
-    common = buckets.most_common(8)
+    samples = []
+    buckets = Counter()
+    bucket_edges = defaultdict(set)
+    for y in range(0, height, strip):
+        for x in range(0, width, strip):
+            distances = (y, height - 1 - y, x, width - 1 - x)
+            sides = [side for side, distance in enumerate(distances) if distance < 2 * strip]
+            if not sides:
+                continue
+            colour = pixels[y * width + x]
+            key = tuple(channel // 24 for channel in colour)
+            samples.append(colour)
+            buckets[key] += 1
+            bucket_edges[key].update(sides)
+    common = buckets.most_common()
+    common = [(key, count) for key, count in common if len(bucket_edges[key]) >= 2][:8] or common[:1]
     prototypes = [tuple(24 * level + 12 for level in key) for key, count in common if count * 12 >= common[0][1]]
 
     @lru_cache(maxsize=8192)
