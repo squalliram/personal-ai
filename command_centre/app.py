@@ -352,6 +352,7 @@ class CommandCentreApp:
         self.assistant_limiter = RateLimiter(30, 60 * 60, clock=monotonic)
         self.passkey_options_limiter = RateLimiter(20, 15 * 60, clock=monotonic)
         self.ingest_limiter = RateLimiter(30, 10 * 60, clock=monotonic)
+        self.shortcut_limiter = RateLimiter(20, 60 * 60, clock=monotonic)
         # Bounds audit rows written for rejected cross-origin requests; the 403 itself is never limited.
         self.cross_origin_audit_limiter = RateLimiter(10, 60, clock=monotonic)
         if settings.sessions_db:
@@ -363,6 +364,7 @@ class CommandCentreApp:
                 settings.sessions_db, "passkey_options", 20, 900, clock=clock
             )
             self.ingest_limiter = SqliteRateLimiter(settings.sessions_db, "notify_ingest", 30, 600, clock=clock)
+            self.shortcut_limiter = SqliteRateLimiter(settings.sessions_db, "declutter_shortcut", 20, 3600, clock=clock)
         self.static = {
             path: ((STATIC_DIR / name).read_bytes(), content_type)
             for path, (name, content_type) in STATIC_FILES.items()
@@ -449,6 +451,7 @@ class CommandCentreApp:
                 ("POST", f"/api/v1/declutter/{action}"): Route(self.declutter_change, Permission.RECOMMEND, csrf=True)
                 for action in DECLUTTER_ACTIONS
             },
+            ("POST", "/api/v1/declutter/shortcut"): Route(self.declutter_shortcut, None, bearer=True),
             ("GET", "/api/v1/family"): Route(self.family, Permission.READ),
             ("POST", "/api/v1/notifications"): Route(self.notification_ingest, None, bearer=True),
             ("POST", "/api/v1/telegram/webhook"): Route(self.telegram_webhook, None, bearer=True),
@@ -1606,9 +1609,9 @@ class CommandCentreApp:
         pages = max(1, -(-total // per_page))
         return 200, {**result, "state": "available", "entries": entries, "total": total, "pages": pages}, []
 
-    def _ingest_authorized(self, environ: dict) -> bool:
+    @staticmethod
+    def _bearer_matches(environ: dict, expected: str) -> bool:
         scheme, _, supplied = environ.get("HTTP_AUTHORIZATION", "").partition(" ")
-        expected = self.settings.notify_ingest_token or ""
         # Digests have a fixed length, so the comparison time says nothing about the token.
         return (
             scheme.lower() == "bearer"
@@ -1617,6 +1620,39 @@ class CommandCentreApp:
             )
             and bool(expected)
         )
+
+    def declutter_shortcut(self, request: Request) -> Result:
+        """Listing text for the owner's iPhone Shortcut. Nothing is stored. Bearer token only."""
+
+        def audit(outcome: str, actor: str = "anonymous", **detail: object) -> None:
+            # Never the note, photo, listing or token.
+            self.audit.record("declutter_shortcut", outcome, actor=actor, client=request.client, **detail)
+
+        if not self.shortcut_limiter.hit(request.client):
+            audit("rate_limited")
+            return _error(429, "rate_limited", [("Retry-After", "3600")])
+        if not self.settings.declutter_shortcut_token:
+            audit("not_configured")
+            return _error(503, "not_configured")
+        if not self._bearer_matches(request.environ, self.settings.declutter_shortcut_token):
+            audit("unauthorized")
+            return _error(401, "authentication_required", [("WWW-Authenticate", "Bearer")])
+        if not instagram_uploads.available():
+            return _error(503, "uploads_unavailable")
+        parts, error = _form_parts(request.environ, instagram_uploads.MAX_PHOTO_BYTES + 64 * 1024, 2)
+        if error:
+            return error
+        found = _fields(parts, "photo", {"note"})
+        if found is None or len(found[1]) != 1:
+            return _error(400, "invalid_request")
+        fields, [photo] = found
+        try:
+            result = declutter.quick_listing(fields.get("note", ""), photo, declutter.vision_client(self.settings))
+        except declutter.DeclutterError as exc:
+            audit("refused", actor="shortcut", reason=exc.code)
+            return _error(exc.status, exc.code)
+        audit("success", actor="shortcut")
+        return 200, result, []
 
     def notification_ingest(self, request: Request) -> Result:
         """Store an agent result (Jarvis) in the owner inbox and push it to Telegram. Bearer token only."""
@@ -1633,7 +1669,7 @@ class CommandCentreApp:
         if not settings.notify_ingest_token or settings.notifications_db is None:
             audit("not_configured")
             return _error(503, "not_configured")
-        if not self._ingest_authorized(request.environ):
+        if not self._bearer_matches(request.environ, settings.notify_ingest_token):
             audit("unauthorized")
             return _error(401, "authentication_required", [("WWW-Authenticate", "Bearer")])
         body, error = _json_body(request.environ)

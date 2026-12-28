@@ -64,6 +64,7 @@ class Settings:
     notifications_db: Path | None = None
     notify_ingest_token: str | None = field(default=None, repr=False)
     telegram_bot_token: str | None = field(default=None, repr=False)
+    declutter_shortcut_token: str | None = field(default=None, repr=False)
     telegram_chat_id: str | None = field(default=None, repr=False)
     telegram_webhook_secret: str | None = field(default=None, repr=False)
     badminton_db: Path | None = None
@@ -94,6 +95,7 @@ def load_settings(root: Path = ROOT, environ: Mapping[str, str] | None = None) -
         return candidate if candidate.is_absolute() else root / candidate
 
     ingest = text("NOTIFY_INGEST_TOKEN")
+    shortcut = text("DECLUTTER_SHORTCUT_TOKEN")
     webhook_secret = text("TELEGRAM_WEBHOOK_SECRET")
     bot_token = text("TELEGRAM_BOT_TOKEN")
     audit_db = path("AUDIT_DB", "data/command_centre.sqlite3")
@@ -136,6 +138,7 @@ def load_settings(root: Path = ROOT, environ: Mapping[str, str] | None = None) -
         declutter_media=optional_path("DECLUTTER_MEDIA") or audit_db.parent / "declutter-media",
         # A malformed token leaves the ingest endpoint off rather than accepting a weak credential.
         notify_ingest_token=ingest if NOTIFY_INGEST_TOKEN.fullmatch(ingest or "") else None,
+        declutter_shortcut_token=shortcut if NOTIFY_INGEST_TOKEN.fullmatch(shortcut or "") else None,
         telegram_bot_token=bot_token,
         telegram_chat_id=text("TELEGRAM_CHAT_ID"),
         telegram_webhook_secret=webhook_secret

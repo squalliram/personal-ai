@@ -204,6 +204,27 @@ def _packs(draft: dict) -> dict:
     }
 
 
+def quick_listing(note: str, photo: bytes, ai) -> dict:
+    """Clipboard-ready packs from one photo, without storing an item."""
+    note = _text(note, TEXT_FIELDS["flaws"])
+    preview = _prepare(photo, main=False)[1]
+    draft, vision = _extract(ai, note, [preview])
+    if vision != "suggested":
+        raise DeclutterError("vision_" + vision, 503)
+    packs = _packs(draft)
+    price = draft["listing_price"]
+    if not price:
+        packs = {name: text.replace("Price: £\n", "Price: add your own\n") for name, text in packs.items()}
+    postage = f"Postage: {', '.join(COURIERS[:-1])} or {COURIERS[-1]}. No Yodel."
+    text = "\n\n".join(
+        (
+            f"{PLATFORMS['vinted'].upper()}\n{packs['vinted']}\n\n{postage}",
+            f"{PLATFORMS['facebook'].upper()}\n{packs['facebook']}",
+        )
+    )
+    return {"text": text, "price": price}
+
+
 def _item(row: sqlite3.Row) -> dict:
     item = dict(row)
     item["photos"] = len(json.loads(item["photos"]))
