@@ -214,7 +214,7 @@ def quick_listing(note: str, photo: bytes, ai) -> dict:
     if vision != "suggested":
         raise DeclutterError("vision_" + vision, 503)
     price = draft["listing_price"]
-    price_line = f"Price: £{price} (estimated)" if price else "Price: add your own"
+    price_line = f"Estimated price: £{price}" if price else "Price: add your own"
     packs = _packs(draft, price_line=price_line)
     postage = f"Postage: {', '.join(COURIERS[:-1])} or {COURIERS[-1]}. No Yodel."
     text = "\n\n".join(

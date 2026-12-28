@@ -66,10 +66,10 @@ class DeclutterShortcutTests(unittest.TestCase):
         result = response.json()
         self.assertEqual(result["price"], "22.00")
         vinted, facebook = result["text"].split("FACEBOOK MARKETPLACE")
-        self.assertIn("Blue trainers\nPrice: £22.00 (estimated)\n", vinted)
+        self.assertIn("Blue trainers\nEstimated price: £22.00\n", vinted)
         self.assertIn("Postage: Evri, InPost or Royal Mail. No Yodel.", vinted)
         self.assertNotIn("Collection only", vinted)
-        self.assertIn("Blue trainers\nPrice: £22.00 (estimated)\n", facebook)
+        self.assertIn("Blue trainers\nEstimated price: £22.00\n", facebook)
         self.assertIn("Collection only.", facebook)
         self.assertNotIn("Postage", facebook)
         self.assertFalse((self.root / "declutter.sqlite3").exists())
@@ -103,10 +103,29 @@ class DeclutterShortcutTests(unittest.TestCase):
             self.assertEqual(settings.declutter_shortcut_token, expected)
         self.assertNotIn(TOKEN, repr(make_settings(self.root, declutter_shortcut_token=TOKEN)))
 
-    def test_rate_limited(self):
+    def audited(self):
+        with sqlite3.connect(self.root / "audit.sqlite3") as conn:
+            return conn.execute("SELECT COUNT(*) FROM audit_log WHERE action='declutter_shortcut'").fetchone()[0]
+
+    def test_bad_tokens_are_bounded_and_do_not_spend_the_owner_budget(self):
+        statuses = [self.send(token="bad").status for _ in range(25)]
+        self.assertEqual(statuses, [401] * 10 + [429] * 15)
+        self.assertEqual(self.audited(), 10)
+        self.assertEqual(self.send().status, 200)
+
+    def test_budget_is_shared_across_addresses(self):
+        app = self.client.app
+        other = Client(lambda environ, start: app({**environ, "REMOTE_ADDR": "203.0.113.9"}, start))
         for _ in range(20):
-            self.assertEqual(self.send(token="bad").status, 401)
-        self.assertEqual(self.send().status, 429)
+            self.assertEqual(self.send().status, 200)
+        self.assertEqual(self.send(other).status, 429)
+        self.assertEqual(self.ai.chat_json.call_count, 20)
+
+    def test_unconfigured_route_writes_no_audit_rows(self):
+        client = self.make()
+        for _ in range(3):
+            self.assertEqual(self.send(client).status, 503)
+        self.assertEqual(self.audited(), 0)
 
 
 class DeclutterAPITests(unittest.TestCase):
