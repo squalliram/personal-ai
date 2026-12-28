@@ -3566,6 +3566,7 @@
   function declutterTask(item, write, editable) {
     const task = item.fulfilment;
     const open = task.status === "open";
+    const otherListings = item.listed.filter((id) => id !== task.platform).map((id) => DECLUTTER_PLATFORMS[id]);
     const remind = declutterButton("Send reminder");
     const complete = declutterButton("Mark fulfilled");
     remind.addEventListener("click", () => write("remind"));
@@ -3573,6 +3574,7 @@
     return el("section", {}, el("h3", {}, open ? "Fulfilment task" : "Fulfilled"),
       el("p", {}, task.method === "Collection" ? "Arrange collection with the buyer." : `Dispatch with ${task.method}.`),
       muted(`${DECLUTTER_PLATFORMS[task.platform]} · £${task.sold_price}${task.due_date ? ` · Due ${formatLondonDate(task.due_date)}` : ""}`),
+      otherListings.length > 0 && muted(`Also listed on ${otherListings.join(", ")}. Remove that listing manually if it’s still live.`),
       editable && open && el("div", { class: "declutter-actions" }, remind, complete));
   }
 
