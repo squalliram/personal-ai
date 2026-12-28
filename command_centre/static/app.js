@@ -2335,9 +2335,10 @@
 
   // Phones take large HEIC or JPEG photos; send a smaller JPEG when the browser can decode it. The server still
   // checks, strips metadata from and re-encodes every photo, whatever arrives.
-  async function shrink(file) {
+  async function shrink(file, quality = 0.9) {
+    let bitmap;
     try {
-      const bitmap = await createImageBitmap(file);
+      bitmap = await createImageBitmap(file);
       const scale = Math.min(1, MAX_SIDE / Math.max(bitmap.width, bitmap.height));
       const canvas = document.createElement("canvas");
       canvas.width = Math.max(1, Math.round(bitmap.width * scale));
@@ -2346,11 +2347,12 @@
       context.fillStyle = "#fff";
       context.fillRect(0, 0, canvas.width, canvas.height);
       context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-      bitmap.close();
-      const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.9));
+      const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", quality));
       if (blob) return blob;
     } catch {
       // Fall back to the original file.
+    } finally {
+      bitmap?.close();
     }
     return file;
   }
@@ -3450,7 +3452,7 @@
   ];
   const DECLUTTER_ERRORS = {
     heic_unsupported: "This photo is HEIC. Export it as JPEG or use Most Compatible in iPhone Camera settings.",
-    unsupported_photo: "Choose a JPEG or PNG photo.", unreadable_photo: "This photo couldn’t be opened.",
+    unsupported_photo: "Choose a still photo in JPEG, PNG, or WebP format.", unreadable_photo: "This photo couldn’t be opened.",
     photo_too_large: "Each photo must be no more than 12 MB.", upload_too_large: "The selected photos are too large.",
     photo_count: "Choose up to three flaw photos.", uploads_unavailable: "Photo uploads aren’t available right now.",
     invalid_draft: "Some draft details are invalid. Check the text fields and try again.",
@@ -3624,6 +3626,16 @@
     return root;
   }
 
+  async function declutterMainPhoto(file) {
+    try {
+      const header = String.fromCharCode(...new Uint8Array(await file.slice(4, 12).arrayBuffer()));
+      if (/^ftyp(?:hei[cxms]|hev[cx]|mif1|msf1|avif)$/.test(header)) return await shrink(file, 0.92);
+    } catch {
+      return file;
+    }
+    return file;
+  }
+
   function declutterIntake(insert) {
     const main = el("input", { type: "file", name: "main", accept: "image/*", required: "" });
     const flaws = el("input", { type: "file", name: "flaws", accept: "image/*", multiple: "" });
@@ -3649,10 +3661,6 @@
       const photo = main.files[0];
       if (!photo) { report("error", "Choose a main photo before creating a draft."); return; }
       if (flaws.files.length > 3) { report("error", DECLUTTER_ERRORS.photo_count); return; }
-      const body = new FormData();
-      body.append("main", photo);
-      for (const file of flaws.files) body.append("flaws", file);
-      body.append("note", note.value);
       const unlock = declutterLock(form);
       submit.textContent = "Creating draft…";
       submit.setAttribute("aria-busy", "true");
@@ -3660,6 +3668,11 @@
       report("loading", "Uploading your photo and preparing a draft. AI analysis may take a few seconds.");
       let result;
       try {
+        const body = new FormData();
+        const upload = typeof createImageBitmap === "function" ? await declutterMainPhoto(photo) : photo;
+        body.append("main", upload);
+        for (const file of flaws.files) body.append("flaws", file);
+        body.append("note", note.value);
         result = await api("api/v1/declutter/intake", { method: "POST", body });
       } catch {
         result = { ok: false, data: { error: "network_error" } };
@@ -3678,7 +3691,7 @@
       report("success", "Draft ready to review below.");
       insert(result.data.item);
     });
-    return card("Start with a photo", muted("JPEG or PNG · Originals stay private. If vision is configured, it receives photo previews and your notes."),
+    return card("Start with a photo", muted("JPEG, PNG, or WebP · Originals stay private. If your browser can convert a HEIC main photo, the JPEG copy is uploaded instead. If vision is configured, it receives photo previews and your notes."),
       form);
   }
 

@@ -48,11 +48,12 @@ const item = {
 const listed = { ...item, status: "listed", listed: ["vinted", "facebook"],
   packs: { vinted: "Coat\nPrice: £20.00", facebook: "Coat\nPrice: £20.00\nCollection only." } };
 
-function setup(result, permission = "recommend") {
+function setup(result, permission = "recommend", { createImageBitmap, canvas } = {}) {
   const calls = [], copies = [], loginMessages = [];
   const context = vm.createContext({
-    Node: Element, FormData, Blob, window: {}, navigator: { clipboard: { writeText: async (text) => copies.push(text) } },
-    document: { createElement: (tag) => new Element(tag), createTextNode: String,
+    Node: Element, FormData, Blob, createImageBitmap, window: {},
+    navigator: { clipboard: { writeText: async (text) => copies.push(text) } },
+    document: { createElement: (tag) => (tag === "canvas" ? canvas : new Element(tag)), createTextNode: String,
       createElementNS: (_ns, tag) => new Element(tag) },
     permission, recordLogin: (message) => loginMessages.push(message),
     fetch: async (url, options) => {
@@ -186,7 +187,59 @@ test("Declutter protects draft and intake inputs while requests are pending and 
   assert.equal(submit.attributes["aria-busy"], undefined);
   assert.ok(progress.hidden);
   assert.equal(progress.parent.attributes["data-state"], "error");
-  assert.match(intake.textContent, /Choose a JPEG or PNG photo/);
+  assert.match(intake.textContent, /Choose a still photo in JPEG, PNG, or WebP format/);
+});
+
+test("Declutter converts a HEIC main photo when supported without converting flaw photos", async () => {
+  const original = new Blob(["1234ftypheic-fixture"], { type: "image/heic" });
+  const converted = new Blob(["jpeg-fixture"], { type: "image/jpeg" });
+  let closed = false;
+  const canvas = {
+    getContext: () => ({ fillRect() {}, drawImage() {} }),
+    toBlob(done, type, quality) {
+      assert.equal(type, "image/jpeg");
+      assert.equal(quality, 0.92);
+      done(converted);
+    },
+  };
+  const page = setup((_url, options) => options.method === "GET" ? { data: { items: [] } }
+    : { data: { item } }, "recommend", {
+    createImageBitmap: async (file) => {
+      assert.equal(file, original);
+      return { width: 48, height: 42, close: () => { closed = true; } };
+    },
+    canvas,
+  });
+  await page.draw();
+  const main = page.view.all.find((node) => node.attributes.name === "main");
+  const flaw = new Blob(["RIFF1234WEBP-flaw"], { type: "image/webp" });
+  main.files = [original];
+  page.view.all.find((node) => node.attributes.name === "flaws").files = [flaw];
+  await main.parent.parent.events.submit({ preventDefault() {} });
+  const body = page.calls[1][1].body;
+  assert.equal(body.get("main").type, "image/jpeg");
+  assert.equal(await body.get("main").text(), await converted.text());
+  assert.equal(await body.get("flaws").text(), await flaw.text());
+  assert.ok(closed);
+});
+
+test("Declutter sends the original if HEIC cannot be decoded or the photo is already WebP or JPEG", async () => {
+  let decodes = 0;
+  const page = setup((_url, options) => options.method === "GET" ? { data: { items: [] } }
+    : { status: 400, data: { error: "heic_unsupported" } }, "recommend", {
+    createImageBitmap: async () => { decodes++; throw new Error("unsupported codec"); },
+  });
+  await page.draw();
+  const main = page.view.all.find((node) => node.attributes.name === "main");
+  page.view.all.find((node) => node.attributes.name === "flaws").files = [];
+  for (const original of [new Blob(["1234ftypheic-fixture"], { type: "image/jpeg" }),
+    new Blob(["RIFF1234WEBP-fixture"]), new Blob([Uint8Array.of(255, 216, 255, 224)])]) {
+    main.files = [original];
+    await main.parent.parent.events.submit({ preventDefault() {} });
+    const uploaded = page.calls.at(-1)[1].body.get("main");
+    assert.deepEqual(await uploaded.arrayBuffer(), await original.arrayBuffer());
+  }
+  assert.equal(decodes, 1);
 });
 
 test("Declutter explains missing photos and recovers from a lost intake connection", async () => {

@@ -92,11 +92,43 @@ class DeclutterTests(unittest.TestCase):
         for data, error in (
             (b"junk", "unsupported_photo"),
             (b"\xff\xd8\xff", "unreadable_photo"),
+            (b"RIFF1234WEBP", "unreadable_photo"),
             (b"1234ftypheic", "heic_unsupported"),
         ):
             with self.subTest(error=error), self.assertRaisesRegex(DeclutterError, error):
                 self.store.intake("", data, [], None, self.now)
         self.assertFalse(self.store.media.exists())
+
+    def test_webp_main_and_flaws_are_served_without_reencoding_the_originals(self):
+        with io.BytesIO() as out:
+            Image.new("RGB", (48, 42), "blue").save(out, "WEBP")
+            original = out.getvalue()
+        item = self.store.intake("", original, [original], None, self.now)
+        for index in (0, 1):
+            self.assertEqual(self.store.photo(item["id"], "raw", index), (original, "image/webp"))
+        cleaned, mime = self.store.photo(item["id"], "clean", 0)
+        self.assertEqual(mime, "image/jpeg")
+        with Image.open(io.BytesIO(cleaned)) as preview:
+            self.assertGreater(preview.getpixel((24, 21))[2], 225)
+
+    def test_mpo_uses_the_primary_frame_and_keeps_the_original(self):
+        with io.BytesIO() as out:
+            Image.new("RGB", (48, 42), "blue").save(
+                out, "MPO", save_all=True, append_images=[Image.new("RGB", (48, 42), "red")]
+            )
+            original = out.getvalue()
+        with Image.open(io.BytesIO(original)) as source:
+            self.assertEqual(source.format, "MPO")
+            self.assertEqual(source.n_frames, 2)
+        ai = Mock()
+        item = self.store.intake("", original, [], ai, self.now)
+        self.assertEqual(self.store.photo(item["id"], "raw", 0), (original, "image/jpeg"))
+        cleaned, _ = self.store.photo(item["id"], "clean", 0)
+        for data in (cleaned, ai.chat_json.call_args.kwargs["images"][0]):
+            with Image.open(io.BytesIO(data)) as preview:
+                red, _, blue = preview.getpixel((24, 21))
+                self.assertGreater(blue, 225)
+                self.assertLess(red, 30)
 
     def test_manual_fallback_and_approval_require_current_complete_draft(self):
         ai = Mock()

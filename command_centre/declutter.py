@@ -38,7 +38,7 @@ TEXT_FIELDS = {
 PRICE_FIELDS = ("listing_price", "minimum_price")
 PRICE = re.compile(r"[0-9]{1,5}(?:\.[0-9]{1,2})?")
 ID = re.compile(r"[a-f0-9]{32}")
-MIME_TYPES = {"jpeg": "image/jpeg", "png": "image/png"}
+MIME_TYPES = {"jpeg": "image/jpeg", "png": "image/png", "webp": "image/webp"}
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS items (
@@ -137,17 +137,18 @@ def _prepare(data: bytes, *, main: bool) -> tuple[str, bytes, bytes | None]:
 
     if len(data) > uploads.MAX_PHOTO_BYTES:
         raise DeclutterError("photo_too_large", 413)
-    kind = uploads.kind(data)
+    kind = "webp" if data[:4] == b"RIFF" and data[8:12] == b"WEBP" else uploads.kind(data)
     if kind not in MIME_TYPES:
         raise DeclutterError("heic_unsupported" if kind == "heif" else "unsupported_photo")
     try:
         with Image.open(io.BytesIO(data), formats=[kind.upper()]) as source:
             if source.width * source.height > uploads.MAX_PIXELS:
                 raise DeclutterError("photo_too_large", 413)
-            if getattr(source, "is_animated", False):
-                raise DeclutterError("unsupported_photo")
             if kind == "jpeg":
+                source.seek(0)
                 source.draft("RGB", (2400, 2400))
+            elif getattr(source, "is_animated", False):
+                raise DeclutterError("unsupported_photo")
             image = ImageOps.exif_transpose(source)
         image.thumbnail((1600, 1600))
         icc = image.info.get("icc_profile")
