@@ -1559,7 +1559,7 @@ class CommandCentreApp:
             notifications.notify(
                 "declutter",
                 "info",
-                f"Declutter fulfilment: {instruction}{due}.",
+                f"Declutter fulfilment — {item['draft']['title']}: {instruction}{due}.",
                 notifications.command_centre_link(env, "declutter"),
                 key=f"declutter-sold:{item['id']}" if action == "sold" else None,
                 env=env,

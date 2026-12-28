@@ -98,7 +98,12 @@ class DeclutterAPITests(unittest.TestCase):
         self.assertEqual(self.post("sold", ident, method="InPost", **fields).status, 409)
         self.assertEqual(self.client.request("GET", "/api/v1/notifications").json()["total"], 1)
         self.assertTrue(self.post("remind", ident).json()["reminder_stored"])
-        self.assertEqual(self.client.request("GET", "/api/v1/notifications").json()["total"], 2)
+        inbox = self.client.request("GET", "/api/v1/notifications").json()
+        self.assertEqual(inbox["total"], 2)
+        self.assertEqual(
+            [entry["title"] for entry in inbox["entries"]],
+            ["Declutter fulfilment — Blue trainers: Send with InPost by 2027-01-15."] * 2,
+        )
         completed = self.post("complete", ident).json()["item"]["fulfilment"]
         self.assertEqual(completed["status"], "complete")
         self.assertEqual(self.post("remind", ident).status, 409)
