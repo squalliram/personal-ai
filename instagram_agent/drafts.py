@@ -96,7 +96,7 @@ CAPTION_ASK = (
     "use save, share or comment instead if the account's stronger growth evidence favors it for this post. "
 )
 TEXT_RULES = (
-    "Never start a hook or caption with a generic 'Cozy' or 'Cosy' opener; lead with a specific payoff, "
+    "Never start a hook or caption with 'Cozy' or 'Cosy'; lead with a specific payoff, "
     "choice or surprise instead. For recipes, keep timings consistent across title, hook, overlays and caption. "
     "Clearly distinguish prep, cook and total time; the total must cover all required steps. "
 )
@@ -524,14 +524,15 @@ def generate(
         repeated += repeats
         reasons += repeats
         feedback = list(dict.fromkeys(repeated))
-        ctx["recent_topics"] = ctx["recent_topics"] + [d["topic"] for d in batch]
         if not batch:
             continue
         for draft in batch:
             draft["kind"] = "reel"
         tag(ai, ctx, batch)
         review(ai, ctx, batch, rules=rules)
-        passed += [d for d in batch if d["review_score"] >= PASS_SCORE]
+        accepted = [d for d in batch if d["review_score"] >= PASS_SCORE]
+        passed += accepted
+        ctx["recent_topics"] += [d["topic"] for d in accepted]
         failing = [d for d in batch if d["review_score"] < PASS_SCORE]
         notes = [f"{d['topic']}: {d['review_notes'] or 'scored too low'}" for d in failing]
         feedback += notes
