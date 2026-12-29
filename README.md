@@ -2,8 +2,6 @@
 
 My personal AI toolkit. It collects information I already have (calendar, tasks, smart-meter readings), turns it into short, readable summaries, and keeps everything on my own machine.
 
-It is **read-only**. It never edits my calendar or Notion, sends email, changes energy tariffs, or controls devices. Every recommendation it makes is labelled as a suggestion.
-
 ## What it does for me
 
 ### 1. Daily briefing: "What does my day look like?"
